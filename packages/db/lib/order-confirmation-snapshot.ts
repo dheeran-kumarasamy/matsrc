@@ -322,6 +322,8 @@ export type OrderSnapshotArithmeticFields = {
    * callers for how each resolves this). */
   subtotal: number;
   taxAmount: number;
+  /** Optional freight/loading/unloading/other charges included in finalPayableAmount. */
+  additionalCharges?: number;
   finalPayableAmount: number;
   advancePercent: number | null;
   requiredAdvanceAmount: number | null;
@@ -377,11 +379,19 @@ export function assertConsistentOrderSnapshotArithmetic(orderId: string, fields:
     );
   }
 
-  const expectedPayable = roundCurrency(fields.subtotal + fields.taxAmount);
+  const additionalCharges = fields.additionalCharges ?? 0;
+  if (!isValidMoney(additionalCharges)) {
+    throw new InconsistentOrderSnapshotError(
+      orderId,
+      `additionalCharges (${additionalCharges}) must be a non-negative, finite number.`
+    );
+  }
+
+  const expectedPayable = roundCurrency(fields.subtotal + fields.taxAmount + additionalCharges);
   if (Math.abs(expectedPayable - roundCurrency(fields.finalPayableAmount)) > CURRENCY_TOLERANCE) {
     throw new InconsistentOrderSnapshotError(
       orderId,
-      `finalPayableAmount (${fields.finalPayableAmount}) does not reconcile with subtotal (${fields.subtotal}) + taxAmount (${fields.taxAmount}) = ${expectedPayable}.`
+      `finalPayableAmount (${fields.finalPayableAmount}) does not reconcile with subtotal (${fields.subtotal}) + taxAmount (${fields.taxAmount}) + additionalCharges (${additionalCharges}) = ${expectedPayable}.`
     );
   }
 

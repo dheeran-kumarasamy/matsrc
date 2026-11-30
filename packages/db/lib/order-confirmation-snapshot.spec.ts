@@ -364,6 +364,19 @@ describe("assertConsistentOrderSnapshotArithmetic — Phase 4.2 numeric reconcil
       })
     ).not.toThrow();
   });
+
+  it("reconciles when freight/loading/other charges are included in finalPayableAmount", () => {
+    expect(() =>
+      assertConsistentOrderSnapshotArithmetic("order-1", {
+        subtotal: 170557.15,
+        taxAmount: 31366.29,
+        additionalCharges: 3700,
+        finalPayableAmount: 205623.44,
+        advancePercent: null,
+        requiredAdvanceAmount: null,
+      })
+    ).not.toThrow();
+  });
 });
 
 describe("assertOrderTaxAmountReconcilesWithItems — Phase 4.2 cross-table reconciliation", () => {

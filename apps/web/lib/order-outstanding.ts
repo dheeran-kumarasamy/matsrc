@@ -54,6 +54,10 @@ export async function computeOrderOutstandingAmount(orderId: string): Promise<{
       finalPayableAmount: true,
       advancePercent: true,
       requiredAdvanceAmount: true,
+      freightCharges: true,
+      loadingCharges: true,
+      unloadingCharges: true,
+      otherCharges: true,
       // Admin-Confirmed Freight / Buyer Final Confirmation / Payment-Gated
       // Dispatch — once an Admin has confirmed the SupplierInvoice, its
       // confirmedTotalAmount (freight/other-charges/discount/rounding-
@@ -89,9 +93,15 @@ export async function computeOrderOutstandingAmount(orderId: string): Promise<{
   // nothing to reconcile, and this must never recompute historical
   // GST/markup from current configuration.
   if (payableSet) {
+    const additionalCharges =
+      Number(order.freightCharges ?? 0) +
+      Number(order.loadingCharges ?? 0) +
+      Number(order.unloadingCharges ?? 0) +
+      Number(order.otherCharges ?? 0);
     assertConsistentOrderSnapshotArithmetic(orderId, {
       subtotal: Number(order.totalAmount),
       taxAmount: Number(order.taxAmount),
+      additionalCharges,
       finalPayableAmount: Number(order.finalPayableAmount),
       advancePercent: order.advancePercent == null ? null : Number(order.advancePercent),
       requiredAdvanceAmount: order.requiredAdvanceAmount == null ? null : Number(order.requiredAdvanceAmount),

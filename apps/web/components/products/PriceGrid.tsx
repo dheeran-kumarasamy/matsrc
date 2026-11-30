@@ -1,4 +1,4 @@
-type PriceRow = { brand: string; sourceCity: string; price: number };
+type PriceRow = { brand: string; sourceCity: string; price?: number | null };
 
 // FR-21 & FR-22: Source city × brand price grid (real PricePoint data)
 export default function PriceGrid({ rows }: { rows: PriceRow[] }) {
@@ -14,9 +14,11 @@ export default function PriceGrid({ rows }: { rows: PriceRow[] }) {
   const brands = [...new Set(rows.map((r) => r.brand))].sort();
   const cities = [...new Set(rows.map((r) => r.sourceCity))].sort();
 
-  // Build lookup: brand → city → price
+  // Build lookup: brand → city → price (may be sparse when not every brand
+  // has an offer/point in every city/supplier column)
   const grid: Record<string, Record<string, number>> = {};
   for (const row of rows) {
+    if (typeof row.price !== "number" || !Number.isFinite(row.price)) continue;
     if (!grid[row.brand]) grid[row.brand] = {};
     grid[row.brand][row.sourceCity] = row.price;
   }
@@ -36,12 +38,21 @@ export default function PriceGrid({ rows }: { rows: PriceRow[] }) {
           {brands.map((brand) => (
             <tr key={brand} className="border-t border-slate-50">
               <td className="py-2 pr-4 font-medium text-slate-700">{brand}</td>
-              {cities.map((city) => (
-                <td key={city} className="py-2 px-3 text-right">
-                  <span className="font-semibold text-slate-800">₹{grid[brand][city].toLocaleString("en-IN")}</span>
-                  <span className="text-slate-400 ml-1">/MT</span>
-                </td>
-              ))}
+              {cities.map((city) => {
+                const cellPrice = grid[brand]?.[city];
+                return (
+                  <td key={city} className="py-2 px-3 text-right">
+                    {typeof cellPrice === "number" && Number.isFinite(cellPrice) ? (
+                      <>
+                        <span className="font-semibold text-slate-800">₹{cellPrice.toLocaleString("en-IN")}</span>
+                        <span className="text-slate-400 ml-1">/MT</span>
+                      </>
+                    ) : (
+                      <span className="text-slate-300">—</span>
+                    )}
+                  </td>
+                );
+              })}
             </tr>
           ))}
         </tbody>

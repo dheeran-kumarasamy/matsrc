@@ -120,6 +120,11 @@ export async function finalizeEnquiryBestPriceIfEligible(
 
   if (order.quoteSelectionCompletedAt) {
     // Already finalized: assert full snapshot integrity and return
+    const orderAdditionalCharges =
+      Number((order as any).freightCharges ?? 0) +
+      Number((order as any).loadingCharges ?? 0) +
+      Number((order as any).unloadingCharges ?? 0) +
+      Number((order as any).otherCharges ?? 0);
     assertFullOrderSnapshotIntegrity(
       enquiryId,
       {
@@ -128,6 +133,7 @@ export async function finalizeEnquiryBestPriceIfEligible(
         finalPayableAmount: order.finalPayableAmount !== null ? Number(order.finalPayableAmount) : null,
         advancePercent: order.advancePercent !== null ? Number(order.advancePercent) : null,
         requiredAdvanceAmount: order.requiredAdvanceAmount !== null ? Number(order.requiredAdvanceAmount) : null,
+        additionalCharges: orderAdditionalCharges,
       },
       order.items.map((item: any) => ({
         id: item.id,
@@ -337,6 +343,11 @@ export async function finalizeEnquiryBestPriceIfEligible(
         include: { items: { select: { id: true, taxRatePercent: true, taxAmount: true } } },
       });
       if (!finalized) throw error;
+      const finalizedAdditionalCharges =
+        Number((finalized as any).freightCharges ?? 0) +
+        Number((finalized as any).loadingCharges ?? 0) +
+        Number((finalized as any).unloadingCharges ?? 0) +
+        Number((finalized as any).otherCharges ?? 0);
       assertFullOrderSnapshotIntegrity(
         enquiryId,
         {
@@ -346,6 +357,7 @@ export async function finalizeEnquiryBestPriceIfEligible(
           advancePercent: finalized.advancePercent !== null ? Number(finalized.advancePercent) : null,
           requiredAdvanceAmount:
             finalized.requiredAdvanceAmount !== null ? Number(finalized.requiredAdvanceAmount) : null,
+          additionalCharges: finalizedAdditionalCharges,
         },
         finalized.items.map((item: any) => ({
           id: item.id,

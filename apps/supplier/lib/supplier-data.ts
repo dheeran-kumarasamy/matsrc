@@ -2842,6 +2842,11 @@ export async function updateSupplierOrderStatus(
     // order's financial snapshot is immutable once set. `existing.items`
     // is already loaded above (include: { items: { include: { product } } }),
     // so this reuses that fetch rather than issuing a second query.
+    const existingAdditionalCharges =
+      Number((existing as any).freightCharges ?? 0) +
+      Number((existing as any).loadingCharges ?? 0) +
+      Number((existing as any).unloadingCharges ?? 0) +
+      Number((existing as any).otherCharges ?? 0);
     assertFullOrderSnapshotIntegrity(
       orderId,
       {
@@ -2850,6 +2855,7 @@ export async function updateSupplierOrderStatus(
         finalPayableAmount: existing.finalPayableAmount !== null ? Number(existing.finalPayableAmount) : null,
         advancePercent: existing.advancePercent !== null ? Number(existing.advancePercent) : null,
         requiredAdvanceAmount: existing.requiredAdvanceAmount !== null ? Number(existing.requiredAdvanceAmount) : null,
+        additionalCharges: existingAdditionalCharges,
       },
       existing.items.map((item) => ({
         id: item.id,
@@ -2965,6 +2971,11 @@ export async function updateSupplierOrderStatus(
       // per-line) before trusting it enough to return it as this
       // request's own result — a lost race must never blindly assume the
       // winning transaction produced a consistent result.
+      const finalizedAdditionalCharges =
+        Number((finalized as any).freightCharges ?? 0) +
+        Number((finalized as any).loadingCharges ?? 0) +
+        Number((finalized as any).unloadingCharges ?? 0) +
+        Number((finalized as any).otherCharges ?? 0);
       assertFullOrderSnapshotIntegrity(
         orderId,
         {
@@ -2974,6 +2985,7 @@ export async function updateSupplierOrderStatus(
           advancePercent: finalized.advancePercent !== null ? Number(finalized.advancePercent) : null,
           requiredAdvanceAmount:
             finalized.requiredAdvanceAmount !== null ? Number(finalized.requiredAdvanceAmount) : null,
+          additionalCharges: finalizedAdditionalCharges,
         },
         finalized.items.map((item) => ({
           id: item.id,

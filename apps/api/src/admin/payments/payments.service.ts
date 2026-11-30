@@ -269,10 +269,19 @@ export class PaymentsService {
           finalPayableAmount: true,
           advancePercent: true,
           requiredAdvanceAmount: true,
+          freightCharges: true,
+          loadingCharges: true,
+          unloadingCharges: true,
+          otherCharges: true,
           items: { select: { id: true, taxRatePercent: true, taxAmount: true } },
         },
       });
       if (existingSnapshotRow) {
+        const additionalCharges =
+          Number(existingSnapshotRow.freightCharges ?? 0) +
+          Number(existingSnapshotRow.loadingCharges ?? 0) +
+          Number(existingSnapshotRow.unloadingCharges ?? 0) +
+          Number(existingSnapshotRow.otherCharges ?? 0);
         assertFullOrderSnapshotIntegrity(
           orderId,
           {
@@ -283,6 +292,7 @@ export class PaymentsService {
             advancePercent: existingSnapshotRow.advancePercent !== null ? Number(existingSnapshotRow.advancePercent) : null,
             requiredAdvanceAmount:
               existingSnapshotRow.requiredAdvanceAmount !== null ? Number(existingSnapshotRow.requiredAdvanceAmount) : null,
+            additionalCharges,
           },
           existingSnapshotRow.items.map((item) => ({
             id: item.id,
@@ -407,6 +417,11 @@ export class PaymentsService {
       // per-line) before trusting it enough to apply this request's own
       // approval side effects — a lost race must never blindly assume the
       // winning transaction produced a consistent result.
+      const finalizedAdditionalCharges =
+        Number((finalized as any).freightCharges ?? 0) +
+        Number((finalized as any).loadingCharges ?? 0) +
+        Number((finalized as any).unloadingCharges ?? 0) +
+        Number((finalized as any).otherCharges ?? 0);
       assertFullOrderSnapshotIntegrity(
         orderId,
         {
@@ -415,6 +430,7 @@ export class PaymentsService {
           finalPayableAmount: finalized.finalPayableAmount !== null ? Number(finalized.finalPayableAmount) : null,
           advancePercent: finalized.advancePercent !== null ? Number(finalized.advancePercent) : null,
           requiredAdvanceAmount: finalized.requiredAdvanceAmount !== null ? Number(finalized.requiredAdvanceAmount) : null,
+          additionalCharges: finalizedAdditionalCharges,
         },
         finalized.items.map((item) => ({
           id: item.id,

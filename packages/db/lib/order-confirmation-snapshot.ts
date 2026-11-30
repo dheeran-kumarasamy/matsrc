@@ -420,12 +420,19 @@ export function assertConsistentOrderSnapshotArithmetic(orderId: string, fields:
 export function assertOrderTaxAmountReconcilesWithItems(
   orderId: string,
   orderTaxAmount: number,
-  items: Array<{ taxAmount: number | null }>
+  items: Array<{ taxAmount: number | null }>,
+  additionalCharges = 0
 ): void {
   const summed = roundCurrency(
     items.reduce((sum, item) => sum + (item.taxAmount !== null ? Number(item.taxAmount) : 0), 0)
   );
-  if (Math.abs(summed - roundCurrency(orderTaxAmount)) > CURRENCY_TOLERANCE) {
+  const roundedOrderTax = roundCurrency(orderTaxAmount);
+  const matchesItemsOnly = Math.abs(summed - roundedOrderTax) <= CURRENCY_TOLERANCE;
+  const chargesGst = additionalCharges > 0 ? roundCurrency(additionalCharges * 0.18) : 0;
+  const matchesWithChargesGst =
+    additionalCharges > 0 && Math.abs(roundCurrency(summed + chargesGst) - roundedOrderTax) <= CURRENCY_TOLERANCE;
+
+  if (!matchesItemsOnly && !matchesWithChargesGst) {
     throw new InconsistentOrderSnapshotError(
       orderId,
       `Order.taxAmount (${orderTaxAmount}) does not reconcile with the sum of OrderItem.taxAmount values (${summed}).`
@@ -446,6 +453,8 @@ export type FullOrderSnapshotFields = OrderSnapshotFields & {
    * is mutually exclusive with already having a non-null snapshot).
    */
   totalAmount: number;
+  /** Optional freight/loading/unloading/other charges included in finalPayableAmount. */
+  additionalCharges?: number;
 };
 
 /**
@@ -506,11 +515,13 @@ export function assertFullOrderSnapshotIntegrity(
     }
   }
 
-  assertOrderTaxAmountReconcilesWithItems(orderId, order.taxAmount as number, items);
+  const additionalCharges = order.additionalCharges ?? 0;
+  assertOrderTaxAmountReconcilesWithItems(orderId, order.taxAmount as number, items, additionalCharges);
 
   assertConsistentOrderSnapshotArithmetic(orderId, {
     subtotal: order.totalAmount,
     taxAmount: order.taxAmount as number,
+    additionalCharges,
     finalPayableAmount: order.finalPayableAmount as number,
     advancePercent: order.advancePercent,
     requiredAdvanceAmount: order.requiredAdvanceAmount,

@@ -475,4 +475,21 @@ describe("assertFullOrderSnapshotIntegrity — Phase 4.4 composed validation", (
       )
     ).toThrow(InconsistentOrderSnapshotError);
   });
+
+  it("passes when Order.taxAmount and finalPayableAmount include freight/loading charges + 18% GST", () => {
+    expect(() =>
+      assertFullOrderSnapshotIntegrity(
+        "order-1",
+        {
+          totalAmount: 170557.15,
+          taxAmount: 31366.29,
+          additionalCharges: 3700,
+          finalPayableAmount: 205623.44,
+          advancePercent: null,
+          requiredAdvanceAmount: null,
+        },
+        [{ id: "item-1", taxRatePercent: 18, taxAmount: 30700.29 }]
+      )
+    ).not.toThrow();
+  });
 });

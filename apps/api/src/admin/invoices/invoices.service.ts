@@ -481,6 +481,11 @@ export class InvoicesService {
     const frozenFinalPayableAmount = order.finalPayableAmount == null ? null : Number(order.finalPayableAmount);
     if (frozenFinalPayableAmount !== null) {
       try {
+        const additionalCharges =
+          Number((order as any).freightCharges ?? 0) +
+          Number((order as any).loadingCharges ?? 0) +
+          Number((order as any).unloadingCharges ?? 0) +
+          Number((order as any).otherCharges ?? 0);
         assertFullOrderSnapshotIntegrity(
           order.id,
           {
@@ -489,6 +494,7 @@ export class InvoicesService {
             finalPayableAmount: frozenFinalPayableAmount,
             advancePercent: order.advancePercent !== null ? Number(order.advancePercent) : null,
             requiredAdvanceAmount: order.requiredAdvanceAmount !== null ? Number(order.requiredAdvanceAmount) : null,
+            additionalCharges,
           },
           order.items.map((item: any) => ({
             id: item.id,

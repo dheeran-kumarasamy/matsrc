@@ -7,7 +7,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import PDFDocument from "pdfkit";
-import { renderRfqPdf, renderRfqPdfContent, type RfqPdfData } from "./rfq-pdf.util";
+import { renderRfqPdf, renderRfqPdfContent, formatRfqItemQtyAndUnit, type RfqPdfData } from "./rfq-pdf.util";
 import { useRupeeCapableFont } from "./pdf-fonts";
 
 function fakeRfq(overrides: Partial<RfqPdfData> = {}): RfqPdfData {
@@ -214,6 +214,42 @@ describe("renderRfqPdf", () => {
       const requestedByIndex = textCalls.indexOf("Requested By");
       // Right after "Requested By" and "Supplier", the next text drawn on the left is the requester
       expect(textCalls[requestedByIndex + 2]).toBe("Site not specified");
+    });
+  });
+
+  describe("Steel weight display in both MT and KGS", () => {
+    it("formats MT quantities in both MT and KGS, and KG/KGS quantities in both MT and KGS", () => {
+      expect(formatRfqItemQtyAndUnit(5, "MT")).toEqual({ qtyText: "5\n5,000", unitText: "MT\nKGS" });
+      expect(formatRfqItemQtyAndUnit(2.5, "MT")).toEqual({ qtyText: "2.5\n2,500", unitText: "MT\nKGS" });
+      expect(formatRfqItemQtyAndUnit(500, "KG")).toEqual({ qtyText: "0.5\n500", unitText: "MT\nKGS" });
+      expect(formatRfqItemQtyAndUnit(2500, "KGS")).toEqual({ qtyText: "2.5\n2,500", unitText: "MT\nKGS" });
+      expect(formatRfqItemQtyAndUnit(100, "BAG")).toEqual({ qtyText: "100", unitText: "BAG" });
+    });
+
+    it("renders both MT and KGS values into the PDF for Steel line items", () => {
+      const doc = new PDFDocument({ size: "A4", margin: 40, bufferPages: true });
+      useRupeeCapableFont(doc);
+      const textCalls: string[] = [];
+      const originalText = doc.text.bind(doc);
+      vi.spyOn(doc, "text").mockImplementation((text: any, ...args: any[]) => {
+        if (typeof text === "string") textCalls.push(text);
+        return originalText(text, ...args);
+      });
+
+      renderRfqPdfContent(
+        doc,
+        fakeRfq({
+          lineItems: [
+            { productName: "Vizag Steel 10mm TMT Bar Fe 550D", description: null, quantity: 5, unit: "MT" },
+            { productName: "Cement", description: "OPC 53 Grade", quantity: 100, unit: "BAG" },
+          ],
+        })
+      );
+
+      expect(textCalls).toContain("5\n5,000");
+      expect(textCalls).toContain("MT\nKGS");
+      expect(textCalls).toContain("100");
+      expect(textCalls).toContain("BAG");
     });
   });
 });

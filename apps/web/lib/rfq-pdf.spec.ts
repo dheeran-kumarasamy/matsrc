@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import PDFDocument from "pdfkit";
 import { useRupeeCapableFont } from "./pdf-fonts";
 import { BUILDOHUB_COMPANY } from "./company-info";
-import { renderRfqPdf, renderRfqPdfContent, type RfqPdfData } from "./rfq-pdf";
+import { renderRfqPdf, renderRfqPdfContent, formatRfqItemQtyAndUnit, type RfqPdfData } from "./rfq-pdf";
 
 function fakeRfq(overrides: Partial<RfqPdfData> = {}): RfqPdfData {
   return {
@@ -156,6 +156,37 @@ describe("renderRfqPdf", () => {
       const piiPattern = /builder@|bob@|alice@|\+91\d{10}|[Bb]uilder [Nn]ame/;
       const hasPii = textCalls.some((t) => piiPattern.test(t));
       expect(hasPii).toBe(false);
+    });
+  });
+
+  describe("Steel weight display in both MT and KGS", () => {
+    it("formats MT and KG/KGS quantities in both MT and KGS while leaving non-weight units unchanged", () => {
+      expect(formatRfqItemQtyAndUnit(5, "MT")).toEqual({ qtyText: "5\n5,000", unitText: "MT\nKGS" });
+      expect(formatRfqItemQtyAndUnit(500, "KG")).toEqual({ qtyText: "0.5\n500", unitText: "MT\nKGS" });
+      expect(formatRfqItemQtyAndUnit(100, "BAG")).toEqual({ qtyText: "100", unitText: "BAG" });
+    });
+
+    it("renders both MT and KGS values into the PDF for Steel line items", () => {
+      const doc = new PDFDocument({ size: "A4", margin: 40, bufferPages: true });
+      useRupeeCapableFont(doc);
+      const textCalls: string[] = [];
+      const originalText = doc.text.bind(doc);
+      vi.spyOn(doc, "text").mockImplementation((text: any, ...args: any[]) => {
+        if (typeof text === "string") textCalls.push(text);
+        return originalText(text, ...args);
+      });
+
+      renderRfqPdfContent(
+        doc,
+        fakeRfq({
+          lineItems: [
+            { productName: "Vizag Steel 10mm TMT Bar Fe 550D", description: null, quantity: 5, unit: "MT" },
+          ],
+        })
+      );
+
+      expect(textCalls).toContain("5\n5,000");
+      expect(textCalls).toContain("MT\nKGS");
     });
   });
 });

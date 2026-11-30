@@ -64,6 +64,42 @@ function formatDate(value: string | Date | null | undefined): string {
   return new Date(value).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 }
 
+const TONNE_UNITS = new Set(["MT", "TON", "TONS", "TONNE", "TONNES", "METRIC TON", "METRIC TONS", "METRIC TONNE", "METRIC TONNES"]);
+const KG_UNITS = new Set(["KG", "KGS", "KG.", "KGS.", "KILOGRAM", "KILOGRAMS"]);
+
+function formatWeightQty(value: number): string {
+  const rounded = Number(value.toFixed(4));
+  return rounded.toLocaleString("en-IN", { maximumFractionDigits: 4 });
+}
+
+/**
+ * Formats line-item quantity and unit for the RFQ PDF.
+ * Weight-based items (MT / KGS) are displayed in both metric tonnes (MT)
+ * and kilograms (KGS) for clarity across Steel/TMT enquiries.
+ */
+export function formatRfqItemQtyAndUnit(
+  quantity: number,
+  unit: string
+): { qtyText: string; unitText: string } {
+  if (!Number.isFinite(quantity)) {
+    return { qtyText: String(quantity), unitText: unit };
+  }
+  const normalized = (unit || "").trim().toUpperCase();
+  if (TONNE_UNITS.has(normalized)) {
+    return {
+      qtyText: `${formatWeightQty(quantity)}\n${formatWeightQty(quantity * 1000)}`,
+      unitText: "MT\nKGS",
+    };
+  }
+  if (KG_UNITS.has(normalized)) {
+    return {
+      qtyText: `${formatWeightQty(quantity / 1000)}\n${formatWeightQty(quantity)}`,
+      unitText: "MT\nKGS",
+    };
+  }
+  return { qtyText: String(quantity), unitText: unit };
+}
+
 function addressLines(party: {
   addressLine?: string | null;
   city?: string | null;
@@ -189,8 +225,11 @@ export function renderRfqPdfContent(doc: PDFKit.PDFDocument, data: RfqPdfData): 
   for (let i = 0; i < data.lineItems.length; i++) {
     const li = data.lineItems[i];
     const descriptionText = li.description ? `${li.productName} \u2014 ${li.description}` : li.productName;
+    const { qtyText, unitText } = formatRfqItemQtyAndUnit(li.quantity, li.unit);
     const descHeight = doc.heightOfString(descriptionText, { width: colDescW });
-    const rowHeight = Math.max(18, descHeight + 8);
+    const qtyHeight = doc.heightOfString(qtyText, { width: colQtyW });
+    const unitHeight = doc.heightOfString(unitText, { width: colUnitW });
+    const rowHeight = Math.max(18, descHeight + 8, qtyHeight + 8, unitHeight + 8);
 
     if (y + rowHeight > pageBottom) {
       doc.addPage();
@@ -201,8 +240,8 @@ export function renderRfqPdfContent(doc: PDFKit.PDFDocument, data: RfqPdfData): 
 
     doc.text(String(i + 1), colSr, y, { width: colSrW });
     doc.text(descriptionText, colDesc, y, { width: colDescW });
-    doc.text(String(li.quantity), colQty, y, { width: colQtyW, align: "right" });
-    doc.text(li.unit, colUnit, y, { width: colUnitW, align: "right" });
+    doc.text(qtyText, colQty, y, { width: colQtyW, align: "right" });
+    doc.text(unitText, colUnit, y, { width: colUnitW, align: "right" });
 
     y += rowHeight;
   }

@@ -90,14 +90,14 @@ export function formatRfqItemQtyAndUnit(
   const normalized = (unit || "").trim().toUpperCase();
   if (TONNE_UNITS.has(normalized)) {
     return {
-      qtyText: `${formatWeightQty(quantity)}\n${formatWeightQty(quantity * 1000)}`,
-      unitText: "MT\nKGS",
+      qtyText: `${formatWeightQty(quantity)}\n(${formatWeightQty(quantity * 1000)})`,
+      unitText: "MT\n(KGS)",
     };
   }
   if (KG_UNITS.has(normalized)) {
     return {
-      qtyText: `${formatWeightQty(quantity / 1000)}\n${formatWeightQty(quantity)}`,
-      unitText: "MT\nKGS",
+      qtyText: `${formatWeightQty(quantity / 1000)}\n(${formatWeightQty(quantity)})`,
+      unitText: "MT\n(KGS)",
     };
   }
   return { qtyText: String(quantity), unitText: unit };

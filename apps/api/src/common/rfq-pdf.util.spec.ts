@@ -219,10 +219,10 @@ describe("renderRfqPdf", () => {
 
   describe("Steel weight display in both MT and KGS", () => {
     it("formats MT quantities in both MT and KGS, and KG/KGS quantities in both MT and KGS", () => {
-      expect(formatRfqItemQtyAndUnit(5, "MT")).toEqual({ qtyText: "5\n5,000", unitText: "MT\nKGS" });
-      expect(formatRfqItemQtyAndUnit(2.5, "MT")).toEqual({ qtyText: "2.5\n2,500", unitText: "MT\nKGS" });
-      expect(formatRfqItemQtyAndUnit(500, "KG")).toEqual({ qtyText: "0.5\n500", unitText: "MT\nKGS" });
-      expect(formatRfqItemQtyAndUnit(2500, "KGS")).toEqual({ qtyText: "2.5\n2,500", unitText: "MT\nKGS" });
+      expect(formatRfqItemQtyAndUnit(5, "MT")).toEqual({ qtyText: "5\n(5,000)", unitText: "MT\n(KGS)" });
+      expect(formatRfqItemQtyAndUnit(2.5, "MT")).toEqual({ qtyText: "2.5\n(2,500)", unitText: "MT\n(KGS)" });
+      expect(formatRfqItemQtyAndUnit(500, "KG")).toEqual({ qtyText: "0.5\n(500)", unitText: "MT\n(KGS)" });
+      expect(formatRfqItemQtyAndUnit(2500, "KGS")).toEqual({ qtyText: "2.5\n(2,500)", unitText: "MT\n(KGS)" });
       expect(formatRfqItemQtyAndUnit(100, "BAG")).toEqual({ qtyText: "100", unitText: "BAG" });
     });
 
@@ -246,8 +246,8 @@ describe("renderRfqPdf", () => {
         })
       );
 
-      expect(textCalls).toContain("5\n5,000");
-      expect(textCalls).toContain("MT\nKGS");
+      expect(textCalls).toContain("5\n(5,000)");
+      expect(textCalls).toContain("MT\n(KGS)");
       expect(textCalls).toContain("100");
       expect(textCalls).toContain("BAG");
     });

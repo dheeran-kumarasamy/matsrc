@@ -26,10 +26,13 @@ export default function FloatingBrowseLink() {
   return (
     <Link
       href="/products"
-      className="posh-btn-solid fixed bottom-6 right-6 z-40 flex min-h-[44px] items-center gap-2 rounded-full px-5 py-3 text-sm font-medium shadow-lg"
+      aria-label="Browse Materials"
+      className="posh-btn-solid group fixed bottom-6 right-6 z-40 flex h-11 min-w-[44px] items-center justify-center rounded-full px-3 text-sm font-medium shadow-lg transition-all duration-200 hover:px-5 focus-visible:px-5"
     >
-      <Search size={18} />
-      <span className="hidden sm:inline">Browse Materials</span>
+      <Search size={18} className="shrink-0" />
+      <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-200 group-hover:ml-2 group-hover:max-w-[160px] group-hover:opacity-100 group-focus-visible:ml-2 group-focus-visible:max-w-[160px] group-focus-visible:opacity-100">
+        Browse Materials
+      </span>
     </Link>
   );
 }

@@ -34,6 +34,7 @@ vi.mock("@matsrc/db", async () => {
 const issueOtpChallenge = vi.fn();
 const verifyOtpChallenge = vi.fn();
 const deliverOtp = vi.fn();
+const deliverOtpViaWhatsApp = vi.fn();
 const checkOtpSendRateLimit = vi.fn((..._args: unknown[]) => ({ allowed: true, remaining: 10, retryAfterMs: 0 }));
 const checkOtpVerifyRateLimit = vi.fn((..._args: unknown[]) => ({ allowed: true, remaining: 10, retryAfterMs: 0 }));
 
@@ -41,6 +42,7 @@ vi.mock("@/lib/otp-service", () => ({
   issueOtpChallenge: (...args: unknown[]) => issueOtpChallenge(...args),
   verifyOtpChallenge: (...args: unknown[]) => verifyOtpChallenge(...args),
   deliverOtp: (...args: unknown[]) => deliverOtp(...args),
+  deliverOtpViaWhatsApp: (...args: unknown[]) => deliverOtpViaWhatsApp(...args),
   checkOtpSendRateLimit: (...args: unknown[]) => checkOtpSendRateLimit(...args),
   checkOtpVerifyRateLimit: (...args: unknown[]) => checkOtpVerifyRateLimit(...args),
 }));
@@ -111,6 +113,106 @@ describe("POST /purchase-orders/[id]/send-otp (C37)", () => {
     expect(issueOtpChallenge).toHaveBeenCalledWith(
       expect.objectContaining({ purpose: "PO_APPROVAL_OTP", purchaseOrderId: "po-1", userId: "user-1" })
     );
+  });
+
+  it("delivers PO approval OTP via WhatsApp for phone-registered builders with synthetic @phone.buildohub.in email", async () => {
+    purchaseOrderFindFirst.mockResolvedValue(
+      fakePo({
+        builder: {
+          id: "user-1",
+          email: "919566747047@phone.buildohub.in",
+          phone: "+919566747047",
+          whatsappNumber: "9566747047",
+          name: "Builder",
+        },
+      })
+    );
+    issueOtpChallenge.mockResolvedValue({ ok: true, challengeId: "c1", otp: "123456", expiresAt: new Date() });
+    deliverOtpViaWhatsApp.mockResolvedValue({ ok: true, channel: "WHATSAPP", maskedTarget: "+91 ******7047" });
+
+    const { POST } = await import("@/app/api/builder/purchase-orders/[id]/send-otp/route");
+    const res = await POST(makeRequest({}), { params: { id: "po-1" } });
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data.channel).toBe("WHATSAPP");
+    expect(deliverOtpViaWhatsApp).toHaveBeenCalledWith("c1", "+919566747047", "123456");
+    expect(deliverOtp).not.toHaveBeenCalled();
+  });
+
+  it("does not attempt email delivery to synthetic @phone.buildohub.in when WhatsApp delivery fails", async () => {
+    purchaseOrderFindFirst.mockResolvedValue(
+      fakePo({
+        builder: {
+          id: "user-1",
+          email: "919566747047@phone.buildohub.in",
+          phone: "+919566747047",
+          whatsappNumber: null,
+          name: "Builder",
+        },
+      })
+    );
+    issueOtpChallenge.mockResolvedValue({ ok: true, challengeId: "c1", otp: "123456", expiresAt: new Date() });
+    deliverOtpViaWhatsApp.mockResolvedValue({
+      ok: false,
+      code: "WHATSAPP_SEND_FAILED",
+      message: "We couldn't send the OTP to WhatsApp.",
+    });
+
+    const { POST } = await import("@/app/api/builder/purchase-orders/[id]/send-otp/route");
+    const res = await POST(makeRequest({}), { params: { id: "po-1" } });
+
+    expect(res.status).toBe(503);
+    expect(deliverOtp).not.toHaveBeenCalled();
+  });
+
+  it("falls back to real email when WhatsApp fails and a real email is on file", async () => {
+    purchaseOrderFindFirst.mockResolvedValue(
+      fakePo({
+        builder: {
+          id: "user-1",
+          email: "builder@example.com",
+          phone: "+919566747047",
+          whatsappNumber: null,
+          name: "Builder",
+        },
+      })
+    );
+    issueOtpChallenge.mockResolvedValue({ ok: true, challengeId: "c1", otp: "123456", expiresAt: new Date() });
+    deliverOtpViaWhatsApp.mockResolvedValue({
+      ok: false,
+      code: "WHATSAPP_SEND_FAILED",
+      message: "We couldn't send the OTP to WhatsApp.",
+    });
+    deliverOtp.mockResolvedValue({ ok: true, channel: "EMAIL", maskedTarget: "bu***@example.com" });
+
+    const { POST } = await import("@/app/api/builder/purchase-orders/[id]/send-otp/route");
+    const res = await POST(makeRequest({}), { params: { id: "po-1" } });
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data.channel).toBe("EMAIL");
+    expect(deliverOtp).toHaveBeenCalledWith("c1", { phone: "+919566747047", email: "builder@example.com" }, "123456");
+  });
+
+  it("400s when the builder only has a synthetic email and no usable WhatsApp/phone number", async () => {
+    purchaseOrderFindFirst.mockResolvedValue(
+      fakePo({
+        builder: {
+          id: "user-1",
+          email: "919566747047@phone.buildohub.in",
+          phone: null,
+          whatsappNumber: null,
+          name: "Builder",
+        },
+      })
+    );
+
+    const { POST } = await import("@/app/api/builder/purchase-orders/[id]/send-otp/route");
+    const res = await POST(makeRequest({}), { params: { id: "po-1" } });
+
+    expect(res.status).toBe(400);
+    expect(issueOtpChallenge).not.toHaveBeenCalled();
   });
 });
 

@@ -1,10 +1,26 @@
 import { NextResponse } from "next/server";
-import { PurchaseOrderStatus } from "@matsrc/db";
+import { PurchaseOrderStatus, OtpPurpose } from "@matsrc/db";
 import { prisma, getOrCreateBuilder, getUserCtx } from "@/lib/builder-db";
-import { issueOtpChallenge, deliverOtp, checkOtpSendRateLimit } from "@/lib/otp-service";
-import { OtpPurpose } from "@matsrc/db";
+import { normalizePhone } from "@/lib/contact-verification/validation";
+import { issueOtpChallenge, deliverOtp, deliverOtpViaWhatsApp, checkOtpSendRateLimit } from "@/lib/otp-service";
 
 export const dynamic = "force-dynamic";
+
+function isPlaceholderEmail(email?: string | null): boolean {
+  return Boolean(email && /@(?:supplier\.)?phone\.buildohub\.in$/i.test(email.trim()));
+}
+
+function resolveWhatsappTarget(builder: {
+  whatsappNumber?: string | null;
+  phone?: string | null;
+}): string | null {
+  for (const candidate of [builder.whatsappNumber, builder.phone]) {
+    if (!candidate) continue;
+    const normalized = normalizePhone(candidate);
+    if (normalized) return normalized;
+  }
+  return null;
+}
 
 // POST /api/builder/purchase-orders/[id]/send-otp — C37 fix.
 //
@@ -43,16 +59,19 @@ export async function POST(request: Request, { params }: { params: { id: string 
       return NextResponse.json({ error: "Only draft purchase orders can be approved" }, { status: 400 });
     }
 
-    if (!po.builder.email) {
+    const realEmail = po.builder.email && !isPlaceholderEmail(po.builder.email) ? po.builder.email : null;
+    const whatsappTarget = resolveWhatsappTarget(po.builder);
+
+    if (!po.builder.email || (!whatsappTarget && !realEmail)) {
       return NextResponse.json(
-        { error: "No registered email on file to send the approval OTP to." },
+        { error: "No registered WhatsApp number or email on file to send the approval OTP to." },
         { status: 400 }
       );
     }
 
-    // Scoped to (purpose, identifier=email, purchaseOrderId) — an OTP issued
-    // for one PO can never approve a different PO, and never satisfies
-    // LOGIN_OTP verification (see lib/otp-service/challenge.ts).
+    // Scoped to (purpose, identifier=po.builder.email, purchaseOrderId) — matches
+    // approve/route.ts's verification scope even when delivered over WhatsApp
+    // (phone-login builders carry a synthetic `@phone.buildohub.in` User.email).
     const issued = await issueOtpChallenge({
       purpose: OtpPurpose.PO_APPROVAL_OTP,
       identifier: po.builder.email,
@@ -64,11 +83,28 @@ export async function POST(request: Request, { params }: { params: { id: string 
       return NextResponse.json({ error: issued.message }, { status: 429 });
     }
 
-    // SMS (MSG91) is currently disabled (same as C20) — the OTP is always
-    // sent via email, which is why a registered email is required above.
+    // Prefer WhatsApp (matches login OTP primary channel and works for
+    // phone-registered builders whose User.email is `@phone.buildohub.in`).
+    if (whatsappTarget) {
+      const waDelivery = await deliverOtpViaWhatsApp(issued.challengeId, whatsappTarget, issued.otp);
+      if (waDelivery.ok) {
+        return NextResponse.json({
+          ok: true,
+          channel: waDelivery.channel,
+          maskedTarget: waDelivery.maskedTarget,
+          message: `OTP sent via WhatsApp to ${waDelivery.maskedTarget}.`,
+        });
+      }
+      if (!realEmail) {
+        return NextResponse.json({ error: waDelivery.message }, { status: 503 });
+      }
+    }
+
+    // SMS (MSG91) is currently disabled (same as C20) — deliver to real email
+    // when no WhatsApp number is available or as fallback when WhatsApp fails.
     const delivery = await deliverOtp(
       issued.challengeId,
-      { phone: po.builder.phone ?? null, email: po.builder.email },
+      { phone: po.builder.phone ?? null, email: realEmail },
       issued.otp
     );
 

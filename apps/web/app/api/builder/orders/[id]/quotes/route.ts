@@ -3,12 +3,19 @@ import {
   calculateQuoteChargesGst,
   formatDispatchDateIn,
   PaymentStatus,
+  roundCurrency,
   SupplierQuoteStatus,
 } from "@matsrc/db";
 import { prisma, getOrCreateBuilder, getUserCtx } from "@/lib/builder-db";
 import { getSupplierDisplayName } from "@/lib/supplier-display";
 
 export const dynamic = "force-dynamic";
+
+function toTimestamp(value: Date | string | null | undefined): number {
+  if (!value) return 0;
+  const ms = value instanceof Date ? value.getTime() : Date.parse(value);
+  return Number.isFinite(ms) ? ms : 0;
+}
 
 export async function GET(
   request: Request,
@@ -28,6 +35,9 @@ export async function GET(
         selectedSupplierId: true,
         selectedQuoteId: true,
         quoteSelectionCompletedAt: true,
+        items: {
+          select: { id: true },
+        },
         purchaseOrders: {
           select: { id: true, poNumber: true, status: true },
           take: 1,
@@ -58,7 +68,30 @@ export async function GET(
       ? "A Purchase Order has already been generated"
       : null;
 
-    const quotes = order.supplierQuotes.map((quote, idx) => {
+    // Keep only the latest approved quote per (supplierId, lineItemId) and assign
+    // a stable per-supplier anonymization index across all line items.
+    const sortedRaw = [...order.supplierQuotes]
+      .map((q, index) => ({ q, index, ts: toTimestamp((q as any).createdAt) }))
+      .sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : a.index - b.index));
+
+    const seenKeys = new Set<string>();
+    const latestQuotes: typeof order.supplierQuotes = [];
+    for (const { q } of sortedRaw) {
+      const key = `${q.supplierId}:${q.lineItemId ?? q.id}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      latestQuotes.push(q);
+    }
+
+    const supplierIndexMap = new Map<string, number>();
+    for (const q of latestQuotes) {
+      if (!supplierIndexMap.has(q.supplierId)) {
+        supplierIndexMap.set(q.supplierId, supplierIndexMap.size);
+      }
+    }
+
+    const quotes = latestQuotes.map((quote) => {
+      const supplierIdx = supplierIndexMap.get(quote.supplierId) ?? 0;
       const buyerUnitPrice = Number(quote.buyerUnitPrice ?? quote.unitPrice);
       const quantity = quote.quantity ?? quote.lineItem.quantity;
       const gstRatePercent = quote.gstRatePercent !== null ? Number(quote.gstRatePercent) : 18;
@@ -86,7 +119,7 @@ export async function GET(
       return {
         id: quote.id,
         supplierId: quote.supplierId,
-        supplierName: getSupplierDisplayName(quote.supplier?.companyName, quote.supplierId, idx),
+        supplierName: getSupplierDisplayName(quote.supplier?.companyName, quote.supplierId, supplierIdx),
         lineItemId: quote.lineItemId,
         materialName: quote.lineItem.product.name,
         quantity,
@@ -111,6 +144,67 @@ export async function GET(
       };
     });
 
+    const totalOrderItemCount = Array.isArray((order as any).items)
+      ? (order as any).items.length
+      : new Set(quotes.map((q) => q.lineItemId)).size;
+
+    const groupedBySupplier = new Map<string, typeof quotes>();
+    for (const q of quotes) {
+      const list = groupedBySupplier.get(q.supplierId) ?? [];
+      list.push(q);
+      groupedBySupplier.set(q.supplierId, list);
+    }
+
+    const supplierSummaries = Array.from(groupedBySupplier.entries())
+      .map(([supplierId, lines]) => {
+        const itemsSubtotal = roundCurrency(lines.reduce((sum, l) => sum + l.lineSubtotal, 0));
+        const itemsGst = roundCurrency(lines.reduce((sum, l) => sum + l.gstAmount, 0));
+        const itemsTotal = roundCurrency(lines.reduce((sum, l) => sum + l.lineTotal, 0));
+        const quoteWithExtras =
+          lines.find(
+            (l) =>
+              l.freightCharges != null ||
+              l.loadingCharges != null ||
+              l.unloadingCharges != null ||
+              l.otherCharges != null ||
+              l.dispatchDate != null
+          ) ?? lines[0];
+
+        const chargesSubtotal = quoteWithExtras?.chargesSubtotal ?? 0;
+        const chargesGstAmount = quoteWithExtras?.chargesGstAmount ?? 0;
+        const chargesTotal = quoteWithExtras?.chargesTotal ?? 0;
+        const grandTotal = roundCurrency(itemsTotal + chargesTotal);
+        const leadTimeDays =
+          lines.reduce<number | null>(
+            (maxLead, l) => (l.leadTimeDays != null ? Math.max(maxLead ?? 0, l.leadTimeDays) : maxLead),
+            null
+          ) ?? null;
+
+        return {
+          supplierId,
+          supplierName: lines[0].supplierName,
+          representativeQuoteId: lines[0].id,
+          quotedItemCount: new Set(lines.map((l) => l.lineItemId)).size,
+          totalOrderItemCount,
+          itemsSubtotal,
+          itemsGst,
+          itemsTotal,
+          freightCharges: quoteWithExtras?.freightCharges ?? null,
+          loadingCharges: quoteWithExtras?.loadingCharges ?? null,
+          unloadingCharges: quoteWithExtras?.unloadingCharges ?? null,
+          otherCharges: quoteWithExtras?.otherCharges ?? null,
+          chargesSubtotal,
+          chargesGstAmount,
+          chargesTotal,
+          grandTotal,
+          dispatchDate: quoteWithExtras?.dispatchDate ?? null,
+          leadTimeDays,
+          isSelected: lines.some((l) => l.isSelected),
+          lines,
+        };
+      })
+      .sort((a, b) => a.grandTotal - b.grandTotal);
+
     return NextResponse.json({
       orderId: order.id,
       enquiryId: order.enquiryId ?? order.id,
@@ -119,7 +213,9 @@ export async function GET(
       lockReason,
       selectedSupplierId: order.selectedSupplierId,
       selectedQuoteId: order.selectedQuoteId,
+      totalOrderItemCount,
       quotes,
+      supplierSummaries,
     });
   } catch (error) {
     console.error("Failed to load buyer quotes:", error);

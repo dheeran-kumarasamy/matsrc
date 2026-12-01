@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 export type BuyerQuoteItem = {
@@ -30,6 +30,29 @@ export type BuyerQuoteItem = {
   isSelected: boolean;
 };
 
+export type BuyerSupplierSummary = {
+  supplierId: string;
+  supplierName: string;
+  representativeQuoteId: string;
+  quotedItemCount: number;
+  totalOrderItemCount: number;
+  itemsSubtotal: number;
+  itemsGst: number;
+  itemsTotal: number;
+  freightCharges?: number | null;
+  loadingCharges?: number | null;
+  unloadingCharges?: number | null;
+  otherCharges?: number | null;
+  chargesSubtotal: number;
+  chargesGstAmount: number;
+  chargesTotal: number;
+  grandTotal: number;
+  dispatchDate: string | null;
+  leadTimeDays: number | null;
+  isSelected: boolean;
+  lines: BuyerQuoteItem[];
+};
+
 export type BuyerQuotesPayload = {
   orderId: string;
   enquiryId: string;
@@ -38,8 +61,18 @@ export type BuyerQuotesPayload = {
   lockReason: string | null;
   selectedSupplierId: string | null;
   selectedQuoteId: string | null;
+  totalOrderItemCount?: number;
   quotes: BuyerQuoteItem[];
+  supplierSummaries?: BuyerSupplierSummary[];
 };
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function fmtInr(value: number): string {
+  return `₹${value.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
 
 export function BuyerQuotationSelector({ orderId }: { orderId: string }) {
   const router = useRouter();
@@ -67,10 +100,68 @@ export function BuyerQuotationSelector({ orderId }: { orderId: string }) {
     fetchQuotes();
   }, [orderId]);
 
-  const handleSelectQuote = async (quote: BuyerQuoteItem) => {
+  const supplierOptions = useMemo<BuyerSupplierSummary[]>(() => {
+    if (!data) return [];
+    if (data.supplierSummaries && data.supplierSummaries.length > 0) {
+      return data.supplierSummaries;
+    }
+
+    const totalOrderItemCount =
+      data.totalOrderItemCount ?? new Set(data.quotes.map((q) => q.lineItemId)).size;
+    const grouped = new Map<string, BuyerQuoteItem[]>();
+    for (const q of data.quotes) {
+      const list = grouped.get(q.supplierId) ?? [];
+      list.push(q);
+      grouped.set(q.supplierId, list);
+    }
+
+    return Array.from(grouped.entries())
+      .map(([supplierId, lines]) => {
+        const itemsSubtotal = round2(lines.reduce((s, l) => s + l.lineSubtotal, 0));
+        const itemsGst = round2(lines.reduce((s, l) => s + l.gstAmount, 0));
+        const itemsTotal = round2(lines.reduce((s, l) => s + l.lineTotal, 0));
+        const extras =
+          lines.find(
+            (l) =>
+              l.freightCharges != null ||
+              l.loadingCharges != null ||
+              l.unloadingCharges != null ||
+              l.otherCharges != null ||
+              l.dispatchDate != null
+          ) ?? lines[0];
+
+        const chargesTotal = extras?.chargesTotal ?? 0;
+        const grandTotal = round2(itemsTotal + chargesTotal);
+        return {
+          supplierId,
+          supplierName: lines[0].supplierName,
+          representativeQuoteId: lines[0].id,
+          quotedItemCount: new Set(lines.map((l) => l.lineItemId)).size,
+          totalOrderItemCount,
+          itemsSubtotal,
+          itemsGst,
+          itemsTotal,
+          freightCharges: extras?.freightCharges ?? null,
+          loadingCharges: extras?.loadingCharges ?? null,
+          unloadingCharges: extras?.unloadingCharges ?? null,
+          otherCharges: extras?.otherCharges ?? null,
+          chargesSubtotal: extras?.chargesSubtotal ?? 0,
+          chargesGstAmount: extras?.chargesGstAmount ?? 0,
+          chargesTotal,
+          grandTotal,
+          dispatchDate: extras?.dispatchDate ?? null,
+          leadTimeDays: extras?.leadTimeDays ?? null,
+          isSelected: lines.some((l) => l.isSelected),
+          lines,
+        };
+      })
+      .sort((a, b) => a.grandTotal - b.grandTotal);
+  }, [data]);
+
+  const handleSelectSupplierQuote = async (quoteId: string) => {
     if (data?.isLocked) return;
 
-    setSelectingQuoteId(quote.id);
+    setSelectingQuoteId(quoteId);
     setError(null);
     setSuccessMessage(null);
 
@@ -78,7 +169,7 @@ export function BuyerQuotationSelector({ orderId }: { orderId: string }) {
       const res = await fetch(`/api/builder/orders/${orderId}/select-quote`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ quoteId: quote.id }),
+        body: JSON.stringify({ quoteId }),
       });
 
       const json = await res.json();
@@ -104,7 +195,7 @@ export function BuyerQuotationSelector({ orderId }: { orderId: string }) {
     );
   }
 
-  if (!data || data.quotes.length === 0) {
+  if (!data || supplierOptions.length === 0) {
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex items-center gap-3">
@@ -124,7 +215,10 @@ export function BuyerQuotationSelector({ orderId }: { orderId: string }) {
     );
   }
 
-  const hasSelectedQuote = data.quotes.some((q) => q.isSelected);
+  const hasSelectedQuote = supplierOptions.some((s) => s.isSelected);
+  const completeOptions = supplierOptions.filter((s) => s.quotedItemCount >= s.totalOrderItemCount);
+  const lowestCompleteTotal =
+    completeOptions.length > 1 ? Math.min(...completeOptions.map((s) => s.grandTotal)) : null;
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
@@ -132,11 +226,11 @@ export function BuyerQuotationSelector({ orderId }: { orderId: string }) {
         <div>
           <h3 className="text-base font-bold text-slate-900">Quotations for this Enquiry</h3>
           <p className="text-xs text-slate-500">
-            Select a quotation to confirm pricing. You may switch to another quotation until a Purchase Order is issued or payment is completed.
+            Compare line-item rates and total order value across suppliers. Select an option to confirm pricing until a Purchase Order is issued or payment is completed.
           </p>
         </div>
         <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
-          {data.quotes.length} Option(s) Available
+          {supplierOptions.length} Supplier Option{supplierOptions.length === 1 ? "" : "s"} Available
         </span>
       </div>
 
@@ -163,133 +257,188 @@ export function BuyerQuotationSelector({ orderId }: { orderId: string }) {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {data.quotes.map((quote) => (
-          <div
-            key={quote.id}
-            className={`flex flex-col justify-between rounded-xl border p-4 transition-all ${
-              quote.isSelected
-                ? "border-emerald-500 bg-emerald-50/20 ring-1 ring-emerald-500"
-                : "border-slate-200 bg-white hover:border-slate-300 shadow-sm"
-            }`}
-          >
-            <div>
-              <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-                <span className="font-bold text-slate-900 text-sm">{quote.supplierName}</span>
-                {quote.isSelected ? (
-                  <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-bold text-white flex items-center gap-1">
-                    <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7" />
-                    </svg>
-                    Selected
+      <div className="space-y-4">
+        {supplierOptions.map((option) => {
+          const isPartial = option.totalOrderItemCount > 0 && option.quotedItemCount < option.totalOrderItemCount;
+          const isLowest = !isPartial && lowestCompleteTotal !== null && option.grandTotal === lowestCompleteTotal;
+
+          return (
+            <div
+              key={option.supplierId}
+              className={`rounded-xl border p-4 transition-all ${
+                option.isSelected
+                  ? "border-emerald-500 bg-emerald-50/20 ring-1 ring-emerald-500"
+                  : "border-slate-200 bg-white hover:border-slate-300 shadow-sm"
+              }`}
+            >
+              {/* Supplier Header + Order Total */}
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-slate-900 text-base">{option.supplierName}</span>
+                    {option.isSelected ? (
+                      <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-bold text-white flex items-center gap-1">
+                        <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7" />
+                        </svg>
+                        Selected
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
+                        Option
+                      </span>
+                    )}
+                    {isLowest && (
+                      <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                        Best Total Price
+                      </span>
+                    )}
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                        isPartial ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700"
+                      }`}
+                    >
+                      {option.quotedItemCount}/{option.totalOrderItemCount} items quoted
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+                    {option.dispatchDate && <span>Dispatch Date: <strong className="text-slate-700">{option.dispatchDate}</strong></span>}
+                    {option.leadTimeDays && <span>Est. Lead Time: <strong className="text-slate-700">{option.leadTimeDays} business days</strong></span>}
+                  </div>
+                </div>
+
+                <div className="text-right">
+                  <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Total Order Value
                   </span>
-                ) : (
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
-                    Option
-                  </span>
-                )}
+                  <span className="text-xl font-extrabold text-slate-950">{fmtInr(option.grandTotal)}</span>
+                </div>
               </div>
 
-              <div className="mt-3 space-y-1.5 text-xs">
+              {/* Per-Line Quotation Breakdown */}
+              <div className="mt-3 overflow-x-auto">
+                <table className="min-w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      <th className="py-2 pr-3">Material</th>
+                      <th className="py-2 px-2 text-right">Qty</th>
+                      <th className="py-2 px-2 text-right">Unit Rate</th>
+                      <th className="py-2 px-2 text-right">Subtotal</th>
+                      <th className="py-2 px-2 text-right">GST</th>
+                      <th className="py-2 pl-2 text-right">Line Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {option.lines.map((line) => (
+                      <tr key={line.id} className="text-slate-700">
+                        <td className="py-2 pr-3 font-medium text-slate-900">{line.materialName}</td>
+                        <td className="py-2 px-2 text-right whitespace-nowrap">
+                          {line.quantity} {line.unit}
+                        </td>
+                        <td className="py-2 px-2 text-right whitespace-nowrap font-semibold text-slate-900">
+                          {fmtInr(line.buyerUnitPrice)}/{line.unit}
+                        </td>
+                        <td className="py-2 px-2 text-right whitespace-nowrap">{fmtInr(line.lineSubtotal)}</td>
+                        <td className="py-2 px-2 text-right whitespace-nowrap text-slate-500">
+                          {fmtInr(line.gstAmount)} ({line.gstRatePercent}%)
+                        </td>
+                        <td className="py-2 pl-2 text-right whitespace-nowrap font-bold text-slate-950">
+                          {fmtInr(line.lineTotal)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Order Charges & Final Payable Summary */}
+              <div className="mt-3 rounded-lg bg-slate-50 p-3 text-xs space-y-1">
                 <div className="flex justify-between text-slate-600">
-                  <span>Unit Rate:</span>
-                  <span className="font-bold text-slate-900">
-                    ₹{quote.buyerUnitPrice.toLocaleString("en-IN")}/{quote.unit}
-                  </span>
+                  <span>Items Subtotal (Excl. GST):</span>
+                  <span className="font-medium text-slate-800">{fmtInr(option.itemsSubtotal)}</span>
                 </div>
                 <div className="flex justify-between text-slate-600">
-                  <span>Quantity:</span>
-                  <span>{quote.quantity} {quote.unit}</span>
+                  <span>Items GST:</span>
+                  <span className="font-medium text-slate-800">{fmtInr(option.itemsGst)}</span>
                 </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Subtotal (Excl. GST):</span>
-                  <span>₹{quote.lineSubtotal.toLocaleString("en-IN")}</span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>GST ({quote.gstRatePercent}%):</span>
-                  <span>₹{quote.gstAmount.toLocaleString("en-IN")}</span>
-                </div>
-                {(quote.freightCharges ?? 0) > 0 && (
+                {(option.freightCharges ?? 0) > 0 && (
                   <div className="flex justify-between text-slate-600">
                     <span>Freight Charges:</span>
-                    <span>₹{quote.freightCharges!.toLocaleString("en-IN")}</span>
+                    <span>{fmtInr(option.freightCharges!)}</span>
                   </div>
                 )}
-                {(quote.loadingCharges ?? 0) > 0 && (
+                {(option.loadingCharges ?? 0) > 0 && (
                   <div className="flex justify-between text-slate-600">
                     <span>Loading Charges:</span>
-                    <span>₹{quote.loadingCharges!.toLocaleString("en-IN")}</span>
+                    <span>{fmtInr(option.loadingCharges!)}</span>
                   </div>
                 )}
-                {(quote.unloadingCharges ?? 0) > 0 && (
+                {(option.unloadingCharges ?? 0) > 0 && (
                   <div className="flex justify-between text-slate-600">
                     <span>Unloading Charges:</span>
-                    <span>₹{quote.unloadingCharges!.toLocaleString("en-IN")}</span>
+                    <span>{fmtInr(option.unloadingCharges!)}</span>
                   </div>
                 )}
-                {(quote.otherCharges ?? 0) > 0 && (
+                {(option.otherCharges ?? 0) > 0 && (
                   <div className="flex justify-between text-slate-600">
                     <span>Other Charges:</span>
-                    <span>₹{quote.otherCharges!.toLocaleString("en-IN")}</span>
+                    <span>{fmtInr(option.otherCharges!)}</span>
                   </div>
                 )}
-                {(quote.chargesGstAmount ?? 0) > 0 && (
+                {(option.chargesGstAmount ?? 0) > 0 && (
                   <div className="flex justify-between text-slate-600">
-                    <span>GST on Charges (18%):</span>
-                    <span>₹{quote.chargesGstAmount!.toLocaleString("en-IN")}</span>
+                    <span>GST on Extra Charges (18%):</span>
+                    <span>{fmtInr(option.chargesGstAmount)}</span>
                   </div>
                 )}
-                {quote.dispatchDate && (
-                  <div className="flex justify-between text-slate-600">
-                    <span>Dispatch Date:</span>
-                    <span className="font-medium text-slate-800">{quote.dispatchDate}</span>
-                  </div>
-                )}
-                {quote.leadTimeDays && (
-                  <div className="flex justify-between text-slate-600">
-                    <span>Est. Lead Time:</span>
-                    <span className="font-medium text-slate-800">{quote.leadTimeDays} business days</span>
-                  </div>
-                )}
-                <div className="flex justify-between border-t border-slate-100 pt-2 text-sm font-extrabold text-slate-950">
-                  <span>Total Payable:</span>
-                  <span>₹{(quote.lineTotal + (quote.chargesTotal ?? 0)).toLocaleString("en-IN")}</span>
+                <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-extrabold text-slate-950">
+                  <span>Total Order Value (Total Payable):</span>
+                  <span>{fmtInr(option.grandTotal)}</span>
                 </div>
               </div>
-            </div>
 
-            <div className="mt-4 pt-3 border-t border-slate-100">
-              {quote.isSelected ? (
-                <button
-                  type="button"
-                  disabled
-                  className="w-full rounded-lg bg-emerald-100 py-2 text-xs font-bold text-emerald-800 cursor-default"
-                >
-                  ✓ Current Active Quotation
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={data.isLocked || selectingQuoteId === quote.id}
-                  onClick={() => handleSelectQuote(quote)}
-                  className={`w-full rounded-lg py-2 text-xs font-bold transition-all shadow-sm ${
-                    data.isLocked
-                      ? "bg-slate-100 text-slate-400 cursor-not-allowed"
+              {/* Action Footer */}
+              <div className="mt-4 pt-3 border-t border-slate-100">
+                {option.isSelected ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full rounded-lg bg-emerald-100 py-2 text-xs font-bold text-emerald-800 cursor-default"
+                  >
+                    ✓ Current Active Quotation
+                  </button>
+                ) : isPartial ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full rounded-lg bg-amber-50 border border-amber-200 py-2 text-xs font-semibold text-amber-800 cursor-not-allowed"
+                  >
+                    Partial quote ({option.quotedItemCount}/{option.totalOrderItemCount} items) — awaiting remaining items
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={data.isLocked || selectingQuoteId === option.representativeQuoteId}
+                    onClick={() => handleSelectSupplierQuote(option.representativeQuoteId)}
+                    className={`w-full rounded-lg py-2 text-xs font-bold transition-all shadow-sm ${
+                      data.isLocked
+                        ? "bg-slate-100 text-slate-400 cursor-not-allowed"
+                        : hasSelectedQuote
+                        ? "bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 hover:border-slate-400"
+                        : "bg-slate-900 text-white hover:bg-slate-800"
+                    }`}
+                  >
+                    {selectingQuoteId === option.representativeQuoteId
+                      ? "Updating..."
                       : hasSelectedQuote
-                      ? "bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 hover:border-slate-400"
-                      : "bg-slate-900 text-white hover:bg-slate-800"
-                  }`}
-                >
-                  {selectingQuoteId === quote.id
-                    ? "Updating..."
-                    : hasSelectedQuote
-                    ? "Switch to this Quote"
-                    : "Confirm this Quote"}
-                </button>
-              )}
+                      ? "Switch to this Quote"
+                      : "Confirm this Quote"}
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

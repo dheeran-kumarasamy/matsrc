@@ -89,15 +89,24 @@ export async function POST(
     const isSwitch = Boolean(order.selectedSupplierId && order.selectedSupplierId !== quote.supplierId);
 
     await prisma.$transaction(async (tx) => {
-      // Find all quotes from this winning supplier for this order that have been approved
-      const supplierQuotes = await tx.supplierQuote.findMany({
+      // Find the latest approved quote per lineItem from this winning supplier
+      const allSupplierQuotes = await tx.supplierQuote.findMany({
         where: {
           enquiryId: order.id,
           supplierId: quote.supplierId,
           status: SupplierQuoteStatus.SENT_TO_BUYER,
         },
         include: { lineItem: true },
+        orderBy: { createdAt: "desc" },
       });
+
+      const seenLineIds = new Set<string>();
+      const supplierQuotes = [];
+      for (const sq of allSupplierQuotes) {
+        if (seenLineIds.has(sq.lineItemId)) continue;
+        seenLineIds.add(sq.lineItemId);
+        supplierQuotes.push(sq);
+      }
 
       // Update all line items covered by this supplier's approved quotes
       for (const sq of supplierQuotes) {

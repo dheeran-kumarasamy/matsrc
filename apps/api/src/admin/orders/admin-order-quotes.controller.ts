@@ -3,7 +3,7 @@ import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
 import { AdminOrderQuotesService } from "./admin-order-quotes.service";
-import { ReviewSupplierQuoteDto } from "./dto/review-supplier-quote.dto";
+import { ReviewSupplierQuoteDto, ReviewSupplierQuotesBatchDto } from "./dto/review-supplier-quote.dto";
 
 @Controller("admin/orders")
 @UseGuards(OptionalJwtAuthGuard, RoleGuard)
@@ -26,6 +26,16 @@ export class AdminOrderQuotesController {
   @Get()
   async getQuotes(@Param("orderId") orderId: string) {
     return this.quotesService.getQuotes(orderId);
+  }
+
+  @Post("review-batch")
+  async reviewBatch(
+    @Param("orderId") orderId: string,
+    @Body() dto: ReviewSupplierQuotesBatchDto,
+    @Req() req: any
+  ) {
+    const adminUserId = req.user?.id || req.user?.userId || "admin";
+    return this.quotesService.reviewBatch(orderId, dto, adminUserId);
   }
 
   @Post(":quoteId/review")

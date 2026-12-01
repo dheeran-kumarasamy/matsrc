@@ -144,6 +144,99 @@ describe("Buyer Quotations API", () => {
       });
     });
 
+    it("deduplicates revisions, keeps stable anonymized supplier labels across items, and returns supplierSummaries", async () => {
+      mockOrder.current = {
+        id: "order-multi",
+        enquiryId: "EQ-002",
+        status: "PLACED",
+        paymentStatus: "PENDING",
+        selectedSupplierId: null,
+        selectedQuoteId: null,
+        quoteSelectionCompletedAt: null,
+        items: [{ id: "item-1" }, { id: "item-2" }],
+        purchaseOrders: [],
+        supplierQuotes: [
+          {
+            id: "q-sup1-i1-v2",
+            supplierId: "sup-1",
+            supplier: { id: "sup-1", companyName: "Hindustan" },
+            lineItemId: "item-1",
+            lineItem: { quantity: 2, product: { id: "p-1", name: "TMT 25mm", unit: "MT" } },
+            unitPrice: 1000,
+            buyerUnitPrice: 1000,
+            currency: "INR",
+            leadTimeDays: 3,
+            freightCharges: 1000,
+            loadingCharges: 0,
+            unloadingCharges: 0,
+            otherCharges: 0,
+            lineSubtotal: 2000,
+            gstRatePercent: 18,
+            gstAmount: 360,
+            lineTotal: 2360,
+            sentToBuyerAt: new Date("2026-12-01T14:20:00Z"),
+            createdAt: new Date("2026-12-01T14:15:00Z"),
+          },
+          {
+            id: "q-sup1-i1-v1",
+            supplierId: "sup-1",
+            supplier: { id: "sup-1", companyName: "Hindustan" },
+            lineItemId: "item-1",
+            lineItem: { quantity: 2, product: { id: "p-1", name: "TMT 25mm", unit: "MT" } },
+            unitPrice: 1200,
+            buyerUnitPrice: 1200,
+            currency: "INR",
+            leadTimeDays: 3,
+            freightCharges: 1000,
+            lineSubtotal: 2400,
+            gstRatePercent: 18,
+            gstAmount: 432,
+            lineTotal: 2832,
+            sentToBuyerAt: new Date("2026-12-01T14:05:00Z"),
+            createdAt: new Date("2026-12-01T14:05:00Z"),
+          },
+          {
+            id: "q-sup1-i2-v1",
+            supplierId: "sup-1",
+            supplier: { id: "sup-1", companyName: "Hindustan" },
+            lineItemId: "item-2",
+            lineItem: { quantity: 1, product: { id: "p-2", name: "TMT 16mm", unit: "MT" } },
+            unitPrice: 500,
+            buyerUnitPrice: 500,
+            currency: "INR",
+            leadTimeDays: 3,
+            freightCharges: 1000,
+            lineSubtotal: 500,
+            gstRatePercent: 18,
+            gstAmount: 90,
+            lineTotal: 590,
+            sentToBuyerAt: new Date("2026-12-01T14:20:00Z"),
+            createdAt: new Date("2026-12-01T14:15:00Z"),
+          },
+        ],
+      };
+
+      const res = await GET(new Request("http://localhost/api/builder/orders/order-multi/quotes"), {
+        params: { id: "order-multi" },
+      });
+      const data = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(data.quotes).toHaveLength(2);
+      expect(data.quotes[0].supplierName).toBe(data.quotes[1].supplierName);
+      expect(data.supplierSummaries).toHaveLength(1);
+      expect(data.supplierSummaries[0]).toMatchObject({
+        supplierId: "sup-1",
+        quotedItemCount: 2,
+        totalOrderItemCount: 2,
+        itemsSubtotal: 2500,
+        itemsGst: 450,
+        itemsTotal: 2950,
+        chargesTotal: 1180,
+        grandTotal: 4130,
+      });
+    });
+
     it("indicates isLocked: true when order is paid", async () => {
       mockOrder.current = {
         id: "order-1",

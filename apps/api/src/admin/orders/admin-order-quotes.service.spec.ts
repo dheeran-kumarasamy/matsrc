@@ -18,6 +18,7 @@ describe("AdminOrderQuotesService", () => {
       supplierQuote: {
         findFirst: vi.fn(),
         update: vi.fn(),
+        updateMany: vi.fn(),
       },
     };
     markupService = {
@@ -321,6 +322,203 @@ describe("AdminOrderQuotesService", () => {
       expect(result[0].totalQuotesCount).toBe(1);
       expect(result[0].sentToBuyerCount).toBe(1);
       expect(result[0].pendingReviewCount).toBe(0);
+    });
+
+    it("deduplicates revised quotes per (supplierId, lineItemId) in listOrders so latest revision status wins", async () => {
+      prisma.order.findMany.mockResolvedValue([
+        {
+          id: "order-rev",
+          orderNumber: null,
+          enquiryId: "EQ/2609/00006",
+          status: "PLACED",
+          paymentStatus: "PENDING",
+          createdAt: new Date(),
+          user: { id: "u-1", name: "Builder", email: "builder@test.com", phone: "123" },
+          items: [{ id: "i-1", quantity: 2, product: { id: "p-1", name: "TMT", unit: "MT" } }],
+          purchaseOrders: [],
+          supplierQuotes: [
+            {
+              id: "q-new",
+              supplierId: "sup-1",
+              lineItemId: "i-1",
+              status: SupplierQuoteStatus.PENDING_ADMIN_REVIEW,
+              unitPrice: 63000,
+              buyerUnitPrice: null,
+              createdAt: new Date("2026-12-01T14:15:00Z"),
+            },
+            {
+              id: "q-old",
+              supplierId: "sup-1",
+              lineItemId: "i-1",
+              status: SupplierQuoteStatus.SENT_TO_BUYER,
+              unitPrice: 65000,
+              buyerUnitPrice: 66000,
+              createdAt: new Date("2026-12-01T14:05:00Z"),
+            },
+          ],
+        },
+      ]);
+
+      const result = await service.listOrders();
+      expect(result[0].totalQuotesCount).toBe(1);
+      expect(result[0].pendingReviewCount).toBe(1);
+      expect(result[0].sentToBuyerCount).toBe(0);
+    });
+  });
+
+  describe("revision deduplication, supplierSummaries & reviewBatch", () => {
+    it("deduplicates revised line quotes to latest per (supplierId, lineItemId) and counts order-level charges once per supplier", async () => {
+      prisma.order.findUnique.mockResolvedValue({
+        id: "order-rev",
+        enquiryId: "EQ/2609/00006",
+        status: "PLACED",
+        paymentStatus: "PENDING",
+        selectedSupplierId: null,
+        selectedQuoteId: null,
+        user: { name: "Builder", email: "b@test.com", phone: "123" },
+        items: [
+          { id: "item-1", quantity: 2, product: { id: "p-1", name: "25mm TMT", unit: "MT", categoryId: "c-1" } },
+          { id: "item-2", quantity: 1, product: { id: "p-2", name: "16mm TMT", unit: "MT", categoryId: "c-1" } },
+        ],
+        purchaseOrders: [],
+        supplierQuotes: [
+          {
+            id: "s1-i1-v2",
+            enquiryId: "order-rev",
+            supplierId: "sup-1",
+            supplier: { id: "sup-1", companyName: "Hindustan Hardwares" },
+            lineItemId: "item-1",
+            lineItem: { quantity: 2, product: { id: "p-1", name: "25mm TMT", unit: "MT", categoryId: "c-1" } },
+            unitPrice: 1000,
+            currency: "INR",
+            leadTimeDays: 3,
+            freightCharges: 1000,
+            loadingCharges: 0,
+            unloadingCharges: 0,
+            otherCharges: 0,
+            status: SupplierQuoteStatus.PENDING_ADMIN_REVIEW,
+            sentToBuyerAt: null,
+            reviewedByAdminId: null,
+            adminNotes: null,
+            createdAt: new Date("2026-12-01T14:15:00Z"),
+            quantity: 2,
+            gstRatePercent: 18,
+            buyerUnitPrice: null,
+            markupPercent: null,
+            markupAmount: null,
+          },
+          {
+            id: "s1-i1-v1",
+            enquiryId: "order-rev",
+            supplierId: "sup-1",
+            supplier: { id: "sup-1", companyName: "Hindustan Hardwares" },
+            lineItemId: "item-1",
+            lineItem: { quantity: 2, product: { id: "p-1", name: "25mm TMT", unit: "MT", categoryId: "c-1" } },
+            unitPrice: 1200,
+            currency: "INR",
+            leadTimeDays: 3,
+            freightCharges: 1000,
+            status: SupplierQuoteStatus.PENDING_ADMIN_REVIEW,
+            sentToBuyerAt: null,
+            reviewedByAdminId: null,
+            adminNotes: null,
+            createdAt: new Date("2026-12-01T14:06:00Z"),
+            quantity: 2,
+            gstRatePercent: 18,
+            buyerUnitPrice: null,
+            markupPercent: null,
+            markupAmount: null,
+          },
+          {
+            id: "s1-i2-v1",
+            enquiryId: "order-rev",
+            supplierId: "sup-1",
+            supplier: { id: "sup-1", companyName: "Hindustan Hardwares" },
+            lineItemId: "item-2",
+            lineItem: { quantity: 1, product: { id: "p-2", name: "16mm TMT", unit: "MT", categoryId: "c-1" } },
+            unitPrice: 500,
+            currency: "INR",
+            leadTimeDays: 3,
+            freightCharges: 1000,
+            status: SupplierQuoteStatus.PENDING_ADMIN_REVIEW,
+            sentToBuyerAt: null,
+            reviewedByAdminId: null,
+            adminNotes: null,
+            createdAt: new Date("2026-12-01T14:15:00Z"),
+            quantity: 1,
+            gstRatePercent: 18,
+            buyerUnitPrice: null,
+            markupPercent: null,
+            markupAmount: null,
+          },
+        ],
+      });
+
+      markupService.resolveMarkupForProduct.mockResolvedValue(null);
+
+      const result = await service.getQuotes("order-rev");
+      expect(result.quotes.map((q) => q.id)).toEqual(["s1-i1-v2", "s1-i2-v1"]);
+      expect(result.supplierSummaries).toHaveLength(1);
+      // Base: 2*1000 + 1*500 = 2500; +18% GST = 2950; Freight once: 1000 + 18% GST = 1180 -> 4130
+      expect(result.supplierSummaries[0]).toMatchObject({
+        supplierId: "sup-1",
+        quotedItemCount: 2,
+        totalOrderItemCount: 2,
+        supplierBaseSubtotal: 2500,
+        buyerItemsTotal: 2950,
+        chargesSubtotal: 1000,
+        chargesTotal: 1180,
+        buyerGrandTotal: 4130,
+      });
+    });
+
+    it("reviewBatch approves multiple lines and supersedes older revisions", async () => {
+      prisma.order.findUnique.mockResolvedValue({
+        id: "order-1",
+        paymentStatus: "PENDING",
+        purchaseOrders: [],
+      });
+      prisma.supplierQuote.findFirst
+        .mockResolvedValueOnce({
+          id: "q-1",
+          enquiryId: "order-1",
+          supplierId: "sup-1",
+          lineItemId: "item-1",
+          unitPrice: 100,
+          quantity: 2,
+          gstRatePercent: 18,
+          lineItem: { quantity: 2, product: { id: "p-1", categoryId: "c-1" } },
+        })
+        .mockResolvedValueOnce({
+          id: "q-2",
+          enquiryId: "order-1",
+          supplierId: "sup-1",
+          lineItemId: "item-2",
+          unitPrice: 200,
+          quantity: 1,
+          gstRatePercent: 18,
+          lineItem: { quantity: 1, product: { id: "p-2", categoryId: "c-1" } },
+        });
+      prisma.supplierQuote.update.mockImplementation(async ({ where, data }: any) => ({
+        id: where.id,
+        ...data,
+      }));
+
+      const res = await service.reviewBatch(
+        "order-1",
+        {
+          action: ReviewAction.SEND_TO_BUYER,
+          items: [
+            { quoteId: "q-1", markupPercent: 10 },
+            { quoteId: "q-2", markupPercent: 5 },
+          ],
+        },
+        "admin-1"
+      );
+
+      expect(res.success).toBe(true);
+      expect(res.count).toBe(2);
+      expect(prisma.supplierQuote.updateMany).toHaveBeenCalledTimes(2);
     });
   });
 });

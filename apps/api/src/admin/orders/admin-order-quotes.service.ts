@@ -5,9 +5,38 @@ import {
   calculateLineGst,
   calculateQuoteChargesGst,
   formatDispatchDateIn,
+  roundCurrency,
   SupplierQuoteStatus,
 } from "@matsrc/db";
-import { ReviewAction, ReviewSupplierQuoteDto } from "./dto/review-supplier-quote.dto";
+import { ReviewAction, ReviewSupplierQuoteDto, ReviewSupplierQuotesBatchDto } from "./dto/review-supplier-quote.dto";
+
+function toTimestamp(value: Date | string | null | undefined): number {
+  if (!value) return 0;
+  const ms = value instanceof Date ? value.getTime() : Date.parse(value);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * Keeps only the most recent quote row per `(supplierId, lineItemId)` so revised
+ * supplier rates automatically supersede earlier submissions on Admin screens.
+ */
+function dedupeLatestQuotesBySupplierLine<
+  T extends { id: string; supplierId?: string | null; lineItemId?: string | null; createdAt?: Date | string | null },
+>(quotes: T[]): T[] {
+  const ordered = quotes
+    .map((quote, index) => ({ quote, index, ts: toTimestamp(quote.createdAt) }))
+    .sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : a.index - b.index));
+
+  const seen = new Set<string>();
+  const latest: T[] = [];
+  for (const { quote } of ordered) {
+    const key = `${quote.supplierId || quote.id}:${quote.lineItemId ?? quote.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    latest.push(quote);
+  }
+  return latest;
+}
 
 @Injectable()
 export class AdminOrderQuotesService {
@@ -30,15 +59,25 @@ export class AdminOrderQuotesService {
           select: { id: true, poNumber: true, status: true },
         },
         supplierQuotes: {
-          select: { id: true, supplierId: true, status: true, unitPrice: true, buyerUnitPrice: true, createdAt: true },
+          select: {
+            id: true,
+            supplierId: true,
+            lineItemId: true,
+            status: true,
+            unitPrice: true,
+            buyerUnitPrice: true,
+            createdAt: true,
+          },
+          orderBy: { createdAt: "desc" },
         },
       },
     });
 
     return orders.map((order) => {
-      // Group quotes by supplier to reflect distinct supplier quotations rather than raw line-item quote rows
+      // Dedupe revisions per (supplier, lineItem), then group by supplier
+      const latestLineQuotes = dedupeLatestQuotesBySupplierLine(order.supplierQuotes as any[]);
       const supplierQuoteMap = new Map<string, { statuses: Set<string> }>();
-      for (const q of order.supplierQuotes) {
+      for (const q of latestLineQuotes) {
         const sId = (q as any).supplierId || q.id;
         if (!supplierQuoteMap.has(sId)) {
           supplierQuoteMap.set(sId, { statuses: new Set() });
@@ -113,9 +152,10 @@ export class AdminOrderQuotesService {
     }
 
     const isLocked = order.paymentStatus === "PAID" || order.purchaseOrders.length > 0;
+    const latestQuotes = dedupeLatestQuotesBySupplierLine(order.supplierQuotes as any[]);
 
     const mappedQuotes = await Promise.all(
-      order.supplierQuotes.map(async (quote) => {
+      latestQuotes.map(async (quote) => {
         const supplierUnitPrice = Number(quote.unitPrice);
         let buyerUnitPrice = quote.buyerUnitPrice !== null ? Number(quote.buyerUnitPrice) : null;
         let markupPercent = quote.markupPercent !== null ? Number(quote.markupPercent) : null;
@@ -208,6 +248,93 @@ export class AdminOrderQuotesService {
       })
     );
 
+    const totalOrderItemCount = order.items.length;
+    const bySupplier = new Map<string, typeof mappedQuotes>();
+    for (const q of mappedQuotes) {
+      const list = bySupplier.get(q.supplierId) ?? [];
+      list.push(q);
+      bySupplier.set(q.supplierId, list);
+    }
+
+    const supplierSummaries = Array.from(bySupplier.entries())
+      .map(([supplierId, supplierLines]) => {
+        const activeLines = supplierLines.filter((q) => q.status !== SupplierQuoteStatus.REJECTED);
+        const linesForTotals = activeLines.length > 0 ? activeLines : supplierLines;
+
+        const supplierBaseSubtotal = roundCurrency(
+          linesForTotals.reduce((sum, q) => sum + q.supplierUnitPrice * q.quantity, 0)
+        );
+        const buyerItemsSubtotal = roundCurrency(linesForTotals.reduce((sum, q) => sum + q.buyerLineSubtotal, 0));
+        const buyerItemsGst = roundCurrency(linesForTotals.reduce((sum, q) => sum + q.buyerGstAmount, 0));
+        const buyerItemsTotal = roundCurrency(linesForTotals.reduce((sum, q) => sum + q.buyerLineTotal, 0));
+
+        // Order-level charges are stored identically on every line of a supplier submission; count once per supplier.
+        const quoteWithExtras =
+          linesForTotals.find(
+            (q) =>
+              q.freightCharges != null ||
+              q.loadingCharges != null ||
+              q.unloadingCharges != null ||
+              q.otherCharges != null ||
+              q.dispatchDate != null
+          ) ?? linesForTotals[0];
+
+        const freightCharges = quoteWithExtras?.freightCharges ?? null;
+        const loadingCharges = quoteWithExtras?.loadingCharges ?? null;
+        const unloadingCharges = quoteWithExtras?.unloadingCharges ?? null;
+        const otherCharges = quoteWithExtras?.otherCharges ?? null;
+        const chargesSubtotal = quoteWithExtras?.chargesSubtotal ?? 0;
+        const chargesGstAmount = quoteWithExtras?.chargesGstAmount ?? 0;
+        const chargesTotal = quoteWithExtras?.chargesTotal ?? 0;
+
+        const buyerGrandTotal = roundCurrency(buyerItemsTotal + chargesTotal);
+        const totalGrossMargin = roundCurrency(buyerItemsSubtotal - supplierBaseSubtotal);
+
+        const latestSubmittedAt = supplierLines.reduce<Date | string | null>((latest, q) => {
+          return toTimestamp(q.createdAt) >= toTimestamp(latest) ? q.createdAt : latest;
+        }, null);
+
+        const leadTimeDays =
+          linesForTotals.reduce<number | null>(
+            (maxLead, q) => (q.leadTimeDays != null ? Math.max(maxLead ?? 0, q.leadTimeDays) : maxLead),
+            null
+          ) ?? null;
+
+        const sentToBuyerCount = supplierLines.filter((q) => q.status === SupplierQuoteStatus.SENT_TO_BUYER).length;
+        const pendingReviewCount = supplierLines.filter(
+          (q) => q.status === SupplierQuoteStatus.PENDING_ADMIN_REVIEW
+        ).length;
+        const rejectedCount = supplierLines.filter((q) => q.status === SupplierQuoteStatus.REJECTED).length;
+
+        return {
+          supplierId,
+          supplierName: supplierLines[0]?.supplierName ?? "Unknown Supplier",
+          latestSubmittedAt,
+          quotedItemCount: new Set(supplierLines.map((q) => q.lineItemId)).size,
+          totalOrderItemCount,
+          supplierBaseSubtotal,
+          buyerItemsSubtotal,
+          buyerItemsGst,
+          buyerItemsTotal,
+          freightCharges,
+          loadingCharges,
+          unloadingCharges,
+          otherCharges,
+          chargesSubtotal,
+          chargesGstAmount,
+          chargesTotal,
+          dispatchDate: quoteWithExtras?.dispatchDate ?? null,
+          leadTimeDays,
+          buyerGrandTotal,
+          totalGrossMargin,
+          sentToBuyerCount,
+          pendingReviewCount,
+          rejectedCount,
+          isCurrentlySelected: supplierLines.some((q) => q.isCurrentlySelected),
+        };
+      })
+      .sort((a, b) => a.buyerGrandTotal - b.buyerGrandTotal);
+
     return {
       orderId: order.id,
       enquiryId: order.enquiryId ?? order.id,
@@ -230,10 +357,11 @@ export class AdminOrderQuotesService {
         unit: i.product.unit,
       })),
       quotes: mappedQuotes,
+      supplierSummaries,
     };
   }
 
-  async reviewQuote(orderId: string, quoteId: string, dto: ReviewSupplierQuoteDto, adminUserId: string) {
+  private async ensureOrderUnlocked(orderId: string) {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
       include: {
@@ -246,9 +374,39 @@ export class AdminOrderQuotesService {
     }
 
     if (order.paymentStatus === "PAID" || order.purchaseOrders.length > 0) {
-      throw new BadRequestException("This order is locked because payment has been completed or a Purchase Order has already been generated.");
+      throw new BadRequestException(
+        "This order is locked because payment has been completed or a Purchase Order has already been generated."
+      );
     }
 
+    return order;
+  }
+
+  private async supersedeOlderRevisions(orderId: string, quote: { id: string; supplierId?: string | null; lineItemId?: string | null }) {
+    if (!quote.supplierId || !quote.lineItemId || typeof this.prisma.supplierQuote.updateMany !== "function") {
+      return;
+    }
+
+    await this.prisma.supplierQuote.updateMany({
+      where: {
+        enquiryId: orderId,
+        supplierId: quote.supplierId,
+        lineItemId: quote.lineItemId,
+        id: { not: quote.id },
+        status: { in: [SupplierQuoteStatus.PENDING_ADMIN_REVIEW, SupplierQuoteStatus.SENT_TO_BUYER] },
+      },
+      data: {
+        status: SupplierQuoteStatus.REJECTED,
+      },
+    });
+  }
+
+  private async applySingleQuoteReview(
+    orderId: string,
+    quoteId: string,
+    dto: Omit<ReviewSupplierQuoteDto, "action"> & { action: ReviewAction },
+    adminUserId: string
+  ) {
     const quote = await this.prisma.supplierQuote.findFirst({
       where: { id: quoteId, enquiryId: orderId },
       include: {
@@ -269,6 +427,8 @@ export class AdminOrderQuotesService {
           adminNotes: dto.adminNotes ?? null,
         },
       });
+
+      await this.supersedeOlderRevisions(orderId, quote);
 
       return {
         success: true,
@@ -331,6 +491,8 @@ export class AdminOrderQuotesService {
       },
     });
 
+    await this.supersedeOlderRevisions(orderId, quote);
+
     return {
       success: true,
       action: "SENT_TO_BUYER",
@@ -343,6 +505,37 @@ export class AdminOrderQuotesService {
         markupAmount: Number(updated.markupAmount),
         lineTotal: Number(updated.lineTotal),
       },
+    };
+  }
+
+  async reviewQuote(orderId: string, quoteId: string, dto: ReviewSupplierQuoteDto, adminUserId: string) {
+    await this.ensureOrderUnlocked(orderId);
+    return this.applySingleQuoteReview(orderId, quoteId, dto, adminUserId);
+  }
+
+  async reviewBatch(orderId: string, dto: ReviewSupplierQuotesBatchDto, adminUserId: string) {
+    await this.ensureOrderUnlocked(orderId);
+    const results = [];
+    for (const item of dto.items) {
+      results.push(
+        await this.applySingleQuoteReview(
+          orderId,
+          item.quoteId,
+          {
+            action: dto.action,
+            markupPercent: item.markupPercent,
+            buyerUnitPrice: item.buyerUnitPrice,
+            adminNotes: item.adminNotes,
+          },
+          adminUserId
+        )
+      );
+    }
+    return {
+      success: true,
+      action: dto.action === ReviewAction.REJECT ? "REJECTED" : "SENT_TO_BUYER",
+      count: results.length,
+      quotes: results.map((r) => r.quote),
     };
   }
 }

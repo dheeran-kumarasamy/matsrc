@@ -240,11 +240,18 @@ export default function NotificationBell() {
 
     // Order-status alerts (accepted/declined/dispatched/out-for-delivery/
     // delivered/best-price-ready) carry an orderId — navigate straight to
-    // that order's detail view (renders as an overlay via the @modal
-    // intercepting route since we're already inside the builder layout).
+    // that order's detail view. Inside the (builder) layout this renders as an
+    // overlay via @modal/(.)orders/[id]; from /newdashboard (route group
+    // (newdash)), perform a full navigation so Next.js doesn't trigger the
+    // (builder) intercepting route without a mounted children slot (404).
     if (item.orderId) {
       setOpen(false);
-      router.push(`/orders/${item.orderId}`);
+      const target = `/orders/${item.orderId}`;
+      if (typeof window !== "undefined" && window.location?.pathname?.startsWith("/newdashboard")) {
+        window.location.assign(target);
+      } else {
+        router.push(target);
+      }
     }
   };
 

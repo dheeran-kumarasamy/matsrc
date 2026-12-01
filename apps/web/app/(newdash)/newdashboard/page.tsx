@@ -393,7 +393,12 @@ export default function NewDashboardPage() {
                         in what order. */}
                     <div className="divide-y" style={{ borderColor: B40 }}>
                       {recentOrders.map((o) => (
-                        <Link key={o.id} href={`/orders/${o.id}`}
+                        // Use a full document navigation (`<a>` instead of Next.js `<Link>`)
+                        // because /newdashboard lives in route group (newdash), outside
+                        // (builder). Soft-navigating across route groups triggers
+                        // (builder)/@modal/(.)orders/[id] without an active (builder)
+                        // children slot, causing Next.js to fall back to not-found (404).
+                        <a key={o.id} href={`/orders/${o.id}`}
                           className="flex items-start justify-between gap-3 py-2.5 transition-colors hover:bg-[rgba(var(--posh-wash-rgb),0.03)]">
                           <div className="min-w-0">
                             <p className="truncate text-sm font-bold" style={{ color: FG }}>{o.siteName ?? "Unassigned"}</p>
@@ -403,7 +408,7 @@ export default function NewDashboardPage() {
                             <p className="posh-card-title text-base">{fmtInr(o.total)}</p>
                             <p className="posh-label mt-0.5">{STATUS_LABELS[o.status]}</p>
                           </div>
-                        </Link>
+                        </a>
                       ))}
                     </div>
                     <Link
@@ -518,7 +523,10 @@ export default function NewDashboardPage() {
                     return (
                       <div className="divide-y" style={{ borderColor: B40 }}>
                         {list.map((o) => (
-                          <Link
+                          // Full document navigation so clicking an active or delivered
+                          // order from (newdash) does not trigger (builder)/@modal/(.)orders/[id]
+                          // across route groups and 404.
+                          <a
                             key={o.id}
                             href={`/orders/${o.id}`}
                             className="flex items-start justify-between gap-3 py-2.5 transition-colors hover:bg-[rgba(var(--posh-wash-rgb),0.03)]"
@@ -531,7 +539,7 @@ export default function NewDashboardPage() {
                               <p className="posh-card-title text-base">{fmtInr(o.total)}</p>
                               <p className="posh-label mt-0.5">{STATUS_LABELS[o.status]}</p>
                             </div>
-                          </Link>
+                          </a>
                         ))}
                       </div>
                     );

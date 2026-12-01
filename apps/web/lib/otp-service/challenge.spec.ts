@@ -65,6 +65,9 @@ describe("issueOtpChallenge", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.otp).toMatch(/^\d{6}$/);
+      const ttlMs = result.expiresAt.getTime() - Date.now();
+      expect(ttlMs).toBeGreaterThan(9.5 * 60_000);
+      expect(ttlMs).toBeLessThanOrEqual(10 * 60_000 + 1_000);
     }
   });
 

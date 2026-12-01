@@ -10,8 +10,8 @@
 /** OTP length — 6 digits, matching every existing OTP UI in this app. */
 export const OTP_LENGTH = 6;
 
-/** OTP validity window — 5 minutes per the C20/C37 implementation spec. */
-export const OTP_TTL_MS = 5 * 60 * 1000;
+/** OTP validity window — 10 minutes (aligned with the WhatsApp/email OTP expiry notice). */
+export const OTP_TTL_MS = 10 * 60 * 1000;
 
 /** Minimum time between an OTP send and the next allowed resend. */
 export const RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds

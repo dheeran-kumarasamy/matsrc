@@ -24,7 +24,7 @@ export function isExpired(expiresAt: Date, now: Date = new Date()): boolean {
   return expiresAt.getTime() <= now.getTime();
 }
 
-/** Computes the expiry timestamp for a freshly generated OTP (5-minute window). */
+/** Computes the expiry timestamp for a freshly generated OTP (10-minute window). */
 export function computeExpiry(now: Date = new Date()): Date {
   return new Date(now.getTime() + OTP_TTL_MS);
 }

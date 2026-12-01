@@ -32,7 +32,7 @@ export class WhatsAppAuthService {
   // In-memory OTP store: phone -> { code, expiresAt, userId }. Swap for Redis/DB for
   // multi-instance deployments.
   private readonly otpStore = new Map<string, { code: string; expiresAt: number; userId: string }>();
-  private static readonly OTP_TTL_MS = 5 * 60 * 1000;
+  private static readonly OTP_TTL_MS = 10 * 60 * 1000;
 
   constructor(
     private readonly prisma: PrismaService,

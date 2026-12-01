@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
 //      works with userId = null; verify-otp creates the User row on
 //      success, exactly as the previous implementation did).
 //   3. Generate + persist a real OTP challenge (crypto.randomInt-based,
-//      hashed, 5-minute expiry, resend cooldown, rate-limited).
+//      hashed, 10-minute expiry, resend cooldown, rate-limited).
 //   4. Attempt delivery on the EXPLICITLY requested channel only:
 //        - "whatsapp"/"phone": delivered to User.whatsappNumber, falling
 //          back to User.phone only if whatsappNumber is unset — the

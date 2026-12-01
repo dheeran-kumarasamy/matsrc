@@ -180,7 +180,10 @@ function buildService(orderRow: {
 
   const notificationService = { notifyBuilderOrderDecision: vi.fn(async () => ({})) };
   const customerOrderStatusNotificationService = { notifyIfTransitioned: vi.fn(async () => ({})) };
-  const supplierRfqReceivedNotificationService = { notify: vi.fn(async () => ({})) };
+  const supplierRfqReceivedNotificationService = {
+    notify: vi.fn(async () => ({})),
+    notifyOrder: vi.fn(async () => ({})),
+  };
   const paymentRequiredNotificationService = { notifyIfTransitioned: vi.fn(async () => ({})) };
 
   const service = new OrdersService(

@@ -19,6 +19,7 @@ const {
   orderItemFindManyMock,
   markupByProductId,
   waitUntilMock,
+  notifySupplierRfqReceivedMock,
 } = vi.hoisted(() => ({
   orderRows: new Map<string, any>(),
   orderItemUpdateCalls: [] as any[],
@@ -26,6 +27,7 @@ const {
   orderItemFindManyMock: vi.fn(),
   markupByProductId: new Map<string, any>(),
   waitUntilMock: vi.fn(),
+  notifySupplierRfqReceivedMock: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@vercel/functions", () => ({ waitUntil: waitUntilMock }));
@@ -62,6 +64,8 @@ vi.mock("@matsrc/db", () => {
     },
     notifyCustomerOrderStatusChanged: vi.fn(() => Promise.resolve()),
     notifyPaymentRequired: vi.fn(() => Promise.resolve()),
+    notifySupplierRfqReceived: notifySupplierRfqReceivedMock,
+    buildRfqPromotionDedupeSuffix: (ids: string[]) => `promoted:${ids.length}:${ids.join(",")}`,
     resolveMarkupForProduct: vi.fn(async (_tx: any, params: { productId: string; supplierUnitPrice: number }) => {
       const configured = markupByProductId.get(params.productId);
       if (!configured) return null;
@@ -89,6 +93,9 @@ beforeEach(() => {
   orderUpdateCalls.length = 0;
   markupByProductId.clear();
   orderItemFindManyMock.mockReset();
+  notifySupplierRfqReceivedMock.mockReset();
+  notifySupplierRfqReceivedMock.mockResolvedValue(undefined);
+  waitUntilMock.mockReset();
   orderItemFindManyMock.mockImplementation(async (args: any) => {
     const order = Array.from(orderRows.values()).find((o) => o.id === args?.where?.orderId);
     const items = order ? order.items : [];
@@ -242,5 +249,55 @@ describe("declineOrderForSupplier (via updateSupplierOrderStatus CANCELLED) — 
     expect(priceUpdate).toBeUndefined();
     const totalUpdate = orderUpdateCalls.find((c) => c.where.id === "order-decline-6" && c.data.totalAmount !== undefined);
     expect(totalUpdate).toBeUndefined();
+  });
+
+  it("sends ONE consolidated supplier_quote_alert per promoted supplier across multiple declined items", async () => {
+    seedDecliningOrder("order-decline-multi", {
+      items: [
+        {
+          id: "line-1",
+          productId: "prod-1",
+          supplierId: "sup-declining",
+          quantity: 5,
+          unitPrice: 1000,
+          allCandidatesDeclined: false,
+          product: { categoryId: "cat-1" },
+          candidates: [
+            { id: "cand-d-1", supplierId: "sup-declining", status: "PENDING", unitPrice: 1000, rank: 0, listingId: "listing-a" },
+            { id: "cand-n-1", supplierId: "sup-next", status: "PENDING", unitPrice: 900, rank: 1, listingId: "listing-b" },
+          ],
+        },
+        {
+          id: "line-2",
+          productId: "prod-2",
+          supplierId: "sup-declining",
+          quantity: 8,
+          unitPrice: 2000,
+          allCandidatesDeclined: false,
+          product: { categoryId: "cat-1" },
+          candidates: [
+            { id: "cand-d-2", supplierId: "sup-declining", status: "PENDING", unitPrice: 2000, rank: 0, listingId: "listing-c" },
+            { id: "cand-n-2", supplierId: "sup-next", status: "PENDING", unitPrice: 1800, rank: 1, listingId: "listing-d" },
+          ],
+        },
+      ],
+    });
+
+    await updateSupplierOrderStatus("order-decline-multi", "CANCELLED" as any, "sup-declining");
+    // Flush waitUntil background notification promises
+    await Promise.all(waitUntilMock.mock.calls.map((c) => c[0]));
+
+    expect(notifySupplierRfqReceivedMock).toHaveBeenCalledTimes(1);
+    expect(notifySupplierRfqReceivedMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        orderId: "order-decline-multi",
+        orderItemIds: ["line-1", "line-2"],
+        supplierIds: ["sup-next"],
+        includeCandidates: false,
+        dedupeSuffix: "promoted:2:line-1,line-2",
+      }),
+      expect.any(Function)
+    );
   });
 });

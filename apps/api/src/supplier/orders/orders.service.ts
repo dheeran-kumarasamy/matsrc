@@ -13,6 +13,7 @@ import {
   assertFullOrderSnapshotIntegrity,
   ConcurrentConfirmationLostError,
   checkOrderDispatchEligibility,
+  buildRfqPromotionDedupeSuffix,
 } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { SupplierContextService } from "src/supplier/supplier-context.service";
@@ -616,6 +617,7 @@ export class OrdersService {
     // line's current (possibly just-promoted) price — mirrors the identical
     // pattern in declineOrderForSupplier / BestPriceSelectionService.
     let pricingChanged = false;
+    const promotedItemsBySupplier = new Map<string, string[]>();
 
     for (const item of order.items) {
       if (item.supplierId !== supplierId) continue;
@@ -672,32 +674,43 @@ export class OrdersService {
           },
         });
         pricingChanged = true;
-
-        void this.notificationService.notifySupplierOrderSubmitted(orderId).catch((error) => {
-          this.logger.warn(
-            `Failed to notify promoted supplier for order ${orderId}: ${error instanceof Error ? error.message : String(error)}`
-          );
-        });
-
-        // Notification Engine — supplier_quote_alert WhatsApp template
-        // (SUPPLIER_RFQ_RECEIVED) for the newly-promoted supplier. This is a
-        // genuinely new assignment (different supplierId on the same
-        // OrderItem), so its dedupe key is distinct from the original
-        // supplier's — see supplier-rfq-received-notification.ts's doc
-        // comment. Scheduled via waitUntil() — see the doc comment on the
-        // equivalent call in updateStatus() above for why.
-        waitUntil(
-          this.supplierRfqReceivedNotificationService.notify(item.id).catch((error) => {
-            this.logger.warn(
-              `Failed to send supplier_quote_alert notification for promoted orderItem ${item.id}: ${error instanceof Error ? error.message : String(error)}`
-            );
-          })
-        );
+        const promotedList = promotedItemsBySupplier.get(nextCandidate.supplierId) ?? [];
+        promotedList.push(item.id);
+        promotedItemsBySupplier.set(nextCandidate.supplierId, promotedList);
       } else {
         await this.prisma.orderItem.update({
           where: { id: item.id },
           data: { allCandidatesDeclined: true },
         });
+      }
+    }
+
+    if (promotedItemsBySupplier.size > 0) {
+      void this.notificationService.notifySupplierOrderSubmitted(orderId).catch((error) => {
+        this.logger.warn(
+          `Failed to notify promoted supplier for order ${orderId}: ${error instanceof Error ? error.message : String(error)}`
+        );
+      });
+
+      // Notification Engine — supplier_quote_alert WhatsApp template
+      // (SUPPLIER_RFQ_RECEIVED): consolidate all newly-promoted items per
+      // supplier into ONE message, with a deterministic promotion dedupe suffix
+      // so the promoted supplier is re-notified even if already alerted earlier.
+      for (const [promotedSupplierId, promotedItemIds] of promotedItemsBySupplier.entries()) {
+        waitUntil(
+          this.supplierRfqReceivedNotificationService
+            .notifyOrder(orderId, {
+              orderItemIds: promotedItemIds,
+              supplierIds: [promotedSupplierId],
+              includeCandidates: false,
+              dedupeSuffix: buildRfqPromotionDedupeSuffix(promotedItemIds),
+            })
+            .catch((error) => {
+              this.logger.warn(
+                `Failed to send supplier_quote_alert notification for promoted order ${orderId}: ${error instanceof Error ? error.message : String(error)}`
+              );
+            })
+        );
       }
     }
 

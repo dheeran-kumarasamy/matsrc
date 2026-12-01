@@ -3,6 +3,8 @@ import {
   notifySupplierRfqReceived,
   getSupplierRfqReceivedWhatsAppMode,
   buildSupplierRfqReceivedDedupeKey,
+  buildRfqPromotionDedupeSuffix,
+  formatSupplierRfqTemplateFields,
   resolveSupplierQuoteDeadline,
   buildRfqButtonUrlSuffix,
 } from "./supplier-rfq-received-notification";
@@ -34,11 +36,12 @@ function makeOrderItem(overrides: Partial<any> = {}) {
   };
 }
 
-function buildHarness(options: { policyEnabled?: boolean; globalEnabled?: boolean; orderItem?: any } = {}) {
+function buildHarness(options: { policyEnabled?: boolean; globalEnabled?: boolean; orderItem?: any; order?: any } = {}) {
   const notificationEvents = new Map<string, any>();
   let eventCounter = 0;
 
   const prisma: any = {
+    order: options.order !== undefined ? { findUnique: vi.fn().mockResolvedValue(options.order) } : undefined,
     orderItem: { findUnique: vi.fn().mockResolvedValue(options.orderItem ?? makeOrderItem()) },
     notificationEventPolicy: {
       findUnique: vi.fn().mockResolvedValue({ ...RFQ_POLICY, enabled: options.policyEnabled ?? true }),
@@ -506,12 +509,163 @@ describe("notifySupplierRfqReceived — multi-supplier candidate fan-out", () =>
 
     const dedupeKeys = calls.map((call: any) => call[0].data.dedupeKey);
     expect(dedupeKeys).toEqual([
-      "SUPPLIER_RFQ_RECEIVED:item-1:sup-1",
-      "SUPPLIER_RFQ_RECEIVED:item-1:sup-2",
-      "SUPPLIER_RFQ_RECEIVED:item-1:sup-3",
+      "SUPPLIER_RFQ_RECEIVED:order-1:sup-1",
+      "SUPPLIER_RFQ_RECEIVED:order-1:sup-2",
+      "SUPPLIER_RFQ_RECEIVED:order-1:sup-3",
     ]);
 
     // Verify WhatsApp message log rows created for all 3 suppliers
     expect(prisma.whatsAppMessageLog.create).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("notifySupplierRfqReceived — consolidated per-order dispatch", () => {
+  it("formats single-item and multi-item template fields cleanly without newlines", () => {
+    expect(
+      formatSupplierRfqTemplateFields([
+        { quantity: 10, product: { name: "TMT Bar 10mm", unit: "MT" } },
+      ])
+    ).toEqual({
+      material: "TMT Bar 10mm",
+      quantity: "10 MT",
+    });
+
+    expect(
+      formatSupplierRfqTemplateFields([
+        { quantity: 5, product: { name: "TMT Bar 10mm", unit: "MT" } },
+        { quantity: 3, product: { name: "TMT Bar 12mm", unit: "MT" } },
+      ])
+    ).toEqual({
+      material: "TMT Bar 10mm (5 MT), TMT Bar 12mm (3 MT)",
+      quantity: "2 line items (see order link)",
+    });
+
+    expect(
+      formatSupplierRfqTemplateFields([
+        { quantity: 2, product: { name: "TMT 8mm", unit: "MT" } },
+        { quantity: 5, product: { name: "TMT 10mm", unit: "MT" } },
+        { quantity: 3, product: { name: "TMT 12mm", unit: "MT" } },
+        { quantity: 4, product: { name: "TMT 16mm", unit: "MT" } },
+      ])
+    ).toEqual({
+      material: "TMT 8mm (2 MT), TMT 10mm (5 MT) +2 more",
+      quantity: "4 line items (see order link)",
+    });
+  });
+
+  it("sends exactly one consolidated message per supplier covering all their line items in the order", async () => {
+    const order = {
+      id: "order-multi-1",
+      deliveryAddress: "42 Site Avenue, Bengaluru",
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      items: [
+        {
+          id: "item-1",
+          orderId: "order-multi-1",
+          supplierId: "sup-1",
+          quantity: 5,
+          product: { name: "Vizag 10mm TMT", unit: "MT" },
+          supplier: { id: "sup-1", user: { id: "user-sup-1", phone: "919876543210", whatsappNumber: null } },
+          candidates: [
+            { supplierId: "sup-1", status: "PENDING", supplier: { id: "sup-1", user: { id: "user-sup-1", phone: "919876543210", whatsappNumber: null } } },
+            { supplierId: "sup-2", status: "PENDING", supplier: { id: "sup-2", user: { id: "user-sup-2", phone: "919876543211", whatsappNumber: null } } },
+          ],
+        },
+        {
+          id: "item-2",
+          orderId: "order-multi-1",
+          supplierId: "sup-1",
+          quantity: 3,
+          product: { name: "Vizag 12mm TMT", unit: "MT" },
+          supplier: { id: "sup-1", user: { id: "user-sup-1", phone: "919876543210", whatsappNumber: null } },
+          candidates: [],
+        },
+        {
+          id: "item-3",
+          orderId: "order-multi-1",
+          supplierId: "sup-1",
+          quantity: 100,
+          product: { name: "OPC 53 Cement", unit: "BAG" },
+          supplier: { id: "sup-1", user: { id: "user-sup-1", phone: "919876543210", whatsappNumber: null } },
+          candidates: [
+            { supplierId: "sup-2", status: "PENDING", supplier: { id: "sup-2", user: { id: "user-sup-2", phone: "919876543211", whatsappNumber: null } } },
+          ],
+        },
+      ],
+    };
+
+    const { prisma } = buildHarness({ order });
+
+    await notifySupplierRfqReceived(prisma, { orderId: "order-multi-1" });
+
+    // Only 2 messages total (1 for sup-1 across 3 items, 1 for sup-2 across 2 candidate items), NOT 5!
+    expect(prisma.notificationEvent.create).toHaveBeenCalledTimes(2);
+    expect(prisma.whatsAppMessageLog.create).toHaveBeenCalledTimes(2);
+
+    const sup1Log = prisma.whatsAppMessageLog.create.mock.calls[0][0].data;
+    expect(sup1Log.parameters).toEqual([
+      "Vizag 10mm TMT (5 MT), Vizag 12mm TMT (3 MT) +1 more",
+      "3 line items (see order link)",
+      "42 Site Avenue, Bengaluru",
+      "02 Jan",
+    ]);
+
+    const sup2Log = prisma.whatsAppMessageLog.create.mock.calls[1][0].data;
+    expect(sup2Log.parameters).toEqual([
+      "Vizag 10mm TMT (5 MT), OPC 53 Cement (100 BAG)",
+      "2 line items (see order link)",
+      "42 Site Avenue, Bengaluru",
+      "02 Jan",
+    ]);
+  });
+
+  it("re-notifies a supplier with 1 consolidated alert when promoted onto additional items after a decline", async () => {
+    const order = {
+      id: "order-promo-1",
+      deliveryAddress: "123 Site Road, Chennai",
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      items: [
+        {
+          id: "item-1",
+          orderId: "order-promo-1",
+          supplierId: "sup-2",
+          quantity: 10,
+          product: { name: "Item A", unit: "MT" },
+          supplier: { id: "sup-2", user: { id: "user-sup-2", phone: "919876543211", whatsappNumber: null } },
+          candidates: [
+            { supplierId: "sup-2", status: "PENDING", supplier: { id: "sup-2", user: { id: "user-sup-2", phone: "919876543211", whatsappNumber: null } } },
+          ],
+        },
+        {
+          id: "item-2",
+          orderId: "order-promo-1",
+          supplierId: "sup-2",
+          quantity: 20,
+          product: { name: "Item B", unit: "BAG" },
+          supplier: { id: "sup-2", user: { id: "user-sup-2", phone: "919876543211", whatsappNumber: null } },
+          candidates: [
+            { supplierId: "sup-1", status: "DECLINED", supplier: { id: "sup-1", user: { id: "user-sup-1", phone: "919876543210", whatsappNumber: null } } },
+            { supplierId: "sup-2", status: "PENDING", supplier: { id: "sup-2", user: { id: "user-sup-2", phone: "919876543211", whatsappNumber: null } } },
+          ],
+        },
+      ],
+    };
+
+    const { prisma } = buildHarness({ order });
+
+    // Initial order creation already notified sup-2 once at order-promo-1:sup-2
+    await notifySupplierRfqReceived(prisma, { orderId: "order-promo-1", orderItemIds: ["item-1"] });
+    expect(prisma.whatsAppMessageLog.create).toHaveBeenCalledTimes(1);
+
+    // Later sup-1 declines item-2 and sup-2 is promoted onto item-2 -> sup-2 IS re-notified
+    await notifySupplierRfqReceived(prisma, {
+      orderId: "order-promo-1",
+      orderItemIds: ["item-2"],
+      includeCandidates: false,
+      dedupeSuffix: buildRfqPromotionDedupeSuffix(["item-2"]),
+    });
+    expect(prisma.whatsAppMessageLog.create).toHaveBeenCalledTimes(2);
+    expect(prisma.whatsAppMessageLog.create.mock.calls[1][0].data.parameters[0]).toBe("Item B");
+    expect(prisma.whatsAppMessageLog.create.mock.calls[1][0].data.parameters[1]).toBe("20 BAG");
   });
 });

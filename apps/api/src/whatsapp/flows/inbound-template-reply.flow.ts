@@ -1,6 +1,6 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { parsePhoneNumber } from "libphonenumber-js";
-import { findIdentity } from "@matsrc/db";
+import { findIdentity, formatSupplierRfqTemplateFields } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { BotMessage } from "../whatsapp.types";
 import { WhatsAppSessionService } from "../whatsapp-session.service";
@@ -303,7 +303,7 @@ export class InboundTemplateReplyFlow {
    */
   private async handleSupplierReply(
     eventType: "SUPPLIER_RFQ_RECEIVED" | "SUPPLIER_PO_RECEIVED" | "SUPPLIER_DAILY_PRICE_UPDATE_REQUIRED",
-    event: { recipientId: string; entityId: string | null; payload: any },
+    event: { recipientId: string; entityType?: string | null; entityId: string | null; payload: any },
     phone: string
   ): Promise<BotMessage | null> {
     // Scoped strictly to the single, already-trusted recipientId from the
@@ -350,6 +350,52 @@ export class InboundTemplateReplyFlow {
     }
 
     if (eventType === "SUPPLIER_RFQ_RECEIVED") {
+      if (event.entityType === "Order" && typeof (this.prisma as any).order?.findFirst === "function") {
+        const order = await (this.prisma as any).order.findFirst({
+          where: {
+            id: event.entityId ?? undefined,
+            items: {
+              some: {
+                OR: [
+                  { supplierId: supplierProfileId },
+                  { candidates: { some: { supplierId: supplierProfileId } } },
+                ],
+              },
+            },
+          },
+          include: {
+            items: {
+              include: {
+                product: true,
+                candidates: { select: { supplierId: true, status: true } },
+              },
+            },
+          },
+        });
+
+        if (!order) {
+          return null;
+        }
+
+        const supplierItems = (order.items ?? []).filter(
+          (item: any) =>
+            item.supplierId === supplierProfileId ||
+            (Array.isArray(item.candidates) &&
+              item.candidates.some((c: any) => c.supplierId === supplierProfileId && c.status !== "DECLINED"))
+        );
+        const { material, quantity } = formatSupplierRfqTemplateFields(
+          supplierItems.length > 0 ? supplierItems : order.items ?? []
+        );
+        const deepLink = `${supplierPortalBaseUrl()}/orders/${order.id}?respond=${order.id}`;
+        return {
+          kind: "text",
+          text:
+            `RFQ for ${material} (${quantity})\n` +
+            `Enquiry #${order.enquiryId ?? order.id}\n\n` +
+            `Review and submit your quotation here: ${deepLink}`,
+        };
+      }
+
       const orderItem = await this.prisma.orderItem.findFirst({
         where: { id: event.entityId ?? undefined, supplierId: supplierProfileId },
         include: { order: true, product: true },

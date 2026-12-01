@@ -42,11 +42,12 @@ function makeOrderItem(overrides: Partial<any> = {}) {
   };
 }
 
-function buildHarness(options: { globalEnabled?: boolean; mode?: "live" | "dry-run" | "off"; orderItem?: any; policyEnabled?: boolean } = {}) {
+function buildHarness(options: { globalEnabled?: boolean; mode?: "live" | "dry-run" | "off"; orderItem?: any; order?: any; policyEnabled?: boolean } = {}) {
   const notificationEvents = new Map<string, any>();
   let eventCounter = 0;
 
   const prisma: any = {
+    order: options.order !== undefined ? { findUnique: vi.fn().mockResolvedValue(options.order) } : undefined,
     orderItem: { findUnique: vi.fn().mockResolvedValue(options.orderItem ?? makeOrderItem()) },
     notificationEventPolicy: {
       findUnique: vi.fn().mockResolvedValue({ ...RFQ_POLICY, enabled: options.policyEnabled ?? true }),
@@ -202,5 +203,89 @@ describe("SupplierRfqReceivedNotificationService.notify", () => {
     expect(resolvedUrl).toBe("https://supplier.buildohub.in/orders/order-abc123");
     expect(resolvedUrl).not.toContain("orders/orders");
     expect(resolvedUrl).not.toContain("?");
+  });
+
+  it("notifyOrder dispatches one consolidated alert per supplier across multi-item orders including candidates", async () => {
+    const order = {
+      id: "order-multi-1",
+      deliveryAddress: "123 Industrial Estate, Pune",
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      items: [
+        {
+          id: "item-1",
+          orderId: "order-multi-1",
+          supplierId: "sup-1",
+          quantity: 5,
+          product: { name: "TMT Bar 10mm", unit: "MT" },
+          supplier: { id: "sup-1", user: { id: "user-sup-1", phone: "919876543210", whatsappNumber: null } },
+          candidates: [
+            { supplierId: "sup-1", status: "PENDING", supplier: { id: "sup-1", user: { id: "user-sup-1", phone: "919876543210", whatsappNumber: null } } },
+            { supplierId: "sup-2", status: "PENDING", supplier: { id: "sup-2", user: { id: "user-sup-2", phone: "919876543211", whatsappNumber: null } } },
+          ],
+        },
+        {
+          id: "item-2",
+          orderId: "order-multi-1",
+          supplierId: "sup-1",
+          quantity: 3,
+          product: { name: "TMT Bar 12mm", unit: "MT" },
+          supplier: { id: "sup-1", user: { id: "user-sup-1", phone: "919876543210", whatsappNumber: null } },
+          candidates: [
+            { supplierId: "sup-2", status: "PENDING", supplier: { id: "sup-2", user: { id: "user-sup-2", phone: "919876543211", whatsappNumber: null } } },
+          ],
+        },
+      ],
+    };
+
+    const { service, prisma } = buildHarness({ order });
+    await service.notifyOrder("order-multi-1");
+
+    expect(prisma.notificationEvent.create).toHaveBeenCalledTimes(2);
+    expect(prisma.whatsAppMessageLog.create).toHaveBeenCalledTimes(2);
+
+    expect(prisma.whatsAppMessageLog.create.mock.calls[0][0].data.parameters).toEqual([
+      "TMT Bar 10mm (5 MT), TMT Bar 12mm (3 MT)",
+      "2 line items (see order link)",
+      "123 Industrial Estate, Pune",
+      "02 Jan",
+    ]);
+  });
+
+  it("notifyOrder re-notifies a promoted supplier via dedupeSuffix even if already notified on the order", async () => {
+    const order = {
+      id: "order-promo-1",
+      deliveryAddress: "123 Site Road, Chennai",
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      items: [
+        {
+          id: "item-1",
+          orderId: "order-promo-1",
+          supplierId: "sup-2",
+          quantity: 10,
+          product: { name: "Item A", unit: "MT" },
+          supplier: { id: "sup-2", user: { id: "user-sup-2", phone: "919876543211", whatsappNumber: null } },
+          candidates: [],
+        },
+        {
+          id: "item-2",
+          orderId: "order-promo-1",
+          supplierId: "sup-2",
+          quantity: 20,
+          product: { name: "Item B", unit: "BAG" },
+          supplier: { id: "sup-2", user: { id: "user-sup-2", phone: "919876543211", whatsappNumber: null } },
+          candidates: [],
+        },
+      ],
+    };
+
+    const { service, prisma } = buildHarness({ order });
+    await service.notifyOrder("order-promo-1", { orderItemIds: ["item-1"] });
+    await service.notifyOrder("order-promo-1", {
+      orderItemIds: ["item-2"],
+      includeCandidates: false,
+      dedupeSuffix: "promoted:item-2",
+    });
+
+    expect(prisma.whatsAppMessageLog.create).toHaveBeenCalledTimes(2);
   });
 });

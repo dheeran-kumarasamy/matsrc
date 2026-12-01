@@ -356,21 +356,18 @@ export class BuilderOrdersService {
       });
 
       // Notification Engine — supplier_quote_alert WhatsApp template
-      // (SUPPLIER_RFQ_RECEIVED). Fires once per newly-created OrderItem —
-      // each item is a distinct RFQ line the just-assigned (rank-0)
-      // supplier is now expected to quote. Scheduled via Vercel's
+      // (SUPPLIER_RFQ_RECEIVED). Fires ONCE per (order, supplier) covering
+      // all line items and candidates on the order. Scheduled via Vercel's
       // waitUntil() rather than a detached `void` promise — see the doc
       // comment on the equivalent customer_order_status call in
       // OrdersService.updateStatus for why this matters on Vercel.
-      for (const itemId of order.itemIds) {
-        waitUntil(
-          this.supplierRfqReceivedNotificationService.notify(itemId).catch((error) => {
-            this.logger.warn(
-              `Failed to send supplier_quote_alert notification for orderItem ${itemId}: ${error instanceof Error ? error.message : String(error)}`
-            );
-          })
-        );
-      }
+      waitUntil(
+        this.supplierRfqReceivedNotificationService.notifyOrder(order.id).catch((error) => {
+          this.logger.warn(
+            `Failed to send supplier_quote_alert notification for order ${order.id}: ${error instanceof Error ? error.message : String(error)}`
+          );
+        })
+      );
     }
 
     return { orders: createdOrders };

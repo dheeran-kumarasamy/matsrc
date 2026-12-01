@@ -1037,21 +1037,18 @@ export async function createOrdersFromCart(
     });
 
     // Notification Engine — supplier_quote_alert WhatsApp template
-    // (SUPPLIER_RFQ_RECEIVED). Fires once per newly-created OrderItem — each
-    // item is a distinct RFQ line the just-assigned (rank-0) supplier is now
-    // expected to quote. Uses the shared, framework-agnostic
+    // (SUPPLIER_RFQ_RECEIVED). Fires ONCE per (order, supplier) across all
+    // items and candidates in `order.id`. Uses the shared, framework-agnostic
     // notifySupplierRfqReceived() (packages/db/lib/supplier-rfq-received-notification.ts).
-    for (const itemId of order.itemIds) {
-      notificationTasks.push(async () => {
-        try {
-          await notifySupplierRfqReceived(prisma as any, { orderItemId: itemId }, (message) => {
-            console.log(`[supplier-rfq-received] ${message}`);
-          });
-        } catch (error) {
-          console.error(`Failed to send supplier_quote_alert notification for orderItem ${itemId}:`, error);
-        }
-      });
-    }
+    notificationTasks.push(async () => {
+      try {
+        await notifySupplierRfqReceived(prisma as any, { orderId: order.id }, (message) => {
+          console.log(`[supplier-rfq-received] ${message}`);
+        });
+      } catch (error) {
+        console.error(`Failed to send supplier_quote_alert notification for order ${order.id}:`, error);
+      }
+    });
   }
 
   if (notificationTasks.length > 0) {

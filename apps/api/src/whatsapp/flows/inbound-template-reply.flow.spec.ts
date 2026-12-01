@@ -1,7 +1,13 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 const { findIdentityMock } = vi.hoisted(() => ({ findIdentityMock: vi.fn() }));
-vi.mock("@matsrc/db", () => ({ findIdentity: findIdentityMock }));
+vi.mock("@matsrc/db", async () => {
+  const actual = await vi.importActual<typeof import("@matsrc/db")>("@matsrc/db");
+  return {
+    ...actual,
+    findIdentity: findIdentityMock,
+  };
+});
 
 import { InboundTemplateReplyFlow } from "./inbound-template-reply.flow";
 
@@ -111,6 +117,52 @@ describe("InboundTemplateReplyFlow — URL buttons and unrecognized payloads are
     });
 
     expect(result).toBeNull();
+  });
+
+  it("routes a consolidated Order-level SUPPLIER_RFQ_RECEIVED event across multiple supplier line items", async () => {
+    const prisma = makePrisma({
+      whatsAppMessageLog: {
+        findUnique: vi.fn().mockResolvedValue({ phoneNumber: SUPPLIER_PHONE, templateName: "supplier_quote_alert" }),
+      },
+      notificationEvent: {
+        findMany: vi.fn().mockResolvedValue([
+          { recipientId: "supplier-user-1", entityType: "Order", entityId: "order-1", payload: {}, createdAt: new Date(), status: "sent" },
+        ]),
+      },
+      user: {
+        findUnique: vi.fn().mockResolvedValue({ whatsappNumber: SUPPLIER_PHONE, phone: null }),
+        findFirst: vi.fn().mockResolvedValue({
+          id: "supplier-user-1",
+          whatsappNumber: SUPPLIER_PHONE,
+          phone: null,
+          supplierProfile: { id: "supplier-profile-1" },
+        }),
+      },
+      order: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: "order-1",
+          enquiryId: "EQ/2607/00001",
+          items: [
+            { id: "item-1", supplierId: "supplier-profile-1", quantity: 5, product: { name: "TMT 10mm", unit: "MT" }, candidates: [] },
+            { id: "item-2", supplierId: "supplier-profile-1", quantity: 3, product: { name: "TMT 12mm", unit: "MT" }, candidates: [] },
+          ],
+        }),
+      },
+    });
+    const flow = new InboundTemplateReplyFlow(prisma as any);
+
+    const result = await flow.tryHandle(SUPPLIER_PHONE, {
+      templateButtonPayload: "Review RFQ",
+      templateMessageId: "wamid.RFQ-ORDER",
+    });
+
+    expect(result?.kind).toBe("text");
+    if (result?.kind === "text") {
+      expect(result.text).toContain("TMT 10mm (5 MT), TMT 12mm (3 MT)");
+      expect(result.text).toContain("2 line items (see order link)");
+      expect(result.text).toContain("EQ/2607/00001");
+      expect(result.text).toContain("/orders/order-1");
+    }
   });
 });
 
@@ -265,6 +317,52 @@ describe("InboundTemplateReplyFlow — supplier_quote_alert (Review RFQ)", () =>
     });
 
     expect(result).toBeNull();
+  });
+
+  it("routes a consolidated Order-level SUPPLIER_RFQ_RECEIVED event across multiple supplier line items", async () => {
+    const prisma = makePrisma({
+      whatsAppMessageLog: {
+        findUnique: vi.fn().mockResolvedValue({ phoneNumber: SUPPLIER_PHONE, templateName: "supplier_quote_alert" }),
+      },
+      notificationEvent: {
+        findMany: vi.fn().mockResolvedValue([
+          { recipientId: "supplier-user-1", entityType: "Order", entityId: "order-1", payload: {}, createdAt: new Date(), status: "sent" },
+        ]),
+      },
+      user: {
+        findUnique: vi.fn().mockResolvedValue({ whatsappNumber: SUPPLIER_PHONE, phone: null }),
+        findFirst: vi.fn().mockResolvedValue({
+          id: "supplier-user-1",
+          whatsappNumber: SUPPLIER_PHONE,
+          phone: null,
+          supplierProfile: { id: "supplier-profile-1" },
+        }),
+      },
+      order: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: "order-1",
+          enquiryId: "EQ/2607/00001",
+          items: [
+            { id: "item-1", supplierId: "supplier-profile-1", quantity: 5, product: { name: "TMT 10mm", unit: "MT" }, candidates: [] },
+            { id: "item-2", supplierId: "supplier-profile-1", quantity: 3, product: { name: "TMT 12mm", unit: "MT" }, candidates: [] },
+          ],
+        }),
+      },
+    });
+    const flow = new InboundTemplateReplyFlow(prisma as any);
+
+    const result = await flow.tryHandle(SUPPLIER_PHONE, {
+      templateButtonPayload: "Review RFQ",
+      templateMessageId: "wamid.RFQ-ORDER",
+    });
+
+    expect(result?.kind).toBe("text");
+    if (result?.kind === "text") {
+      expect(result.text).toContain("TMT 10mm (5 MT), TMT 12mm (3 MT)");
+      expect(result.text).toContain("2 line items (see order link)");
+      expect(result.text).toContain("EQ/2607/00001");
+      expect(result.text).toContain("/orders/order-1");
+    }
   });
 });
 
@@ -509,6 +607,52 @@ describe("InboundTemplateReplyFlow — payment_required (Make Payment) — payme
     });
 
     expect(result).toBeNull();
+  });
+
+  it("routes a consolidated Order-level SUPPLIER_RFQ_RECEIVED event across multiple supplier line items", async () => {
+    const prisma = makePrisma({
+      whatsAppMessageLog: {
+        findUnique: vi.fn().mockResolvedValue({ phoneNumber: SUPPLIER_PHONE, templateName: "supplier_quote_alert" }),
+      },
+      notificationEvent: {
+        findMany: vi.fn().mockResolvedValue([
+          { recipientId: "supplier-user-1", entityType: "Order", entityId: "order-1", payload: {}, createdAt: new Date(), status: "sent" },
+        ]),
+      },
+      user: {
+        findUnique: vi.fn().mockResolvedValue({ whatsappNumber: SUPPLIER_PHONE, phone: null }),
+        findFirst: vi.fn().mockResolvedValue({
+          id: "supplier-user-1",
+          whatsappNumber: SUPPLIER_PHONE,
+          phone: null,
+          supplierProfile: { id: "supplier-profile-1" },
+        }),
+      },
+      order: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: "order-1",
+          enquiryId: "EQ/2607/00001",
+          items: [
+            { id: "item-1", supplierId: "supplier-profile-1", quantity: 5, product: { name: "TMT 10mm", unit: "MT" }, candidates: [] },
+            { id: "item-2", supplierId: "supplier-profile-1", quantity: 3, product: { name: "TMT 12mm", unit: "MT" }, candidates: [] },
+          ],
+        }),
+      },
+    });
+    const flow = new InboundTemplateReplyFlow(prisma as any);
+
+    const result = await flow.tryHandle(SUPPLIER_PHONE, {
+      templateButtonPayload: "Review RFQ",
+      templateMessageId: "wamid.RFQ-ORDER",
+    });
+
+    expect(result?.kind).toBe("text");
+    if (result?.kind === "text") {
+      expect(result.text).toContain("TMT 10mm (5 MT), TMT 12mm (3 MT)");
+      expect(result.text).toContain("2 line items (see order link)");
+      expect(result.text).toContain("EQ/2607/00001");
+      expect(result.text).toContain("/orders/order-1");
+    }
   });
 });
 

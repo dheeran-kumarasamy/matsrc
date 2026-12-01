@@ -107,9 +107,36 @@ const DEFAULT_QUOTE_DEADLINE_MS = 24 * 60 * 60 * 1000;
 
 const NO_DELIVERY_LOCATION_FALLBACK = "See order for delivery details";
 
-export type NotifySupplierRfqReceivedParams = {
-  /** The OrderItem whose current `supplierId` has just become the active, expected-to-quote supplier. */
-  orderItemId: string;
+export type NotifySupplierRfqReceivedParams =
+  | {
+      /** Parent Order ID — consolidates all items assigned/candidate for each supplier into 1 alert. */
+      orderId: string;
+      /** Optional subset of OrderItem IDs (e.g. newly promoted items on decline). */
+      orderItemIds?: string[];
+      /** Optional filter restricting dispatch to specific SupplierProfile IDs. */
+      supplierIds?: string[];
+      /** Whether to fan out to PENDING item candidates in addition to item.supplierId (default: true). */
+      includeCandidates?: boolean;
+      /** Optional dedupe suffix (e.g. promotion batch hash) to re-notify an already-notified supplier. */
+      dedupeSuffix?: string;
+    }
+  | {
+      /** Legacy single-item trigger — resolves parent Order when available and consolidates per supplier. */
+      orderItemId: string;
+    };
+
+export type SupplierRfqNotificationItem = {
+  id: string;
+  orderId?: string;
+  supplierId?: string | null;
+  quantity: number | string | { toString(): string };
+  product?: { name?: string | null; unit?: string | null } | null;
+  supplier?: { id?: string; user?: any } | null;
+  candidates?: Array<{
+    supplierId: string;
+    status?: string | null;
+    supplier?: { id?: string; user?: any } | null;
+  }>;
 };
 
 /**
@@ -119,6 +146,7 @@ export type NotifySupplierRfqReceivedParams = {
  * (see that file's doc comment for why this is safe here).
  */
 export type SupplierRfqReceivedPrismaClient = {
+  order?: { findUnique: (args: any) => Promise<any> };
   orderItem: { findUnique: (args: any) => Promise<any> };
   notificationEventPolicy: { findUnique: (args: any) => Promise<any> };
   notificationGlobalSettings: { findUnique: (args: any) => Promise<any> };
@@ -188,9 +216,120 @@ function formatMetaError(status: number, body: MetaGraphErrorBody): string {
   return `Meta Cloud API error (HTTP ${status}, code=${err.code ?? "n/a"}, subcode=${err.error_subcode ?? "n/a"}): ${err.message ?? "unknown"}`;
 }
 
-/** Builds the canonical dedupe identity for a specific (orderItem, supplier) RFQ assignment — see doc comment above. */
-export function buildSupplierRfqReceivedDedupeKey(orderItemId: string, supplierId: string): string {
-  return `${EVENT_TYPE}:${orderItemId}:${supplierId}`;
+function fnv1aHexPair(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0");
+}
+
+/** Builds a deterministic compact dedupe suffix for promoted line items on an order. */
+export function buildRfqPromotionDedupeSuffix(orderItemIds: string[]): string {
+  const sorted = [...new Set(orderItemIds.filter(Boolean))].sort();
+  if (sorted.length === 0) return "promoted";
+  return `promoted:${sorted.length}:${fnv1aHexPair(sorted.join(","))}`;
+}
+
+/**
+ * Builds the canonical dedupe identity for a specific (order, supplier) RFQ
+ * assignment, optionally qualified by a promotion batch suffix so a supplier
+ * promoted onto additional items in the same order after a decline is
+ * re-notified cleanly.
+ */
+export function buildSupplierRfqReceivedDedupeKey(
+  orderOrItemId: string,
+  supplierId: string,
+  dedupeSuffix?: string
+): string {
+  const base = `${EVENT_TYPE}:${orderOrItemId}:${supplierId}`;
+  const trimmedSuffix = dedupeSuffix?.trim();
+  return trimmedSuffix ? `${base}:${trimmedSuffix}` : base;
+}
+
+/**
+ * Formats the Meta-approved `supplier_quote_alert` template's `{{1}}` Material
+ * and `{{2}}` Quantity body parameters for one or more line items belonging to
+ * a supplier on an order. Ensures single-line values (Meta rejects newlines).
+ */
+export function formatSupplierRfqTemplateFields(
+  items: Array<{ quantity: number | string | { toString(): string }; product?: { name?: string | null; unit?: string | null } | null }>
+): { material: string; quantity: string } {
+  if (items.length <= 1) {
+    const first = items[0];
+    const material = (first?.product?.name ?? "your requested material").replace(/\s+/g, " ").trim() || "your requested material";
+    const unit = first?.product?.unit ? ` ${String(first.product.unit).replace(/\s+/g, " ").trim()}` : "";
+    const quantity = first ? `${String(first.quantity)}${unit}` : "1 item";
+    return { material, quantity };
+  }
+
+  const shownLabels = items.slice(0, 2).map((item) => {
+    const name = (item.product?.name ?? "Item").replace(/\s+/g, " ").trim() || "Item";
+    const unit = item.product?.unit ? ` ${String(item.product.unit).replace(/\s+/g, " ").trim()}` : "";
+    return `${name} (${String(item.quantity)}${unit})`;
+  });
+  const remaining = items.length - shownLabels.length;
+  const material = remaining > 0 ? `${shownLabels.join(", ")} +${remaining} more` : shownLabels.join(", ");
+  const quantity = `${items.length} line items (see order link)`;
+  return { material, quantity };
+}
+
+/**
+ * Groups an Order's line items by each supplier that should receive an RFQ
+ * WhatsApp notification (both assigned `item.supplier` and non-declined
+ * `item.candidates`, unless `includeCandidates` is false). Each supplier gets
+ * only the subset of line items they are assigned/candidate on, deduplicated
+ * per item.
+ */
+export function collectOrderSupplierTargets<T extends SupplierRfqNotificationItem>(
+  items: T[],
+  options: {
+    onlyOrderItemIds?: string[];
+    onlySupplierIds?: string[];
+    includeCandidates?: boolean;
+  } = {}
+): Map<string, { supplierId: string; user: any; items: T[] }> {
+  const itemFilter = options.onlyOrderItemIds ? new Set(options.onlyOrderItemIds) : null;
+  const supplierFilter = options.onlySupplierIds ? new Set(options.onlySupplierIds) : null;
+  const includeCandidates = options.includeCandidates !== false;
+
+  const grouped = new Map<string, { supplierId: string; user: any; items: T[]; seenItemIds: Set<string> }>();
+
+  const attachItem = (supplierId: string | null | undefined, user: any, item: T) => {
+    if (!supplierId || !user) return;
+    if (supplierFilter && !supplierFilter.has(supplierId)) return;
+    let entry = grouped.get(supplierId);
+    if (!entry) {
+      entry = { supplierId, user, items: [], seenItemIds: new Set<string>() };
+      grouped.set(supplierId, entry);
+    }
+    if (!entry.seenItemIds.has(item.id)) {
+      entry.seenItemIds.add(item.id);
+      entry.items.push(item);
+    }
+  };
+
+  for (const item of items) {
+    if (itemFilter && !itemFilter.has(item.id)) continue;
+    attachItem(item.supplierId, item.supplier?.user, item);
+    if (includeCandidates && Array.isArray(item.candidates)) {
+      for (const candidate of item.candidates) {
+        if (candidate.status === "DECLINED") continue;
+        attachItem(candidate.supplierId, candidate.supplier?.user, item);
+      }
+    }
+  }
+
+  const result = new Map<string, { supplierId: string; user: any; items: T[] }>();
+  for (const [supplierId, entry] of grouped.entries()) {
+    result.set(supplierId, { supplierId: entry.supplierId, user: entry.user, items: entry.items });
+  }
+  return result;
 }
 
 /**
@@ -401,11 +540,9 @@ async function evaluatePolicy(
 }
 
 /**
- * Notifies a supplier that they have been assigned an RFQ/enquiry line item
- * and are expected to submit a quotation, via the `supplier_quote_alert`
- * Meta WhatsApp template, routed through the existing Notification Engine
- * tables (NotificationEventPolicy, NotificationEvent, NotificationGlobalSettings,
- * NotificationPreference, WhatsAppMessageLog).
+ * Notifies each supplier assigned to (or candidate on) an Order's RFQ line items
+ * with a SINGLE consolidated `supplier_quote_alert` Meta WhatsApp template per
+ * `(order, supplier)`, routed through the existing Notification Engine tables.
  *
  * Never throws — every failure is caught and logged via `onLog`.
  */
@@ -414,65 +551,148 @@ export async function notifySupplierRfqReceived(
   params: NotifySupplierRfqReceivedParams,
   onLog: (message: string) => void = () => undefined
 ): Promise<void> {
-  const { orderItemId } = params;
+  const targetLabel = "orderId" in params ? `order=${params.orderId}` : `orderItem=${params.orderItemId}`;
 
   try {
-    const orderItem = await prisma.orderItem.findUnique({
-      where: { id: orderItemId },
-      include: {
-        product: true,
-        order: true,
-        supplier: { include: { user: true } },
-        candidates: {
-          include: {
-            supplier: { include: { user: true } },
+    let orderRecord: any = null;
+    let entityType: "Order" | "OrderItem" = "Order";
+    let entityId = "";
+    let dedupeTargetId = "";
+    let dedupeSuffix: string | undefined;
+    let targets: Map<string, { supplierId: string; user: any; items: SupplierRfqNotificationItem[] }>;
+
+    if ("orderId" in params) {
+      if (!prisma.order?.findUnique) {
+        onLog(`SUPPLIER_RFQ_RECEIVED: prisma.order.findUnique unavailable for order=${params.orderId} — skipping notification`);
+        return;
+      }
+
+      orderRecord = await prisma.order.findUnique({
+        where: { id: params.orderId },
+        include: {
+          items: {
+            include: {
+              product: true,
+              supplier: { include: { user: true } },
+              candidates: {
+                include: {
+                  supplier: { include: { user: true } },
+                },
+              },
+            },
           },
         },
-      },
-    });
+      });
 
-    if (!orderItem) {
-      onLog(`SUPPLIER_RFQ_RECEIVED: orderItem ${orderItemId} not found — skipping notification`);
-      return;
-    }
+      if (!orderRecord) {
+        onLog(`SUPPLIER_RFQ_RECEIVED: order ${params.orderId} not found — skipping notification`);
+        return;
+      }
 
-    const targets: Array<{ supplierId: string; user: any }> = [];
-    const seenSupplierIds = new Set<string>();
+      entityType = "Order";
+      entityId = orderRecord.id;
+      dedupeTargetId = orderRecord.id;
+      dedupeSuffix = params.dedupeSuffix;
+      targets = collectOrderSupplierTargets(orderRecord.items ?? [], {
+        onlyOrderItemIds: params.orderItemIds,
+        onlySupplierIds: params.supplierIds,
+        includeCandidates: params.includeCandidates,
+      });
+    } else {
+      const orderItem = await prisma.orderItem.findUnique({
+        where: { id: params.orderItemId },
+        include: {
+          product: true,
+          order: true,
+          supplier: { include: { user: true } },
+          candidates: {
+            include: {
+              supplier: { include: { user: true } },
+            },
+          },
+        },
+      });
 
-    if (orderItem.supplier?.user && orderItem.supplierId) {
-      targets.push({ supplierId: orderItem.supplierId, user: orderItem.supplier.user });
-      seenSupplierIds.add(orderItem.supplierId);
-    }
+      if (!orderItem) {
+        onLog(`SUPPLIER_RFQ_RECEIVED: orderItem ${params.orderItemId} not found — skipping notification`);
+        return;
+      }
 
-    if (Array.isArray(orderItem.candidates)) {
-      for (const candidate of orderItem.candidates) {
-        if (candidate.supplierId && candidate.supplier?.user && !seenSupplierIds.has(candidate.supplierId)) {
-          targets.push({ supplierId: candidate.supplierId, user: candidate.supplier.user });
-          seenSupplierIds.add(candidate.supplierId);
+      if (orderItem.orderId && prisma.order?.findUnique) {
+        const fullOrder = await prisma.order.findUnique({
+          where: { id: orderItem.orderId },
+          include: {
+            items: {
+              include: {
+                product: true,
+                supplier: { include: { user: true } },
+                candidates: {
+                  include: {
+                    supplier: { include: { user: true } },
+                  },
+                },
+              },
+            },
+          },
+        });
+        if (fullOrder) {
+          orderRecord = fullOrder;
+          entityType = "Order";
+          entityId = fullOrder.id;
+          dedupeTargetId = fullOrder.id;
+          targets = collectOrderSupplierTargets(fullOrder.items ?? []);
+        } else {
+          orderRecord = orderItem.order
+            ? { ...orderItem.order, id: orderItem.orderId || orderItem.order.id }
+            : { id: orderItem.orderId };
+          entityType = "Order";
+          entityId = orderItem.orderId;
+          dedupeTargetId = orderItem.orderId;
+          targets = collectOrderSupplierTargets([orderItem]);
         }
+      } else {
+        orderRecord = orderItem.order
+          ? { ...orderItem.order, id: orderItem.orderId || orderItem.order.id }
+          : { id: orderItem.orderId };
+        entityType = "Order";
+        entityId = orderItem.orderId;
+        dedupeTargetId = orderItem.orderId || orderItem.id;
+        targets = collectOrderSupplierTargets([orderItem]);
       }
     }
 
-    if (targets.length === 0) {
-      onLog(`SUPPLIER_RFQ_RECEIVED: no supplier/user found for orderItem=${orderItemId} — skipping notification`);
+    if (targets.size === 0) {
+      onLog(`SUPPLIER_RFQ_RECEIVED: no supplier/user found for ${targetLabel} — skipping notification`);
       return;
     }
 
-    const material = orderItem.product?.name ?? "your requested material";
-    const quantity = `${orderItem.quantity}${orderItem.product?.unit ? ` ${orderItem.product.unit}` : ""}`;
-    const deliveryLocation = orderItem.order?.deliveryAddress?.trim() || NO_DELIVERY_LOCATION_FALLBACK;
+    const orderIdForUrl = orderRecord?.id ?? entityId;
+    const deliveryLocation = orderRecord?.deliveryAddress?.trim() || NO_DELIVERY_LOCATION_FALLBACK;
     const quoteDeadline = formatSupplierQuoteDeadlineLabel(
-      resolveSupplierQuoteDeadline(orderItem.order?.createdAt ?? new Date())
+      resolveSupplierQuoteDeadline(orderRecord?.createdAt ?? new Date())
     );
 
-    for (const target of targets) {
+    for (const target of targets.values()) {
       const supplierId = target.supplierId;
       const supplierUser = target.user;
       const phone = supplierUser.whatsappNumber?.trim() || supplierUser.phone?.trim() || null;
+      const { material, quantity } = formatSupplierRfqTemplateFields(target.items);
+      const orderItemIds = target.items.map((item) => item.id);
 
-      const dedupeKey = buildSupplierRfqReceivedDedupeKey(orderItemId, supplierId);
-
+      const dedupeKey = buildSupplierRfqReceivedDedupeKey(dedupeTargetId, supplierId, dedupeSuffix);
       const decision = await evaluatePolicy(prisma, supplierUser.id, dedupeKey);
+
+      const payload = {
+        orderId: orderIdForUrl,
+        orderItemIds,
+        orderItemId: orderItemIds[0],
+        itemCount: target.items.length,
+        supplierId,
+        material,
+        quantity,
+        deliveryLocation,
+        quoteDeadline,
+      };
 
       if (!decision.allowed) {
         await prisma.notificationEvent.create({
@@ -480,15 +700,15 @@ export async function notifySupplierRfqReceived(
             eventType: EVENT_TYPE,
             recipientId: supplierUser.id,
             recipientType: "supplier",
-            entityType: "OrderItem",
-            entityId: orderItemId,
+            entityType,
+            entityId,
             channel: CHANNEL,
-            payload: { orderItemId, orderId: orderItem.orderId, supplierId, material, quantity, deliveryLocation, quoteDeadline },
+            payload,
             status: "suppressed",
             suppressReason: decision.reason,
           },
         });
-        onLog(`SUPPLIER_RFQ_RECEIVED suppressed for orderItem=${orderItemId} supplier=${supplierId}: reason=${decision.reason}`);
+        onLog(`SUPPLIER_RFQ_RECEIVED suppressed for ${targetLabel} supplier=${supplierId}: reason=${decision.reason}`);
         continue;
       }
 
@@ -497,18 +717,18 @@ export async function notifySupplierRfqReceived(
           eventType: EVENT_TYPE,
           recipientId: supplierUser.id,
           recipientType: "supplier",
-          entityType: "OrderItem",
-          entityId: orderItemId,
+          entityType,
+          entityId,
           channel: CHANNEL,
           dedupeKey,
-          payload: { orderItemId, orderId: orderItem.orderId, supplierId, material, quantity, deliveryLocation, quoteDeadline },
+          payload,
           status: "created",
         },
       });
 
       if (!phone) {
         await prisma.notificationEvent.update({ where: { id: event.id }, data: { status: "failed" } });
-        onLog(`SUPPLIER_RFQ_RECEIVED: no phone/whatsappNumber on file for orderItem=${orderItemId}, supplier=${supplierId} — skipping send`);
+        onLog(`SUPPLIER_RFQ_RECEIVED: no phone/whatsappNumber on file for ${targetLabel}, supplier=${supplierId} — skipping send`);
         continue;
       }
 
@@ -518,17 +738,17 @@ export async function notifySupplierRfqReceived(
         decision.templateName,
         [material, quantity, deliveryLocation, quoteDeadline],
         onLog,
-        buildRfqButtonUrlSuffix(orderItem.orderId)
+        buildRfqButtonUrlSuffix(orderIdForUrl)
       );
 
       await prisma.notificationEvent.update({ where: { id: event.id }, data: { status: sendResult.success ? "sent" : "failed" } });
 
       if (!sendResult.success) {
-        onLog(`SUPPLIER_RFQ_RECEIVED WhatsApp send failed for orderItem=${orderItemId} supplier=${supplierId}: ${sendResult.error ?? "unknown error"}`);
+        onLog(`SUPPLIER_RFQ_RECEIVED WhatsApp send failed for ${targetLabel} supplier=${supplierId}: ${sendResult.error ?? "unknown error"}`);
       }
     }
   } catch (error) {
-    onLog(`SUPPLIER_RFQ_RECEIVED notification failed for orderItem=${orderItemId}: ${error instanceof Error ? error.message : String(error)}`);
+    onLog(`SUPPLIER_RFQ_RECEIVED notification failed for ${targetLabel}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 

@@ -122,7 +122,10 @@ function buildDeclineService(orderRow: {
     notifyBuilderOrderDecision: vi.fn(async () => ({})),
   };
   const customerOrderStatusNotificationService = { notifyIfTransitioned: vi.fn(async () => ({})) };
-  const supplierRfqReceivedNotificationService = { notify: vi.fn(async () => ({})) };
+  const supplierRfqReceivedNotificationService = {
+    notify: vi.fn(async () => ({})),
+    notifyOrder: vi.fn(async () => ({})),
+  };
   const paymentRequiredNotificationService = { notifyIfTransitioned: vi.fn(async () => ({})) };
 
   const service = new OrdersService(
@@ -134,7 +137,15 @@ function buildDeclineService(orderRow: {
     paymentRequiredNotificationService as any
   );
 
-  return { service, prisma, orderItemUpdateCalls, orderUpdateCalls, candidateUpdateCalls, notificationService };
+  return {
+    service,
+    prisma,
+    orderItemUpdateCalls,
+    orderUpdateCalls,
+    candidateUpdateCalls,
+    notificationService,
+    supplierRfqReceivedNotificationService,
+  };
 }
 
 function twoCandidateOrder(overrides: Partial<ReturnType<typeof defaultOrderRow>> = {}) {
@@ -363,5 +374,53 @@ describe("OrdersService.declineForSupplier — Admin-Configurable Product Markup
       where: { id: "cand-declining" },
       data: { status: "DECLINED", declineReason: "no capacity" },
     });
+  });
+
+  it("consolidates promoted line items into ONE notifyOrder alert per newly-promoted supplier with promotion dedupeSuffix", async () => {
+    const multiLineOrder = twoCandidateOrder({
+      items: [
+        {
+          id: "line-1",
+          productId: "prod-1",
+          supplierId: "sup-declining",
+          quantity: 5,
+          unitPrice: 1000,
+          allCandidatesDeclined: false,
+          product: { categoryId: "cat-1" },
+          candidates: [
+            { id: "cand-d-1", supplierId: "sup-declining", status: "PENDING", unitPrice: 1000, rank: 0, listingId: "listing-a" },
+            { id: "cand-n-1", supplierId: "sup-next", status: "PENDING", unitPrice: 900, rank: 1, listingId: "listing-b" },
+          ],
+        },
+        {
+          id: "line-2",
+          productId: "prod-2",
+          supplierId: "sup-declining",
+          quantity: 8,
+          unitPrice: 2000,
+          allCandidatesDeclined: false,
+          product: { categoryId: "cat-1" },
+          candidates: [
+            { id: "cand-d-2", supplierId: "sup-declining", status: "PENDING", unitPrice: 2000, rank: 0, listingId: "listing-c" },
+            { id: "cand-n-2", supplierId: "sup-next", status: "PENDING", unitPrice: 1900, rank: 1, listingId: "listing-d" },
+          ],
+        },
+      ],
+    });
+    const { service, supplierRfqReceivedNotificationService } = buildDeclineService(multiLineOrder);
+
+    await (service as any).declineForSupplier("order-decline-1", "sup-declining");
+
+    expect(supplierRfqReceivedNotificationService.notify).not.toHaveBeenCalled();
+    expect(supplierRfqReceivedNotificationService.notifyOrder).toHaveBeenCalledTimes(1);
+    expect(supplierRfqReceivedNotificationService.notifyOrder).toHaveBeenCalledWith(
+      "order-decline-1",
+      expect.objectContaining({
+        orderItemIds: ["line-1", "line-2"],
+        supplierIds: ["sup-next"],
+        includeCandidates: false,
+        dedupeSuffix: expect.stringMatching(/^promoted:2:/),
+      })
+    );
   });
 });

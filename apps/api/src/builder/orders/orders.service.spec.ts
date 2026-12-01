@@ -72,6 +72,7 @@ describe("BuilderOrdersService.create", () => {
 
     const supplierRfqReceivedNotificationService = {
       notify: vi.fn().mockResolvedValue(undefined),
+      notifyOrder: vi.fn().mockResolvedValue(undefined),
     };
 
     // Admin-Configurable Product Markup: 0% (echoes the supplier price back
@@ -104,6 +105,10 @@ describe("BuilderOrdersService.create", () => {
     expect(notificationService.notifySupplierOrderSubmitted).toHaveBeenCalledTimes(2);
     expect(notificationService.notifySupplierOrderSubmitted).toHaveBeenCalledWith("ord-1");
     expect(notificationService.notifySupplierOrderSubmitted).toHaveBeenCalledWith("ord-2");
+    expect(supplierRfqReceivedNotificationService.notifyOrder).toHaveBeenCalledTimes(2);
+    expect(supplierRfqReceivedNotificationService.notifyOrder).toHaveBeenCalledWith("ord-1");
+    expect(supplierRfqReceivedNotificationService.notifyOrder).toHaveBeenCalledWith("ord-2");
+    expect(supplierRfqReceivedNotificationService.notify).not.toHaveBeenCalled();
   });
 });
 
@@ -154,6 +159,7 @@ describe("BuilderOrdersService.upsertRating", () => {
 
     const supplierRfqReceivedNotificationService = {
       notify: vi.fn().mockResolvedValue(undefined),
+      notifyOrder: vi.fn().mockResolvedValue(undefined),
     };
 
     const markupService = {

@@ -2451,6 +2451,7 @@ async function declineOrderForSupplier(orderId: string, supplierId: string, reas
   // line's current (possibly just-promoted) price — mirrors the identical
   // pattern in createEnquiryLineQuotesForSupplier/BestPriceSelectionService.
   let pricingChanged = false;
+  const promotedItemsBySupplier = new Map<string, string[]>();
 
   for (const item of order.items) {
     // Only act on items currently assigned to the declining supplier.
@@ -2502,18 +2503,9 @@ async function declineOrderForSupplier(orderId: string, supplierId: string, reas
         },
       });
       pricingChanged = true;
-
-      // Best-effort: let the newly-promoted supplier know they have a new
-      // enquiry. Scheduled via waitUntil (see updateSupplierOrderStatus's
-      // doc comment below for why a detached `void` promise is unsafe on
-      // Vercel's serverless runtime) so this notification isn't killed by
-      // the platform tearing down the function right after the HTTP
-      // response for this request is sent.
-      waitUntil(
-        notifySupplierOrderSubmittedForCandidate(orderId, nextCandidate.supplierId).catch((error) => {
-          console.error(`Failed to notify promoted supplier for order ${orderId}:`, error);
-        })
-      );
+      const list = promotedItemsBySupplier.get(nextCandidate.supplierId) ?? [];
+      list.push(item.id);
+      promotedItemsBySupplier.set(nextCandidate.supplierId, list);
     } else {
       // No more eligible candidates for this item.
       await prisma.orderItem.update({
@@ -2521,6 +2513,38 @@ async function declineOrderForSupplier(orderId: string, supplierId: string, reas
         data: { allCandidatesDeclined: true },
       });
     }
+  }
+
+  for (const [promotedSupplierId, promotedItemIds] of promotedItemsBySupplier.entries()) {
+    waitUntil(
+      notifySupplierOrderSubmittedForCandidate(orderId, promotedSupplierId).catch((error) => {
+        console.error(`Failed to notify promoted supplier for order ${orderId}:`, error);
+      })
+    );
+    waitUntil(
+      (async () => {
+        const dbMod = await import("@matsrc/db");
+        if (typeof dbMod.notifySupplierRfqReceived === "function") {
+          const dedupeSuffix =
+            typeof dbMod.buildRfqPromotionDedupeSuffix === "function"
+              ? dbMod.buildRfqPromotionDedupeSuffix(promotedItemIds)
+              : `promoted:${promotedItemIds.length}`;
+          await dbMod.notifySupplierRfqReceived(
+            prisma as any,
+            {
+              orderId,
+              orderItemIds: promotedItemIds,
+              supplierIds: [promotedSupplierId],
+              includeCandidates: false,
+              dedupeSuffix,
+            },
+            (message) => console.log(`[supplier-rfq-received] ${message}`)
+          );
+        }
+      })().catch((error) => {
+        console.error(`Failed to send supplier_quote_alert for promoted order ${orderId}:`, error);
+      })
+    );
   }
 
   // Order-Total Synchronization: if any line's buyer-facing price changed

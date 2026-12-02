@@ -14,25 +14,11 @@
 //   1. A SupplierInvoice exists for this order.
 //   2. Its status is CONFIRMED (never PENDING_REVIEW/REJECTED).
 //   3. The order has not been REFUNDED (a refunded order must never ship).
-//   4. The amount actually, verifiably SETTLED against this order (see
-//      calculateOrderSettledAmount below) covers the Admin-confirmed,
-//      freight/other-charges-inclusive final payable amount
-//      (SupplierInvoice.confirmedTotalAmount) within a one-cent tolerance.
-//
-// WHY Order.paymentStatus === "PAID" ALONE IS NEVER SUFFICIENT:
-// paymentStatus is set to PAID the moment the buyer's payment is verified
-// against whatever the payable amount was AT THAT TIME (see
-// PaymentsService.approve / the advance-payment route's full-settlement
-// branch) — almost always the PRE-CONFIRMATION estimate
-// (Order.finalPayableAmount), since today's workflow collects payment
-// before any Admin has reviewed freight/other charges. If an Admin later
-// confirms a SupplierInvoice whose confirmedTotalAmount is HIGHER than
-// what was actually collected, paymentStatus remains stuck at its
-// already-true PAID value even though a real outstanding balance now
-// exists — exactly the stale-flag bug this feature must not reproduce.
-// This module therefore independently RECOMPUTES the settled amount from
-// the authoritative ledger/verification records every time, rather than
-// ever trusting the cached paymentStatus flag as proof of full settlement.
+//   4. Buildohub's recorded SupplierPayment settlements covering the
+//      Admin-confirmed supplier-payable total
+//      (SupplierInvoice.supplierConfirmedTotalAmount ?? confirmedTotalAmount)
+//      are complete within a one-cent tolerance. Order dispatch does NOT
+//      require the buyer to have paid Buildohub yet.
 import { roundCurrency } from "./gst-calculation";
 
 const SETTLEMENT_TOLERANCE = 0.01;
@@ -49,15 +35,21 @@ export type OrderDispatchEligibilityTxClient = {
       totalAmount: unknown;
       finalPayableAmount: unknown;
       supplierInvoice: {
+        id?: string;
         status: DispatchEligibilitySupplierInvoiceStatus;
         confirmedTotalAmount: unknown;
+        supplierConfirmedTotalAmount?: unknown;
+        payments?: Array<{ amount: unknown }>;
       } | null;
     } | null>;
   };
-  customerAdvanceTransaction: {
+  supplierPayment?: {
+    findMany: (args: any) => Promise<Array<{ amount: unknown }>>;
+  };
+  customerAdvanceTransaction?: {
     findMany: (args: any) => Promise<Array<{ type: string; amount: unknown }>>;
   };
-  paymentVerification: {
+  paymentVerification?: {
     findUnique: (args: any) => Promise<{ status: string; amount: unknown } | null>;
   };
 };
@@ -91,14 +83,18 @@ function toNumber(value: unknown): number {
  */
 export async function calculateOrderSettledAmount(tx: OrderDispatchEligibilityTxClient, orderId: string): Promise<number> {
   const [ledgerEntries, verification] = await Promise.all([
-    tx.customerAdvanceTransaction.findMany({
-      where: { orderId, type: { in: ["ORDER_PAYMENT", "REFUND", "REVERSAL"] } },
-      select: { type: true, amount: true },
-    }),
-    tx.paymentVerification.findUnique({
-      where: { orderId },
-      select: { status: true, amount: true },
-    }),
+    tx.customerAdvanceTransaction
+      ? tx.customerAdvanceTransaction.findMany({
+          where: { orderId, type: { in: ["ORDER_PAYMENT", "REFUND", "REVERSAL"] } },
+          select: { type: true, amount: true },
+        })
+      : Promise.resolve([]),
+    tx.paymentVerification
+      ? tx.paymentVerification.findUnique({
+          where: { orderId },
+          select: { status: true, amount: true },
+        })
+      : Promise.resolve(null),
   ]);
 
   let settled = 0;
@@ -123,6 +119,23 @@ export async function calculateOrderSettledAmount(tx: OrderDispatchEligibilityTx
  * generic reason, which the caller is expected to have already validated
  * exists before calling this).
  */
+export async function calculateSupplierInvoicePaidAmount(
+  tx: OrderDispatchEligibilityTxClient,
+  supplierInvoice: { id?: string; payments?: Array<{ amount: unknown }> }
+): Promise<number> {
+  if (Array.isArray(supplierInvoice.payments)) {
+    return roundCurrency(supplierInvoice.payments.reduce((sum, p) => sum + toNumber(p.amount), 0));
+  }
+  if (supplierInvoice.id && tx.supplierPayment?.findMany) {
+    const rows = await tx.supplierPayment.findMany({
+      where: { supplierInvoiceId: supplierInvoice.id },
+      select: { amount: true },
+    });
+    return roundCurrency(rows.reduce((sum, p) => sum + toNumber(p.amount), 0));
+  }
+  return 0;
+}
+
 export async function checkOrderDispatchEligibility(
   tx: OrderDispatchEligibilityTxClient,
   orderId: string
@@ -134,7 +147,15 @@ export async function checkOrderDispatchEligibility(
       paymentStatus: true,
       totalAmount: true,
       finalPayableAmount: true,
-      supplierInvoice: { select: { status: true, confirmedTotalAmount: true } },
+      supplierInvoice: {
+        select: {
+          id: true,
+          status: true,
+          confirmedTotalAmount: true,
+          supplierConfirmedTotalAmount: true,
+          payments: { select: { amount: true } },
+        },
+      },
     } as any,
   });
 
@@ -181,18 +202,23 @@ export async function checkOrderDispatchEligibility(
     };
   }
 
-  const confirmedTotalAmount = toNumber(order.supplierInvoice.confirmedTotalAmount);
-  const settledAmount = await calculateOrderSettledAmount(tx, orderId);
-  const outstanding = roundCurrency(confirmedTotalAmount - settledAmount);
+  const rawSupplierTotal =
+    order.supplierInvoice.supplierConfirmedTotalAmount !== null &&
+    order.supplierInvoice.supplierConfirmedTotalAmount !== undefined
+      ? order.supplierInvoice.supplierConfirmedTotalAmount
+      : order.supplierInvoice.confirmedTotalAmount;
+  const supplierPayableAmount = toNumber(rawSupplierTotal);
+  const settledAmount = await calculateSupplierInvoicePaidAmount(tx, order.supplierInvoice);
+  const outstanding = roundCurrency(supplierPayableAmount - settledAmount);
 
   if (outstanding > SETTLEMENT_TOLERANCE) {
     return {
       eligible: false,
-      reason: `The confirmed final payable amount (\u20b9${confirmedTotalAmount.toFixed(2)}) has not been fully paid \u2014 \u20b9${outstanding.toFixed(2)} is still outstanding.`,
-      finalPayableAmount: confirmedTotalAmount,
+      reason: `The confirmed supplier payable amount (\u20b9${supplierPayableAmount.toFixed(2)}) has not been fully paid \u2014 \u20b9${outstanding.toFixed(2)} is still outstanding.`,
+      finalPayableAmount: supplierPayableAmount,
       settledAmount,
     };
   }
 
-  return { eligible: true, finalPayableAmount: confirmedTotalAmount, settledAmount };
+  return { eligible: true, finalPayableAmount: supplierPayableAmount, settledAmount };
 }

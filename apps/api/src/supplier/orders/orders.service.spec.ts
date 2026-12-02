@@ -64,7 +64,9 @@ function buildService(orderRow: {
   const dispatchSupplierInvoice =
     orderRow.supplierInvoice !== undefined
       ? orderRow.supplierInvoice
-      : { status: "CONFIRMED" as const, confirmedTotalAmount: currentOrder.totalAmount };
+        ? { id: "si-1", ...orderRow.supplierInvoice }
+        : null
+      : { id: "si-1", status: "CONFIRMED" as const, confirmedTotalAmount: currentOrder.totalAmount };
   const dispatchSettledAmount = orderRow.settledAmount ?? currentOrder.totalAmount;
 
   // Tracks the most recently written status/snapshot-fields across
@@ -149,6 +151,9 @@ function buildService(orderRow: {
     // desired settled total.
     customerAdvanceTransaction: {
       findMany: vi.fn(async () => (dispatchSettledAmount > 0 ? [{ type: "ORDER_PAYMENT", amount: dispatchSettledAmount }] : [])),
+    },
+    supplierPayment: {
+      findMany: vi.fn(async () => (dispatchSettledAmount > 0 ? [{ amount: dispatchSettledAmount }] : [])),
     },
     paymentVerification: {
       findUnique: vi.fn(async () => null),
@@ -583,7 +588,7 @@ describe("OrdersService.updateStatus — retry and concurrency safety", () => {
           paymentStatus: PaymentStatus.PAID,
           totalAmount: 11000,
           finalPayableAmount: 12980,
-          supplierInvoice: { status: "CONFIRMED", confirmedTotalAmount: 11000 },
+          supplierInvoice: { id: "si-1", status: "CONFIRMED", confirmedTotalAmount: 11000, payments: [{ amount: 11000 }] },
         };
       }
       if (args?.select?.taxAmount !== undefined) {
@@ -619,7 +624,7 @@ describe("OrdersService.updateStatus — retry and concurrency safety", () => {
           paymentStatus: PaymentStatus.PAID,
           totalAmount: 11000,
           finalPayableAmount: null,
-          supplierInvoice: { status: "CONFIRMED", confirmedTotalAmount: 11000 },
+          supplierInvoice: { id: "si-1", status: "CONFIRMED", confirmedTotalAmount: 11000, payments: [{ amount: 11000 }] },
         };
       }
       if (args?.select?.taxAmount !== undefined) {
@@ -743,6 +748,22 @@ describe("OrdersService.updateStatus — Admin-Confirmed Freight / Buyer Final C
       status: OrderStatus.PROCESSING,
       supplierInvoice: { status: "CONFIRMED", confirmedTotalAmount: 11000 },
       settledAmount: 11000,
+    });
+
+    const result = await service.updateStatus("order-1", OrderStatus.DISPATCHED, { userId: "u1" });
+    expect(result.status).toBe(OrderStatus.DISPATCHED);
+  });
+
+  it("allows Mark Dispatched even when buyer payment is PENDING once SupplierPayment settles supplierConfirmedTotalAmount", async () => {
+    const { service } = buildService({
+      status: OrderStatus.PROCESSING,
+      paymentStatus: PaymentStatus.PENDING,
+      supplierInvoice: {
+        status: "CONFIRMED",
+        confirmedTotalAmount: 262880.4,
+        supplierConfirmedTotalAmount: 262320,
+      },
+      settledAmount: 262320,
     });
 
     const result = await service.updateStatus("order-1", OrderStatus.DISPATCHED, { userId: "u1" });

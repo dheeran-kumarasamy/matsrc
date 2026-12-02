@@ -252,6 +252,21 @@ export class SupplierInvoicesService {
       }
     );
 
+    const supplierFreightChargeAmount = dto.supplierFreightChargeAmount ?? dto.freightChargeAmount ?? 0;
+    const supplierOtherChargesAmount = dto.supplierOtherChargesAmount ?? dto.otherChargesAmount ?? 0;
+    const supplierDiscountAmount = dto.supplierDiscountAmount ?? dto.discountAmount ?? 0;
+    const supplierRoundingAdjustment = dto.supplierRoundingAdjustment ?? dto.roundingAdjustment ?? 0;
+
+    const supplierTotals = aggregateSupplierInvoiceTotals(
+      resolvedLines.map((r) => r.resolution),
+      {
+        freightChargeAmount: supplierFreightChargeAmount,
+        otherChargesAmount: supplierOtherChargesAmount,
+        discountAmount: supplierDiscountAmount,
+        roundingAdjustment: supplierRoundingAdjustment,
+      }
+    );
+
     await this.prisma.$transaction(async (tx) => {
       // AUTHORITATIVE concurrency guard — see this method's doc comment.
       // Row-locks the SupplierInvoice row (blocking until any concurrent
@@ -316,6 +331,13 @@ export class SupplierInvoicesService {
           otherChargesAmount: dto.otherChargesAmount ?? 0,
           discountAmount: dto.discountAmount ?? 0,
           roundingAdjustment: dto.roundingAdjustment ?? 0,
+          supplierFreightChargeAmount,
+          supplierOtherChargesAmount,
+          supplierDiscountAmount,
+          supplierRoundingAdjustment,
+          supplierConfirmedTaxableValue: supplierTotals.taxableValue,
+          supplierConfirmedTaxAmount: supplierTotals.taxAmount,
+          supplierConfirmedTotalAmount: supplierTotals.totalAmount,
           paymentDueDays: dto.paymentDueDays !== undefined ? dto.paymentDueDays : invoice.paymentDueDays,
           confirmedTaxableValue: totals.taxableValue,
           confirmedTaxAmount: totals.taxAmount,
@@ -380,18 +402,26 @@ export class SupplierInvoicesService {
       // between a concurrent payment + confirm/reject), so two requests
       // racing to record a payment can never both read the same
       // "remaining balance" and together overpay the invoice.
-      const lockedRows = await tx.$queryRaw<{ status: string; confirmedTotalAmount: string | null }[]>`
-        SELECT "status", "confirmedTotalAmount" FROM "SupplierInvoice" WHERE "id" = ${id} FOR UPDATE
+      const lockedRows = await tx.$queryRaw<{
+        status: string;
+        confirmedTotalAmount: string | null;
+        supplierConfirmedTotalAmount: string | null;
+      }[]>`
+        SELECT "status", "confirmedTotalAmount", "supplierConfirmedTotalAmount" FROM "SupplierInvoice" WHERE "id" = ${id} FOR UPDATE
       `;
       const locked = lockedRows[0];
       if (!locked) {
         throw new NotFoundException("Supplier invoice not found");
       }
-      if (locked.status !== "CONFIRMED" || locked.confirmedTotalAmount === null) {
+      const payableRaw =
+        locked.supplierConfirmedTotalAmount !== null && locked.supplierConfirmedTotalAmount !== undefined
+          ? locked.supplierConfirmedTotalAmount
+          : locked.confirmedTotalAmount;
+      if (locked.status !== "CONFIRMED" || payableRaw === null || payableRaw === undefined) {
         throw new BadRequestException("Only a confirmed supplier invoice is eligible for payment recording");
       }
 
-      const confirmedTotal = toNumber(locked.confirmedTotalAmount);
+      const confirmedTotal = toNumber(payableRaw);
 
       // Re-read the current paid total INSIDE the same locked transaction
       // — never from a stale read taken before the lock was acquired, so
@@ -451,9 +481,13 @@ export class SupplierInvoicesService {
   // "balance" column (none exists) and never allows a caller to supply
   // these values directly — always SUM(payments) vs. confirmedTotalAmount.
   private serializePaymentSummary(invoice: any) {
+    const rawPayableTotal =
+      invoice.supplierConfirmedTotalAmount !== null && invoice.supplierConfirmedTotalAmount !== undefined
+        ? invoice.supplierConfirmedTotalAmount
+        : invoice.confirmedTotalAmount;
     const confirmedTotalAmount =
-      invoice.confirmedTotalAmount !== null && invoice.confirmedTotalAmount !== undefined
-        ? toNumber(invoice.confirmedTotalAmount)
+      rawPayableTotal !== null && rawPayableTotal !== undefined
+        ? toNumber(rawPayableTotal)
         : null;
 
     const payments = (invoice.payments ?? []).map((p: any) => ({
@@ -664,6 +698,40 @@ export class SupplierInvoicesService {
       otherChargesAmount: toNumber(invoice.otherChargesAmount),
       discountAmount: toNumber(invoice.discountAmount),
       roundingAdjustment: toNumber(invoice.roundingAdjustment),
+      supplierFreightChargeAmount:
+        invoice.supplierFreightChargeAmount !== null && invoice.supplierFreightChargeAmount !== undefined
+          ? toNumber(invoice.supplierFreightChargeAmount)
+          : toNumber(invoice.freightChargeAmount),
+      supplierOtherChargesAmount:
+        invoice.supplierOtherChargesAmount !== null && invoice.supplierOtherChargesAmount !== undefined
+          ? toNumber(invoice.supplierOtherChargesAmount)
+          : toNumber(invoice.otherChargesAmount),
+      supplierDiscountAmount:
+        invoice.supplierDiscountAmount !== null && invoice.supplierDiscountAmount !== undefined
+          ? toNumber(invoice.supplierDiscountAmount)
+          : toNumber(invoice.discountAmount),
+      supplierRoundingAdjustment:
+        invoice.supplierRoundingAdjustment !== null && invoice.supplierRoundingAdjustment !== undefined
+          ? toNumber(invoice.supplierRoundingAdjustment)
+          : toNumber(invoice.roundingAdjustment),
+      supplierConfirmedTaxableValue:
+        invoice.supplierConfirmedTaxableValue !== null && invoice.supplierConfirmedTaxableValue !== undefined
+          ? toNumber(invoice.supplierConfirmedTaxableValue)
+          : invoice.confirmedTaxableValue !== null && invoice.confirmedTaxableValue !== undefined
+          ? toNumber(invoice.confirmedTaxableValue)
+          : null,
+      supplierConfirmedTaxAmount:
+        invoice.supplierConfirmedTaxAmount !== null && invoice.supplierConfirmedTaxAmount !== undefined
+          ? toNumber(invoice.supplierConfirmedTaxAmount)
+          : invoice.confirmedTaxAmount !== null && invoice.confirmedTaxAmount !== undefined
+          ? toNumber(invoice.confirmedTaxAmount)
+          : null,
+      supplierConfirmedTotalAmount:
+        invoice.supplierConfirmedTotalAmount !== null && invoice.supplierConfirmedTotalAmount !== undefined
+          ? toNumber(invoice.supplierConfirmedTotalAmount)
+          : invoice.confirmedTotalAmount !== null && invoice.confirmedTotalAmount !== undefined
+          ? toNumber(invoice.confirmedTotalAmount)
+          : null,
       paymentDueDays:
         invoice.paymentDueDays !== null && invoice.paymentDueDays !== undefined
           ? toNumber(invoice.paymentDueDays)

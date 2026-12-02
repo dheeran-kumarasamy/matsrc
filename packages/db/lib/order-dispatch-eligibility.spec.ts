@@ -5,20 +5,24 @@ function buildTx(overrides: {
   order?: any;
   ledgerEntries?: Array<{ type: string; amount: number }>;
   verification?: { status: string; amount: number } | null;
+  supplierPayments?: Array<{ amount: number }>;
 }) {
   const orderFindUnique = vi.fn(async () => overrides.order ?? null);
   const ledgerFindMany = vi.fn(async () => overrides.ledgerEntries ?? []);
   const verificationFindUnique = vi.fn(async () => overrides.verification ?? null);
+  const supplierPaymentFindMany = vi.fn(async () => overrides.supplierPayments ?? []);
 
   return {
     tx: {
       order: { findUnique: orderFindUnique },
       customerAdvanceTransaction: { findMany: ledgerFindMany },
       paymentVerification: { findUnique: verificationFindUnique },
+      supplierPayment: { findMany: supplierPaymentFindMany },
     },
     orderFindUnique,
     ledgerFindMany,
     verificationFindUnique,
+    supplierPaymentFindMany,
   };
 }
 
@@ -98,54 +102,80 @@ describe("checkOrderDispatchEligibility", () => {
     if (!result.eligible) expect(result.reason).toMatch(/refunded/i);
   });
 
-  it("blocks dispatch when the confirmed total is only PARTIALLY paid", async () => {
+  it("blocks dispatch when the confirmed supplier payable total is only PARTIALLY paid", async () => {
     const { tx } = buildTx({
-      order: { paymentStatus: "PAID", supplierInvoice: { status: "CONFIRMED", confirmedTotalAmount: 10000 } },
-      ledgerEntries: [{ type: "ORDER_PAYMENT", amount: 6000 }],
+      order: {
+        paymentStatus: "PENDING",
+        supplierInvoice: {
+          id: "si-1",
+          status: "CONFIRMED",
+          confirmedTotalAmount: 12000,
+          supplierConfirmedTotalAmount: 10000,
+          payments: [{ amount: 6000 }],
+        },
+      },
     });
     const result = await checkOrderDispatchEligibility(tx as any, "order-1");
     expect(result.eligible).toBe(false);
     if (!result.eligible) {
       expect(result.reason).toMatch(/not been fully paid/i);
+      expect(result.reason).toContain("10000.00");
       expect(result.settledAmount).toBe(6000);
       expect(result.finalPayableAmount).toBe(10000);
     }
   });
 
-  it("blocks dispatch when a payment covering only the OLD pre-freight amount is less than the new confirmed total", async () => {
-    // Buyer paid the pre-confirmation estimate (8000) before the admin
-    // confirmed freight charges that raised the final total to 10000.
+  it("falls back to confirmedTotalAmount for legacy invoices when supplierConfirmedTotalAmount is null", async () => {
     const { tx } = buildTx({
       order: {
-        paymentStatus: "PAID",
-        totalAmount: 8000,
-        finalPayableAmount: 8000,
-        supplierInvoice: { status: "CONFIRMED", confirmedTotalAmount: 10000 },
+        paymentStatus: "PENDING",
+        supplierInvoice: {
+          id: "si-1",
+          status: "CONFIRMED",
+          confirmedTotalAmount: 10000,
+          supplierConfirmedTotalAmount: null,
+          payments: [{ amount: 8000 }],
+        },
       },
-      verification: { status: "APPROVED", amount: 8000 },
     });
     const result = await checkOrderDispatchEligibility(tx as any, "order-1");
     expect(result.eligible).toBe(false);
-    if (!result.eligible) expect(result.settledAmount).toBe(8000);
+    if (!result.eligible) {
+      expect(result.settledAmount).toBe(8000);
+      expect(result.finalPayableAmount).toBe(10000);
+    }
   });
 
-  it("allows dispatch once the confirmed total is fully settled via advance ledger", async () => {
+  it("allows dispatch even when buyer payment is PENDING once supplier payable is settled via SupplierPayment", async () => {
     const { tx } = buildTx({
-      order: { paymentStatus: "PAID", supplierInvoice: { status: "CONFIRMED", confirmedTotalAmount: 10000 } },
-      ledgerEntries: [{ type: "ORDER_PAYMENT", amount: 10000 }],
+      order: {
+        paymentStatus: "PENDING",
+        supplierInvoice: {
+          id: "si-1",
+          status: "CONFIRMED",
+          confirmedTotalAmount: 262880.4,
+          supplierConfirmedTotalAmount: 262320,
+          payments: [{ amount: 262320 }],
+        },
+      },
+      ledgerEntries: [],
+      verification: null,
     });
     const result = await checkOrderDispatchEligibility(tx as any, "order-1");
     expect(result.eligible).toBe(true);
     if (result.eligible) {
-      expect(result.finalPayableAmount).toBe(10000);
-      expect(result.settledAmount).toBe(10000);
+      expect(result.finalPayableAmount).toBe(262320);
+      expect(result.settledAmount).toBe(262320);
     }
   });
 
-  it("allows dispatch once the confirmed total is fully settled via an approved bank-transfer proof", async () => {
+  it("allows dispatch via supplierPayment table query fallback when relation payments is omitted", async () => {
     const { tx } = buildTx({
-      order: { paymentStatus: "PAID", supplierInvoice: { status: "CONFIRMED", confirmedTotalAmount: 10000 } },
-      verification: { status: "APPROVED", amount: 10000 },
+      order: {
+        paymentStatus: "PENDING",
+        supplierInvoice: { id: "si-1", status: "CONFIRMED", confirmedTotalAmount: 10000 },
+      },
+      supplierPayments: [{ amount: 10000 }],
     });
     const result = await checkOrderDispatchEligibility(tx as any, "order-1");
     expect(result.eligible).toBe(true);
@@ -153,17 +183,31 @@ describe("checkOrderDispatchEligibility", () => {
 
   it("allows dispatch within the one-cent rounding tolerance", async () => {
     const { tx } = buildTx({
-      order: { paymentStatus: "PAID", supplierInvoice: { status: "CONFIRMED", confirmedTotalAmount: 10000 } },
-      ledgerEntries: [{ type: "ORDER_PAYMENT", amount: 9999.995 }],
+      order: {
+        paymentStatus: "PENDING",
+        supplierInvoice: {
+          id: "si-1",
+          status: "CONFIRMED",
+          confirmedTotalAmount: 10000,
+          payments: [{ amount: 9999.995 }],
+        },
+      },
     });
     const result = await checkOrderDispatchEligibility(tx as any, "order-1");
     expect(result.eligible).toBe(true);
   });
 
-  it("never double-counts across repeated/retried eligibility checks for the same order", async () => {
-    const { tx, verificationFindUnique } = buildTx({
-      order: { paymentStatus: "PAID", supplierInvoice: { status: "CONFIRMED", confirmedTotalAmount: 10000 } },
-      verification: { status: "APPROVED", amount: 10000 },
+  it("is idempotent across repeated/retried eligibility checks for the same order", async () => {
+    const { tx, orderFindUnique } = buildTx({
+      order: {
+        paymentStatus: "PENDING",
+        supplierInvoice: {
+          id: "si-1",
+          status: "CONFIRMED",
+          confirmedTotalAmount: 10000,
+          payments: [{ amount: 10000 }],
+        },
+      },
     });
     const first = await checkOrderDispatchEligibility(tx as any, "order-1");
     const second = await checkOrderDispatchEligibility(tx as any, "order-1");
@@ -172,7 +216,7 @@ describe("checkOrderDispatchEligibility", () => {
     if (first.eligible && second.eligible) {
       expect(first.settledAmount).toBe(second.settledAmount);
     }
-    expect(verificationFindUnique).toHaveBeenCalledTimes(2);
+    expect(orderFindUnique).toHaveBeenCalledTimes(2);
   });
 
   it("returns an ineligible result (not a throw) when the order cannot be found", async () => {

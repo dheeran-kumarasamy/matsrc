@@ -27,6 +27,13 @@ type SupplierInvoiceDetail = {
   confirmedTaxableValue: number | null;
   confirmedTaxAmount: number | null;
   confirmedTotalAmount: number | null;
+  supplierFreightChargeAmount?: number;
+  supplierOtherChargesAmount?: number;
+  supplierDiscountAmount?: number;
+  supplierRoundingAdjustment?: number;
+  supplierConfirmedTaxableValue?: number | null;
+  supplierConfirmedTaxAmount?: number | null;
+  supplierConfirmedTotalAmount?: number | null;
   fileUrl: string;
   orderItems: Array<{
     id: string;

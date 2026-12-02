@@ -123,7 +123,7 @@ export function SupplierPaymentPanel({ supplierInvoiceId }: { supplierInvoiceId:
 
       <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div>
-          <p className="text-xs font-semibold text-slate-500">Confirmed Total</p>
+          <p className="text-xs font-semibold text-slate-500">Payable to Supplier</p>
           <p className="text-sm font-bold text-slate-900">
             {summary.confirmedTotalAmount !== null ? formatCurrency(summary.confirmedTotalAmount) : "—"}
           </p>

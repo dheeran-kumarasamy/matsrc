@@ -53,6 +53,7 @@ function buildService(overrides: Partial<any> = {}) {
   const rowState = {
     status: invoice.status as string,
     confirmedTotalAmount: invoice.confirmedTotalAmount as string | number | null,
+    supplierConfirmedTotalAmount: (invoice.supplierConfirmedTotalAmount ?? null) as string | number | null,
     payments: [] as any[],
   };
 
@@ -101,7 +102,13 @@ function buildService(overrides: Partial<any> = {}) {
     // rowState currently holds at the moment this is awaited, reflecting
     // any concurrent writer that committed first.
     $queryRaw: vi.fn().mockImplementation(() =>
-      Promise.resolve([{ status: rowState.status, confirmedTotalAmount: rowState.confirmedTotalAmount }])
+      Promise.resolve([
+        {
+          status: rowState.status,
+          confirmedTotalAmount: rowState.confirmedTotalAmount,
+          supplierConfirmedTotalAmount: rowState.supplierConfirmedTotalAmount,
+        },
+      ])
     ),
   };
   prisma.$transaction = vi.fn().mockImplementation((arg: any) => (Array.isArray(arg) ? Promise.all(arg) : arg(prisma)));
@@ -576,5 +583,65 @@ describe("SupplierInvoicesService.recordPayment / getPaymentSummary", () => {
     expect(summary.confirmedTotalAmount).toBe(10000);
     expect(summary.amountPaid).toBe(2500);
     expect(summary.outstandingBalance).toBe(7500);
+  });
+
+  it("bases supplier payment balance and overpayment check on supplierConfirmedTotalAmount rather than buyer-billed confirmedTotalAmount", async () => {
+    const { service } = confirmedService({
+      confirmedTotalAmount: 262880.4,
+      supplierConfirmedTotalAmount: 262320,
+    });
+
+    const summary = await service.recordPayment("si-1", "admin-1", {
+      amount: 262320,
+      paymentDate: "2026-12-02",
+      paymentMethod: "BANK_TRANSFER",
+    } as any);
+
+    expect(summary.confirmedTotalAmount).toBe(262320);
+    expect(summary.amountPaid).toBe(262320);
+    expect(summary.outstandingBalance).toBe(0);
+    expect(summary.paymentStatus).toBe("PAID");
+  });
+
+  it("computes separate buyer-billed and supplier-payable totals in reviewLineItems", async () => {
+    const { service, prisma } = buildService({
+      order: { id: "order-1", enquiryId: "EQ-1", orderNumber: "OD/2601/00001", items: [{ id: "item-1" }] },
+    });
+    prisma.orderItem.findMany.mockResolvedValue([
+      {
+        id: "item-1",
+        quantity: 1,
+        unitPrice: "1200.00",
+        supplierUnitPrice: "1000.00",
+        taxRatePercent: "18.00",
+        product: { unit: "MT", unitRef: null },
+      },
+    ]);
+
+    await service.reviewLineItems("si-1", {
+      lines: [{ orderItemId: "item-1", actualQuantity: 1, unitConfirmed: true }],
+      freightChargeAmount: 4250,
+      otherChargesAmount: 850,
+      discountAmount: 0,
+      roundingAdjustment: 0,
+      supplierFreightChargeAmount: 3800,
+      supplierOtherChargesAmount: 825,
+      supplierDiscountAmount: 0,
+      supplierRoundingAdjustment: 0.1,
+    } as any);
+
+    expect(prisma.supplierInvoice.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          freightChargeAmount: 4250,
+          otherChargesAmount: 850,
+          confirmedTotalAmount: 7198, // (1000 + 4250 + 850) * 1.18
+          supplierFreightChargeAmount: 3800,
+          supplierOtherChargesAmount: 825,
+          supplierRoundingAdjustment: 0.1,
+          supplierConfirmedTotalAmount: 6637.6, // (1000 + 3800 + 825) * 1.18 + 0.10
+        }),
+      })
+    );
   });
 });

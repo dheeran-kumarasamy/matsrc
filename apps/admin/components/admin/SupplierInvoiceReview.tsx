@@ -64,6 +64,13 @@ type SupplierInvoiceDetail = {
   confirmedTaxableValue: number | null;
   confirmedTaxAmount: number | null;
   confirmedTotalAmount: number | null;
+  supplierFreightChargeAmount?: number;
+  supplierOtherChargesAmount?: number;
+  supplierDiscountAmount?: number;
+  supplierRoundingAdjustment?: number;
+  supplierConfirmedTaxableValue?: number | null;
+  supplierConfirmedTaxAmount?: number | null;
+  supplierConfirmedTotalAmount?: number | null;
   fileUrl: string;
   orderItems: OrderItemRef[];
   lineItems: LineItem[];
@@ -135,6 +142,18 @@ export function SupplierInvoiceReview({ invoice }: { invoice: SupplierInvoiceDet
   const [otherChargesAmount, setOtherChargesAmount] = useState(String(invoice.otherChargesAmount || 0));
   const [discountAmount, setDiscountAmount] = useState(String(invoice.discountAmount || 0));
   const [roundingAdjustment, setRoundingAdjustment] = useState(String(invoice.roundingAdjustment || 0));
+  const [supplierFreightChargeAmount, setSupplierFreightChargeAmount] = useState(
+    String(invoice.supplierFreightChargeAmount ?? invoice.freightChargeAmount ?? 0)
+  );
+  const [supplierOtherChargesAmount, setSupplierOtherChargesAmount] = useState(
+    String(invoice.supplierOtherChargesAmount ?? invoice.otherChargesAmount ?? 0)
+  );
+  const [supplierDiscountAmount, setSupplierDiscountAmount] = useState(
+    String(invoice.supplierDiscountAmount ?? invoice.discountAmount ?? 0)
+  );
+  const [supplierRoundingAdjustment, setSupplierRoundingAdjustment] = useState(
+    String(invoice.supplierRoundingAdjustment ?? invoice.roundingAdjustment ?? 0)
+  );
   const [paymentDueDays, setPaymentDueDays] = useState(String(invoice.paymentDueDays ?? 0));
   const [discrepancyNotes, setDiscrepancyNotes] = useState(invoice.discrepancyNotes ?? "");
   const [rejectionReason, setRejectionReason] = useState("");
@@ -187,6 +206,16 @@ export function SupplierInvoiceReview({ invoice }: { invoice: SupplierInvoiceDet
     const totalTax = linesTax + adjustmentTax;
     const totalAmount = taxableValue + totalTax + rounding;
 
+    const supFreight = parseFloat(supplierFreightChargeAmount) || 0;
+    const supOther = parseFloat(supplierOtherChargesAmount) || 0;
+    const supDiscount = parseFloat(supplierDiscountAmount) || 0;
+    const supRounding = parseFloat(supplierRoundingAdjustment) || 0;
+    const supNetAdjustment = supFreight + supOther - supDiscount;
+    const supAdjustmentTax = supNetAdjustment > 0 ? Math.round((supNetAdjustment * 0.18 + Number.EPSILON) * 100) / 100 : 0;
+    const supTaxableValue = linesTaxable + supNetAdjustment;
+    const supTotalTax = linesTax + supAdjustmentTax;
+    const supTotalAmount = supTaxableValue + supTotalTax + supRounding;
+
     return {
       linesTaxable,
       linesTax,
@@ -199,8 +228,28 @@ export function SupplierInvoiceReview({ invoice }: { invoice: SupplierInvoiceDet
       totalTax,
       rounding,
       totalAmount,
+      supFreight,
+      supOther,
+      supDiscount,
+      supNetAdjustment,
+      supAdjustmentTax,
+      supTaxableValue,
+      supTotalTax,
+      supRounding,
+      supTotalAmount,
     };
-  }, [drafts, freightChargeAmount, otherChargesAmount, discountAmount, roundingAdjustment, invoice]);
+  }, [
+    drafts,
+    freightChargeAmount,
+    otherChargesAmount,
+    discountAmount,
+    roundingAdjustment,
+    supplierFreightChargeAmount,
+    supplierOtherChargesAmount,
+    supplierDiscountAmount,
+    supplierRoundingAdjustment,
+    invoice,
+  ]);
 
   function updateDraft(index: number, patch: Partial<LineDraft>) {
     setDrafts((prev) => prev.map((d, i) => (i === index ? { ...d, ...patch } : d)));
@@ -223,6 +272,10 @@ export function SupplierInvoiceReview({ invoice }: { invoice: SupplierInvoiceDet
         otherChargesAmount: parseFloat(otherChargesAmount) || 0,
         discountAmount: parseFloat(discountAmount) || 0,
         roundingAdjustment: parseFloat(roundingAdjustment) || 0,
+        supplierFreightChargeAmount: parseFloat(supplierFreightChargeAmount) || 0,
+        supplierOtherChargesAmount: parseFloat(supplierOtherChargesAmount) || 0,
+        supplierDiscountAmount: parseFloat(supplierDiscountAmount) || 0,
+        supplierRoundingAdjustment: parseFloat(supplierRoundingAdjustment) || 0,
         paymentDueDays: parseInt(paymentDueDays, 10) >= 0 ? parseInt(paymentDueDays, 10) : 0,
         discrepancyNotes: discrepancyNotes || null,
       });
@@ -445,89 +498,159 @@ export function SupplierInvoiceReview({ invoice }: { invoice: SupplierInvoiceDet
           </div>
         ) : null}
 
-        <div className="mt-4">
-          <p className="text-xs font-semibold text-slate-700">Invoice Adjustments (exclusive of GST — 18% GST will be added):</p>
-          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <label className="text-xs font-semibold text-slate-600">
-              Freight (excl. GST)
-              <input
-                disabled={readOnly}
-                value={freightChargeAmount}
-                onChange={(e) => setFreightChargeAmount(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-sm"
-                type="number"
-              />
-            </label>
-            <label className="text-xs font-semibold text-slate-600">
-              Other Charges (excl. GST)
-              <input
-                disabled={readOnly}
-                value={otherChargesAmount}
-                onChange={(e) => setOtherChargesAmount(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-sm"
-                type="number"
-              />
-            </label>
-            <label className="text-xs font-semibold text-slate-600">
-              Discount
-              <input
-                disabled={readOnly}
-                value={discountAmount}
-                onChange={(e) => setDiscountAmount(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-sm"
-                type="number"
-              />
-            </label>
-            <label className="text-xs font-semibold text-slate-600">
-              Rounding
-              <input
-                disabled={readOnly}
-                value={roundingAdjustment}
-                onChange={(e) => setRoundingAdjustment(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-sm"
-                type="number"
-              />
-            </label>
-            <label className="text-xs font-semibold text-slate-600">
-              Buyer Payment Due Terms (Days)
-              <input
-                disabled={readOnly}
-                value={paymentDueDays}
-                onChange={(e) => setPaymentDueDays(e.target.value)}
-                placeholder="0 for Immediate"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-sm font-medium"
-                type="number"
-                min="0"
-              />
-              <span className="block text-[10px] text-slate-500 mt-0.5">
-                {parseInt(paymentDueDays, 10) > 0 ? `${paymentDueDays} day(s) from invoice date` : "Immediate payment required"}
-              </span>
-            </label>
+        <div className="mt-4 space-y-4">
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/30 p-3">
+            <p className="text-xs font-bold text-emerald-950">
+              Supplier Invoice Charges — Payable to Supplier (excl. GST — 18% GST added):
+            </p>
+            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <label className="text-xs font-semibold text-slate-600">
+                Supplier Freight (excl. GST)
+                <input
+                  disabled={readOnly}
+                  value={supplierFreightChargeAmount}
+                  onChange={(e) => setSupplierFreightChargeAmount(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm"
+                  type="number"
+                  min="0"
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-600">
+                Supplier Loading / Other (excl. GST)
+                <input
+                  disabled={readOnly}
+                  value={supplierOtherChargesAmount}
+                  onChange={(e) => setSupplierOtherChargesAmount(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm"
+                  type="number"
+                  min="0"
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-600">
+                Supplier Discount
+                <input
+                  disabled={readOnly}
+                  value={supplierDiscountAmount}
+                  onChange={(e) => setSupplierDiscountAmount(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm"
+                  type="number"
+                  min="0"
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-600">
+                Supplier Rounding
+                <input
+                  disabled={readOnly}
+                  value={supplierRoundingAdjustment}
+                  onChange={(e) => setSupplierRoundingAdjustment(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm"
+                  type="number"
+                  step="0.01"
+                />
+              </label>
+            </div>
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold text-slate-700">
+              Buyer Billed Charges — Charged to Buyer (excl. GST — 18% GST will be added):
+            </p>
+            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
+              <label className="text-xs font-semibold text-slate-600">
+                Buyer Freight (excl. GST)
+                <input
+                  disabled={readOnly}
+                  value={freightChargeAmount}
+                  onChange={(e) => setFreightChargeAmount(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-sm"
+                  type="number"
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-600">
+                Buyer Loading / Other (excl. GST)
+                <input
+                  disabled={readOnly}
+                  value={otherChargesAmount}
+                  onChange={(e) => setOtherChargesAmount(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-sm"
+                  type="number"
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-600">
+                Buyer Discount
+                <input
+                  disabled={readOnly}
+                  value={discountAmount}
+                  onChange={(e) => setDiscountAmount(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-sm"
+                  type="number"
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-600">
+                Buyer Rounding
+                <input
+                  disabled={readOnly}
+                  value={roundingAdjustment}
+                  onChange={(e) => setRoundingAdjustment(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-sm"
+                  type="number"
+                  step="0.01"
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-600">
+                Buyer Payment Due Terms (Days)
+                <input
+                  disabled={readOnly}
+                  value={paymentDueDays}
+                  onChange={(e) => setPaymentDueDays(e.target.value)}
+                  placeholder="0 for Immediate"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-sm font-medium"
+                  type="number"
+                  min="0"
+                />
+                <span className="block text-[10px] text-slate-500 mt-0.5">
+                  {parseInt(paymentDueDays, 10) > 0 ? `${paymentDueDays} day(s) from invoice date` : "Immediate payment required"}
+                </span>
+              </label>
+            </div>
           </div>
         </div>
 
         {/* Live Calculation Preview */}
-        <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs text-slate-700">
-          <p className="font-semibold text-slate-900">Calculation Summary</p>
-          <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
-            <div>Items Subtotal: ₹{livePreview.linesTaxable.toLocaleString("en-IN")}</div>
-            {livePreview.freight > 0 ? <div>Freight (excl. GST): ₹{livePreview.freight.toLocaleString("en-IN")}</div> : null}
-            {livePreview.other > 0 ? <div>Other Charges (excl. GST): ₹{livePreview.other.toLocaleString("en-IN")}</div> : null}
-            {livePreview.discount > 0 ? <div>Discount: -₹{livePreview.discount.toLocaleString("en-IN")}</div> : null}
-            <div className="font-medium text-slate-900">Taxable Value: ₹{livePreview.taxableValue.toLocaleString("en-IN")}</div>
-            <div>Items GST: ₹{livePreview.linesTax.toLocaleString("en-IN")}</div>
-            {livePreview.netAdjustment > 0 ? (
-              <div>GST on Adjustments (@18%): ₹{livePreview.adjustmentTax.toLocaleString("en-IN")}</div>
-            ) : null}
-            <div className="font-medium text-slate-900">Total GST: ₹{livePreview.totalTax.toLocaleString("en-IN")}</div>
-            {livePreview.rounding !== 0 ? (
-              <div>Rounding: {livePreview.rounding > 0 ? "+" : "-"}₹{Math.abs(livePreview.rounding).toLocaleString("en-IN")}</div>
-            ) : null}
+        <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs text-slate-700 space-y-2">
+          <div>
+            <p className="font-semibold text-emerald-900">Supplier Payable Summary (Buildohub → Supplier)</p>
+            <div className="mt-1 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+              <div>Items Subtotal: ₹{livePreview.linesTaxable.toLocaleString("en-IN")}</div>
+              {livePreview.supFreight > 0 ? <div>Supplier Freight (excl. GST): ₹{livePreview.supFreight.toLocaleString("en-IN")}</div> : null}
+              {livePreview.supOther > 0 ? <div>Supplier Loading / Other (excl. GST): ₹{livePreview.supOther.toLocaleString("en-IN")}</div> : null}
+              {livePreview.supDiscount > 0 ? <div>Supplier Discount: -₹{livePreview.supDiscount.toLocaleString("en-IN")}</div> : null}
+              <div className="font-medium text-slate-900">Supplier Taxable Value: ₹{livePreview.supTaxableValue.toLocaleString("en-IN")}</div>
+              <div>Items GST: ₹{livePreview.linesTax.toLocaleString("en-IN")}</div>
+              {livePreview.supNetAdjustment > 0 ? (
+                <div>GST on Supplier Adjustments (@18%): ₹{livePreview.supAdjustmentTax.toLocaleString("en-IN")}</div>
+              ) : null}
+              <div className="font-medium text-slate-900">Supplier Total GST: ₹{livePreview.supTotalTax.toLocaleString("en-IN")}</div>
+              {livePreview.supRounding !== 0 ? (
+                <div>Rounding: {livePreview.supRounding > 0 ? "+" : "-"}₹{Math.abs(livePreview.supRounding).toLocaleString("en-IN")}</div>
+              ) : null}
+            </div>
+            <p className="mt-1.5 text-sm font-bold text-emerald-950">
+              {invoice.supplierConfirmedTotalAmount != null ? "Confirmed Payable to Supplier: " : "Estimated Payable to Supplier: "}
+              ₹{(invoice.supplierConfirmedTotalAmount != null ? invoice.supplierConfirmedTotalAmount : livePreview.supTotalAmount).toLocaleString("en-IN")}
+            </p>
           </div>
-          <p className="mt-2 text-sm font-bold text-slate-950">
-            {invoice.confirmedTotalAmount !== null ? "Confirmed Total: " : "Estimated Total: "}
-            ₹{(invoice.confirmedTotalAmount !== null ? invoice.confirmedTotalAmount : livePreview.totalAmount).toLocaleString("en-IN")}
-          </p>
+
+          <div className="border-t border-slate-200 pt-2">
+            <p className="font-semibold text-slate-900">Buyer-Charges Preview (Supplier Base + Buyer Charges)</p>
+            <div className="mt-1 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+              {livePreview.freight > 0 ? <div>Buyer Freight (excl. GST): ₹{livePreview.freight.toLocaleString("en-IN")}</div> : null}
+              {livePreview.other > 0 ? <div>Buyer Loading / Other (excl. GST): ₹{livePreview.other.toLocaleString("en-IN")}</div> : null}
+              {livePreview.discount > 0 ? <div>Discount: -₹{livePreview.discount.toLocaleString("en-IN")}</div> : null}
+              <div>Buyer-Charges Taxable: ₹{livePreview.taxableValue.toLocaleString("en-IN")}</div>
+              <div>Total GST: ₹{livePreview.totalTax.toLocaleString("en-IN")}</div>
+            </div>
+          </div>
         </div>
 
         {!readOnly ? (

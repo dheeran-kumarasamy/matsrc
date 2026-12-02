@@ -77,6 +77,28 @@ export class ReviewSupplierInvoiceLineItemsDto {
   @IsNumber()
   roundingAdjustment?: number;
 
+  // Separate supplier-billed adjustments (what Buildohub pays the supplier)
+  // when they differ from the buyer-billed adjustments above. When omitted,
+  // they default to the corresponding buyer-side adjustment above.
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  supplierFreightChargeAmount?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  supplierOtherChargesAmount?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  supplierDiscountAmount?: number;
+
+  @IsOptional()
+  @IsNumber()
+  supplierRoundingAdjustment?: number;
+
   @IsOptional()
   @IsNumber()
   @Min(0)

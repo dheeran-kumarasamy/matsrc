@@ -2118,6 +2118,20 @@ model SupplierInvoice {
   confirmedTaxAmount    Decimal? @db.Decimal(12, 2)
   confirmedTotalAmount  Decimal? @db.Decimal(12, 2)
 
+  // Supplier-payable charges & confirmed totals (what Buildohub pays the
+  // supplier, entered by Admin separately from Buyer-billed charges above so
+  // e.g. supplier freight ₹3,800 vs buyer freight ₹4,250 and supplier loading
+  // ₹825 vs buyer loading ₹850 are tracked accurately without altering the
+  // buyer's invoice calculation). Nullable for legacy rows (falls back to
+  // the corresponding buyer-side column when null).
+  supplierFreightChargeAmount   Decimal? @db.Decimal(12, 2)
+  supplierOtherChargesAmount    Decimal? @db.Decimal(12, 2)
+  supplierDiscountAmount        Decimal? @db.Decimal(12, 2)
+  supplierRoundingAdjustment    Decimal? @db.Decimal(12, 2)
+  supplierConfirmedTaxableValue Decimal? @db.Decimal(12, 2)
+  supplierConfirmedTaxAmount    Decimal? @db.Decimal(12, 2)
+  supplierConfirmedTotalAmount  Decimal? @db.Decimal(12, 2)
+
   // Explicit discrepancy flag + note — set when the admin-entered actual
   // rate differs from the order's originally agreed OrderItem.unitPrice on
   // ANY line, or any other reviewed figure does not reconcile cleanly (see

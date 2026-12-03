@@ -172,6 +172,10 @@ export * from "./lib/currency-formatting";
 // with a comprehensive generic reason when an order is accepted for processing.
 export * from "./lib/competing-supplier-closure";
 
+// OrderTracking.note sanitization — strips legacy single-item "(₹.../unit)"
+// suffixes from quotation confirmation/switch notes across all portals.
+export * from "./lib/order-tracking-note";
+
 import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };

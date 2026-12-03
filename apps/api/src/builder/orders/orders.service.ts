@@ -1,6 +1,6 @@
 import { Injectable, BadRequestException, NotFoundException, Logger } from "@nestjs/common";
 import { waitUntil } from "@vercel/functions";
-import { OrderStatus, PaymentMethod, PaymentStatus, generateEnquiryId } from "@matsrc/db";
+import { OrderStatus, PaymentMethod, PaymentStatus, generateEnquiryId, sanitizeOrderTrackingNote } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { formatCurrency, formatDate, humanizeToken } from "src/supplier/utils";
 import { BuilderContextService } from "src/builder/builder-context.service";
@@ -158,7 +158,7 @@ export class BuilderOrdersService {
       tracking: order.tracking.map((step) => ({
         id: step.id,
         status: step.status,
-        label: step.note || humanizeToken(step.status),
+        label: sanitizeOrderTrackingNote(step.note) || humanizeToken(step.status),
         recordedAt: step.recordedAt,
       })),
     };

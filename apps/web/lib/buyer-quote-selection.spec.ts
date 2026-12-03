@@ -359,6 +359,10 @@ describe("Buyer Quotations API", () => {
           status: "PROCESSING",
         }),
       });
+
+      // Verify tracking note omits per-unit rate
+      expect(mockTxUpdates.tracking).toHaveLength(1);
+      expect(mockTxUpdates.tracking[0].data.note).toBe("Buyer confirmed quotation from Supplier A");
     });
   });
 });

@@ -8,6 +8,7 @@ import {
   resolveOrderFinalPayableAmount,
   BUYER_CONFIRMATION_STATE_LABELS,
   resolveInvoiceDisplayUnit,
+  sanitizeOrderTrackingNote,
 } from "@matsrc/db";
 import {
   prisma,
@@ -373,7 +374,7 @@ export async function GET(
       tracking: order.tracking.map((step) => ({
         id: step.id,
         status: step.status,
-        label: step.note || step.status,
+        label: sanitizeOrderTrackingNote(step.note) || step.status,
         recordedAt: step.recordedAt,
       })),
     });

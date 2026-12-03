@@ -22,6 +22,7 @@ import {
   checkOrderDispatchEligibility,
   GENERIC_ORDER_CLOSURE_REASON,
   closeCompetingSuppliersForOrder,
+  sanitizeOrderTrackingNote,
 } from "@matsrc/db";
 import { formatCurrency, formatProductPrice } from "./currency";
 import { waitUntil } from "@vercel/functions";
@@ -2019,6 +2020,7 @@ export type SupplierRfqCard = {
     price: string;
     validUntil: string | null;
   } | null;
+  hasSubmittedQuote?: boolean;
   // "RFQ": a real QuickRequest row — respond via the existing Quote form
   // (POST /api/supplier/rfqs/:id/quote).
   // "ENQUIRY": a PLACED order/enquiry surfaced here so this page is never
@@ -2210,7 +2212,7 @@ export async function getSupplierOrderDetail(orderId: string, email: string): Pr
     isClosedToSupplier,
     closureReason,
     paymentStatus: item.order.paymentStatus,
-    askPrice: mappedItems[0].askPrice,
+    askPrice: mappedItems.length === 1 ? mappedItems[0].askPrice : "—",
     isReadyForDispatch,
     sitePincode,
     // Identity privacy: until RFQ is confirmed and order is ready for dispatch,
@@ -2245,7 +2247,7 @@ export async function getSupplierOrderDetail(orderId: string, email: string): Pr
         ]
       : item.order.tracking.map((entry: any) => ({
           id: entry.id,
-          label: entry.note ?? humanizeToken(entry.status),
+          label: sanitizeOrderTrackingNote(entry.note) ?? humanizeToken(entry.status),
           status: entry.status,
           // S11: OrderTracking.recordedAt is the authoritative timestamp for
           // this event (set at row-creation time, defaulting to now() —
@@ -3199,15 +3201,17 @@ export async function getSupplierRfqs(email: string): Promise<SupplierRfqCard[]>
       // formatted delivery address rather than fabricating a pincode value.
       pincode: item.order.deliveryAddress ?? "See order for delivery details",
       dueBy: formatDate(item.deliveryDate ?? item.order.deliveryDate),
-      latestQuote: latestQuote
-        ? {
-            price: latestQuote.unitPrice.toString(),
-            validUntil:
-              (latestQuote as any).validUntil instanceof Date
-                ? (latestQuote as any).validUntil.toISOString()
-                : ((latestQuote as any).validUntil ?? null),
-          }
-        : null,
+      latestQuote:
+        latestQuote && extraCount === 0
+          ? {
+              price: latestQuote.unitPrice.toString(),
+              validUntil:
+                (latestQuote as any).validUntil instanceof Date
+                  ? (latestQuote as any).validUntil.toISOString()
+                  : ((latestQuote as any).validUntil ?? null),
+            }
+          : null,
+      hasSubmittedQuote: Boolean(latestQuote),
       source: "ENQUIRY",
     };
   });

@@ -158,6 +158,49 @@ describe("getSupplierRfqs", () => {
         price: "52000",
         validUntil: "2026-03-02T00:00:00.000Z",
       },
+      hasSubmittedQuote: true,
+      source: "ENQUIRY",
+    });
+  });
+
+  it("omits single-item latestQuote price for multi-item enquiries while marking hasSubmittedQuote", async () => {
+    orderItemRows.push(
+      {
+        orderId: "order-multi-1",
+        quantity: 5,
+        deliveryDate: null,
+        product: { name: "TMT Bar 10mm", unit: "MT" },
+        order: {
+          id: "order-multi-1",
+          enquiryId: "EQ/2612/00001",
+          deliveryAddress: "Site Multi, Chennai",
+          deliveryDate: new Date("2026-03-01T00:00:00Z"),
+        },
+        supplierQuotes: [{ unitPrice: 74000, validUntil: null }],
+      },
+      {
+        orderId: "order-multi-1",
+        quantity: 2,
+        deliveryDate: null,
+        product: { name: "Binding Wire", unit: "KGS" },
+        order: {
+          id: "order-multi-1",
+          enquiryId: "EQ/2612/00001",
+          deliveryAddress: "Site Multi, Chennai",
+          deliveryDate: new Date("2026-03-01T00:00:00Z"),
+        },
+        supplierQuotes: [{ unitPrice: 92, validUntil: null }],
+      }
+    );
+
+    const result = await getSupplierRfqs("supplier@example.com");
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      id: "order-multi-1",
+      material: "TMT Bar 10mm (+1 more)",
+      quantity: "2 materials",
+      latestQuote: null,
+      hasSubmittedQuote: true,
       source: "ENQUIRY",
     });
   });

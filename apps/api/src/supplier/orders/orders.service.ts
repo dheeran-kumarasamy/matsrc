@@ -14,6 +14,7 @@ import {
   ConcurrentConfirmationLostError,
   checkOrderDispatchEligibility,
   buildRfqPromotionDedupeSuffix,
+  sanitizeOrderTrackingNote,
 } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { SupplierContextService } from "src/supplier/supplier-context.service";
@@ -230,7 +231,7 @@ export class OrdersService {
       items: mappedItems,
       tracking: item.order.tracking.map((entry: any) => ({
         id: entry.id,
-        label: entry.note ?? humanizeToken(entry.status),
+        label: sanitizeOrderTrackingNote(entry.note) ?? humanizeToken(entry.status),
         status: entry.status,
       })),
     };

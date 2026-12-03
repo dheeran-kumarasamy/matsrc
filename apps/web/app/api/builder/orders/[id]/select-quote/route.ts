@@ -202,16 +202,15 @@ export async function POST(
         enquiryId: order.enquiryId,
       });
 
-      const chosenQuoteUnitPrice = Number(quote.buyerUnitPrice ?? quote.unitPrice);
-
-      // 5. Record audit tracking entry
+      // 5. Record audit tracking entry (omit per-unit price so multi-item
+      // orders never display the first item's rate as the order rate)
       await tx.orderTracking.create({
         data: {
           orderId: order.id,
           status: nextStatus,
           note: isSwitch
-            ? `Buyer switched quotation to ${quote.supplier?.companyName || "supplier"} (₹${chosenQuoteUnitPrice}/unit)`
-            : `Buyer confirmed quotation from ${quote.supplier?.companyName || "supplier"} (₹${chosenQuoteUnitPrice}/unit)`,
+            ? `Buyer switched quotation to ${quote.supplier?.companyName || "supplier"}`
+            : `Buyer confirmed quotation from ${quote.supplier?.companyName || "supplier"}`,
         },
       });
     });

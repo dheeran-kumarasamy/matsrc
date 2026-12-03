@@ -71,6 +71,16 @@ type SupplierInvoiceDetail = {
   supplierConfirmedTaxableValue?: number | null;
   supplierConfirmedTaxAmount?: number | null;
   supplierConfirmedTotalAmount?: number | null;
+  isIntraState?: boolean;
+  buyerInvoice?: {
+    id: string;
+    invoiceNumber: string;
+    status: string;
+    taxableValue: number;
+    taxAmount: number;
+    roundingAdjustment: number;
+    totalAmount: number;
+  } | null;
   fileUrl: string;
   orderItems: OrderItemRef[];
   lineItems: LineItem[];
@@ -180,19 +190,48 @@ export function SupplierInvoiceReview({ invoice }: { invoice: SupplierInvoiceDet
   const allUnitsConfirmed = useMemo(() => drafts.every((d) => d.unitConfirmed), [drafts]);
 
   const livePreview = useMemo(() => {
-    // Supplier invoice lines total must reflect the supplier-invoiced rate (or agreed rate if unchanged)
+    const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+    const isIntraState = invoice.isIntraState !== false;
+    const calcTaxForBase = (taxable: number, taxRatePercent: number) => {
+      if (isIntraState) {
+        const half = round2(taxable * (taxRatePercent / 200));
+        return round2(half + half);
+      }
+      return round2(taxable * (taxRatePercent / 100));
+    };
+
+    // Supplier settlement totals (Buildohub -> Supplier)
     const linesTaxable = drafts.reduce((sum, d) => {
       const qty = parseFloat(d.actualQuantity) || 0;
       const invoicedRate = parseFloat(d.supplierInvoicedUnitPrice);
       const supplierSettlementRate = !Number.isNaN(invoicedRate) && invoicedRate > 0 ? invoicedRate : d.originalUnitPrice;
-      return sum + qty * supplierSettlementRate;
+      return round2(sum + round2(qty * supplierSettlementRate));
     }, 0);
     const linesTax = drafts.reduce((sum, d, i) => {
       const qty = parseFloat(d.actualQuantity) || 0;
       const invoicedRate = parseFloat(d.supplierInvoicedUnitPrice);
       const supplierSettlementRate = !Number.isNaN(invoicedRate) && invoicedRate > 0 ? invoicedRate : d.originalUnitPrice;
       const itemTaxRate = invoice.lineItems[i]?.taxRatePercent ?? invoice.orderItems[i]?.taxRatePercent ?? 18;
-      return sum + Math.round((qty * supplierSettlementRate * (itemTaxRate / 100) + Number.EPSILON) * 100) / 100;
+      return round2(sum + round2(qty * supplierSettlementRate * (itemTaxRate / 100)));
+    }, 0);
+
+    // Final buyer-billed totals (Buildohub -> Buyer, matching InvoicesService.generate)
+    const buyerLinesTaxable = drafts.reduce((sum, d) => {
+      const qty = parseFloat(d.actualQuantity) || 0;
+      const override = parseFloat(d.approvedUnitPriceOverride);
+      const baseRate = !Number.isNaN(override) && override >= 0 ? override : d.originalUnitPrice;
+      const markupPct = d.applyMarkup && d.markupPercent != null ? d.markupPercent : 0;
+      const buyerUnitPrice = round2(baseRate * (1 + markupPct / 100));
+      return round2(sum + round2(qty * buyerUnitPrice));
+    }, 0);
+    const buyerLinesTax = drafts.reduce((sum, d, i) => {
+      const qty = parseFloat(d.actualQuantity) || 0;
+      const override = parseFloat(d.approvedUnitPriceOverride);
+      const baseRate = !Number.isNaN(override) && override >= 0 ? override : d.originalUnitPrice;
+      const markupPct = d.applyMarkup && d.markupPercent != null ? d.markupPercent : 0;
+      const buyerUnitPrice = round2(baseRate * (1 + markupPct / 100));
+      const itemTaxRate = invoice.lineItems[i]?.taxRatePercent ?? invoice.orderItems[i]?.taxRatePercent ?? 18;
+      return round2(sum + calcTaxForBase(round2(qty * buyerUnitPrice), itemTaxRate));
     }, 0);
 
     const freight = parseFloat(freightChargeAmount) || 0;
@@ -200,21 +239,23 @@ export function SupplierInvoiceReview({ invoice }: { invoice: SupplierInvoiceDet
     const discount = parseFloat(discountAmount) || 0;
     const rounding = parseFloat(roundingAdjustment) || 0;
 
-    const netAdjustment = freight + other - discount;
-    const adjustmentTax = netAdjustment > 0 ? Math.round((netAdjustment * 0.18 + Number.EPSILON) * 100) / 100 : 0;
-    const taxableValue = linesTaxable + netAdjustment;
-    const totalTax = linesTax + adjustmentTax;
-    const totalAmount = taxableValue + totalTax + rounding;
+    const buyerFreightTax = freight > 0 ? calcTaxForBase(freight, 18) : 0;
+    const buyerOtherTax = other > 0 ? calcTaxForBase(other, 18) : 0;
+    const buyerTaxableValue = round2(buyerLinesTaxable + freight + other - discount);
+    const buyerTotalTax = round2(buyerLinesTax + buyerFreightTax + buyerOtherTax);
+    const buyerUnroundedTotal = round2(buyerTaxableValue + buyerTotalTax);
+    const buyerFinalInvoiceTotal = Math.round(buyerUnroundedTotal);
+    const buyerRoundingAmount = round2(buyerFinalInvoiceTotal - buyerUnroundedTotal);
 
     const supFreight = parseFloat(supplierFreightChargeAmount) || 0;
     const supOther = parseFloat(supplierOtherChargesAmount) || 0;
     const supDiscount = parseFloat(supplierDiscountAmount) || 0;
     const supRounding = parseFloat(supplierRoundingAdjustment) || 0;
     const supNetAdjustment = supFreight + supOther - supDiscount;
-    const supAdjustmentTax = supNetAdjustment > 0 ? Math.round((supNetAdjustment * 0.18 + Number.EPSILON) * 100) / 100 : 0;
-    const supTaxableValue = linesTaxable + supNetAdjustment;
-    const supTotalTax = linesTax + supAdjustmentTax;
-    const supTotalAmount = supTaxableValue + supTotalTax + supRounding;
+    const supAdjustmentTax = supNetAdjustment > 0 ? round2(supNetAdjustment * 0.18) : 0;
+    const supTaxableValue = round2(linesTaxable + supNetAdjustment);
+    const supTotalTax = round2(linesTax + supAdjustmentTax);
+    const supTotalAmount = round2(supTaxableValue + supTotalTax + supRounding);
 
     return {
       linesTaxable,
@@ -222,12 +263,12 @@ export function SupplierInvoiceReview({ invoice }: { invoice: SupplierInvoiceDet
       freight,
       other,
       discount,
-      netAdjustment,
-      adjustmentTax,
-      taxableValue,
-      totalTax,
       rounding,
-      totalAmount,
+      buyerLinesTaxable,
+      buyerTaxableValue,
+      buyerTotalTax,
+      buyerRoundingAmount,
+      buyerFinalInvoiceTotal,
       supFreight,
       supOther,
       supDiscount,
@@ -642,14 +683,48 @@ export function SupplierInvoiceReview({ invoice }: { invoice: SupplierInvoiceDet
           </div>
 
           <div className="border-t border-slate-200 pt-2">
-            <p className="font-semibold text-slate-900">Buyer-Charges Preview (Supplier Base + Buyer Charges)</p>
+            <p className="font-semibold text-blue-950">Final Buyer Invoice Summary (Buildohub → Buyer)</p>
             <div className="mt-1 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+              <div>Buyer Items Subtotal (incl. markup): ₹{livePreview.buyerLinesTaxable.toLocaleString("en-IN")}</div>
               {livePreview.freight > 0 ? <div>Buyer Freight (excl. GST): ₹{livePreview.freight.toLocaleString("en-IN")}</div> : null}
               {livePreview.other > 0 ? <div>Buyer Loading / Other (excl. GST): ₹{livePreview.other.toLocaleString("en-IN")}</div> : null}
-              {livePreview.discount > 0 ? <div>Discount: -₹{livePreview.discount.toLocaleString("en-IN")}</div> : null}
-              <div>Buyer-Charges Taxable: ₹{livePreview.taxableValue.toLocaleString("en-IN")}</div>
-              <div>Total GST: ₹{livePreview.totalTax.toLocaleString("en-IN")}</div>
+              {livePreview.discount > 0 ? <div>Buyer Discount: -₹{livePreview.discount.toLocaleString("en-IN")}</div> : null}
+              <div className="font-medium text-slate-900">
+                Buyer Taxable Value: ₹
+                {(invoice.buyerInvoice && invoice.buyerInvoice.status !== "CANCELLED"
+                  ? invoice.buyerInvoice.taxableValue
+                  : livePreview.buyerTaxableValue
+                ).toLocaleString("en-IN")}
+              </div>
+              <div className="font-medium text-slate-900">
+                Buyer Total GST: ₹
+                {(invoice.buyerInvoice && invoice.buyerInvoice.status !== "CANCELLED"
+                  ? invoice.buyerInvoice.taxAmount
+                  : livePreview.buyerTotalTax
+                ).toLocaleString("en-IN")}
+              </div>
+              {(() => {
+                const roundingVal =
+                  invoice.buyerInvoice && invoice.buyerInvoice.status !== "CANCELLED"
+                    ? invoice.buyerInvoice.roundingAdjustment
+                    : livePreview.buyerRoundingAmount;
+                return roundingVal !== 0 ? (
+                  <div>
+                    Invoice Rounding: {roundingVal > 0 ? "+" : "-"}₹{Math.abs(roundingVal).toLocaleString("en-IN")}
+                  </div>
+                ) : null;
+              })()}
             </div>
+            <p className="mt-1.5 text-sm font-bold text-blue-950">
+              {invoice.buyerInvoice && invoice.buyerInvoice.status !== "CANCELLED"
+                ? `Final Invoiced Amount to Buyer (${invoice.buyerInvoice.invoiceNumber}): `
+                : "Estimated Final Invoiced Amount to Buyer: "}
+              ₹
+              {(invoice.buyerInvoice && invoice.buyerInvoice.status !== "CANCELLED"
+                ? invoice.buyerInvoice.totalAmount
+                : livePreview.buyerFinalInvoiceTotal
+              ).toLocaleString("en-IN")}
+            </p>
           </div>
         </div>
 

@@ -4,6 +4,7 @@ import {
   resolveSupplierInvoiceLine,
   aggregateSupplierInvoiceTotals,
   roundCurrency,
+  getStateCode,
   notifyPaymentRequiredOnSupplierInvoiceConfirmed,
 } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
@@ -94,11 +95,27 @@ export class SupplierInvoicesService {
             id: true,
             enquiryId: true,
             orderNumber: true,
+            site: { select: { state: true, gstin: true } },
+            user: { select: { billingState: true, gstin: true, paymentDueDays: true } },
+            invoice: {
+              select: {
+                id: true,
+                invoiceNumber: true,
+                status: true,
+                subtotal: true,
+                taxableValue: true,
+                taxAmount: true,
+                roundingAdjustment: true,
+                totalAmount: true,
+              },
+            },
             items: {
               select: {
                 id: true,
                 quantity: true,
                 unitPrice: true,
+                supplierUnitPrice: true,
+                markupPercent: true,
                 taxRatePercent: true,
                 // Unit display/validation (audit fix): `product.unit` is
                 // the SAME authoritative free-text unit field every other
@@ -685,9 +702,26 @@ export class SupplierInvoicesService {
   }
 
   private serializeDetail(invoice: any) {
+    const placeOfSupplyStateCode =
+      getStateCode(invoice.order?.user?.billingState, invoice.order?.user?.gstin) ??
+      getStateCode(invoice.order?.site?.state, invoice.order?.site?.gstin) ??
+      "33";
+
     return {
       ...this.serializeSummary(invoice),
       purchaseOrder: invoice.purchaseOrder ? { id: invoice.purchaseOrder.id, poNumber: invoice.purchaseOrder.poNumber } : null,
+      isIntraState: placeOfSupplyStateCode === "33",
+      buyerInvoice: invoice.order?.invoice
+        ? {
+            id: invoice.order.invoice.id,
+            invoiceNumber: invoice.order.invoice.invoiceNumber,
+            status: invoice.order.invoice.status,
+            taxableValue: toNumber(invoice.order.invoice.taxableValue ?? invoice.order.invoice.subtotal),
+            taxAmount: toNumber(invoice.order.invoice.taxAmount),
+            roundingAdjustment: toNumber(invoice.order.invoice.roundingAdjustment),
+            totalAmount: toNumber(invoice.order.invoice.totalAmount),
+          }
+        : null,
       // The order's own line items — used by the Admin review UI to
       // initialize a draft review form (original quantity/rate) BEFORE any
       // SupplierInvoiceLineItem exists yet. Never itself the confirmed

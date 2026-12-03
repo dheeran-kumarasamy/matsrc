@@ -644,4 +644,54 @@ describe("SupplierInvoicesService.recordPayment / getPaymentSummary", () => {
       })
     );
   });
+
+  it("findOne exposes buyerInvoice totals, isIntraState, and orderItem markup metadata for buyer billing preview", async () => {
+    const { service } = buildService({
+      order: {
+        id: "order-1",
+        enquiryId: "EQ-1",
+        orderNumber: "OD/2601/00001",
+        site: { state: "Tamil Nadu", gstin: "33ABCDE1234F1Z5" },
+        user: { billingState: "Tamil Nadu", gstin: "33ABCDE1234F1Z5", paymentDueDays: 0 },
+        invoice: {
+          id: "inv-1",
+          invoiceNumber: "IN/2609/00005",
+          status: "GENERATED",
+          subtotal: "10000.00",
+          taxableValue: "14250.00",
+          taxAmount: "2565.00",
+          roundingAdjustment: "0.00",
+          totalAmount: "16815.00",
+        },
+        items: [
+          {
+            id: "item-1",
+            quantity: 10,
+            unitPrice: "1050.00",
+            supplierUnitPrice: "1000.00",
+            markupPercent: "5.00",
+            taxRatePercent: "18.00",
+            product: { name: "Steel", unit: "MT", unitRef: null },
+          },
+        ],
+      },
+    });
+
+    const detail = await service.findOne("si-1");
+
+    expect(detail.isIntraState).toBe(true);
+    expect(detail.buyerInvoice).toEqual({
+      id: "inv-1",
+      invoiceNumber: "IN/2609/00005",
+      status: "GENERATED",
+      taxableValue: 14250,
+      taxAmount: 2565,
+      roundingAdjustment: 0,
+      totalAmount: 16815,
+    });
+    expect(detail.orderItems[0]).toMatchObject({
+      supplierUnitPrice: 1000,
+      markupPercent: 5,
+    });
+  });
 });

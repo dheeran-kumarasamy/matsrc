@@ -34,6 +34,16 @@ type SupplierInvoiceDetail = {
   supplierConfirmedTaxableValue?: number | null;
   supplierConfirmedTaxAmount?: number | null;
   supplierConfirmedTotalAmount?: number | null;
+  isIntraState?: boolean;
+  buyerInvoice?: {
+    id: string;
+    invoiceNumber: string;
+    status: string;
+    taxableValue: number;
+    taxAmount: number;
+    roundingAdjustment: number;
+    totalAmount: number;
+  } | null;
   fileUrl: string;
   orderItems: Array<{
     id: string;
@@ -41,6 +51,8 @@ type SupplierInvoiceDetail = {
     unitLabel: string | null;
     quantity: number;
     unitPrice: number;
+    supplierUnitPrice?: number | null;
+    markupPercent?: number | null;
     taxRatePercent: number | null;
   }>;
   lineItems: Array<{

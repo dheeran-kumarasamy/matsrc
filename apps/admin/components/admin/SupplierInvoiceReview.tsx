@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { resolveBuyerBilledLineRate } from "@matsrc/db/lib/markup-calculation";
 import { adminApiPatch, adminApiPost } from "@/lib/api-client";
 import { SupplierPaymentPanel } from "./SupplierPaymentPanel";
 
@@ -23,6 +24,7 @@ type LineItem = {
   rateDiscrepancy: boolean;
   applyMarkup?: boolean;
   markupPercent?: number | null;
+  markupAmount?: number | null;
   taxRatePercent: number | null;
   lineSubtotal: number;
   lineTaxAmount: number;
@@ -37,6 +39,7 @@ type OrderItemRef = {
   unitPrice: number;
   supplierUnitPrice?: number | null;
   markupPercent?: number | null;
+  markupAmount?: number | null;
   taxRatePercent: number | null;
 };
 
@@ -97,6 +100,9 @@ type LineDraft = {
   approvedUnitPriceOverride: string;
   applyMarkup: boolean;
   markupPercent: number | null;
+  orderBuyerUnitPrice: number;
+  orderSupplierUnitPrice: number | null;
+  orderMarkupAmount: number | null;
   // Unit-of-measure validation (audit fix): the admin's explicit, per-line
   // acknowledgment that actualQuantity above is genuinely expressed in
   // unitLabel's unit. Re-initialized to the PREVIOUSLY saved value (never
@@ -105,6 +111,20 @@ type LineDraft = {
   // acknowledgment.
   unitConfirmed: boolean;
 };
+
+function getDraftBuyerRate(d: LineDraft) {
+  const override = parseFloat(d.approvedUnitPriceOverride);
+  const baseRate = !Number.isNaN(override) && override >= 0 ? override : d.originalUnitPrice;
+  const resolved = resolveBuyerBilledLineRate({
+    approvedUnitPrice: baseRate,
+    applyMarkup: d.applyMarkup,
+    orderBuyerUnitPrice: d.orderBuyerUnitPrice,
+    orderSupplierUnitPrice: d.orderSupplierUnitPrice,
+    orderMarkupPercent: d.markupPercent,
+    orderMarkupAmount: d.orderMarkupAmount,
+  });
+  return { baseRate, ...resolved };
+}
 
 function buildInitialDrafts(invoice: SupplierInvoiceDetail): LineDraft[] {
   if (invoice.lineItems.length > 0) {
@@ -121,6 +141,9 @@ function buildInitialDrafts(invoice: SupplierInvoiceDetail): LineDraft[] {
         approvedUnitPriceOverride: li.rateDiscrepancy ? String(li.approvedUnitPrice) : "",
         applyMarkup: li.applyMarkup !== false,
         markupPercent: li.markupPercent ?? matchingOrderItem?.markupPercent ?? null,
+        orderBuyerUnitPrice: matchingOrderItem?.unitPrice ?? li.originalUnitPrice,
+        orderSupplierUnitPrice: matchingOrderItem?.supplierUnitPrice ?? li.originalUnitPrice,
+        orderMarkupAmount: li.markupAmount ?? matchingOrderItem?.markupAmount ?? null,
         unitConfirmed: li.unitConfirmed,
       };
     });
@@ -141,6 +164,9 @@ function buildInitialDrafts(invoice: SupplierInvoiceDetail): LineDraft[] {
     approvedUnitPriceOverride: "",
     applyMarkup: true,
     markupPercent: item.markupPercent ?? null,
+    orderBuyerUnitPrice: item.unitPrice,
+    orderSupplierUnitPrice: item.supplierUnitPrice ?? null,
+    orderMarkupAmount: item.markupAmount ?? null,
     unitConfirmed: false,
   }));
 }
@@ -218,18 +244,12 @@ export function SupplierInvoiceReview({ invoice }: { invoice: SupplierInvoiceDet
     // Final buyer-billed totals (Buildohub -> Buyer, matching InvoicesService.generate)
     const buyerLinesTaxable = drafts.reduce((sum, d) => {
       const qty = parseFloat(d.actualQuantity) || 0;
-      const override = parseFloat(d.approvedUnitPriceOverride);
-      const baseRate = !Number.isNaN(override) && override >= 0 ? override : d.originalUnitPrice;
-      const markupPct = d.applyMarkup && d.markupPercent != null ? d.markupPercent : 0;
-      const buyerUnitPrice = round2(baseRate * (1 + markupPct / 100));
+      const { buyerUnitPrice } = getDraftBuyerRate(d);
       return round2(sum + round2(qty * buyerUnitPrice));
     }, 0);
     const buyerLinesTax = drafts.reduce((sum, d, i) => {
       const qty = parseFloat(d.actualQuantity) || 0;
-      const override = parseFloat(d.approvedUnitPriceOverride);
-      const baseRate = !Number.isNaN(override) && override >= 0 ? override : d.originalUnitPrice;
-      const markupPct = d.applyMarkup && d.markupPercent != null ? d.markupPercent : 0;
-      const buyerUnitPrice = round2(baseRate * (1 + markupPct / 100));
+      const { buyerUnitPrice } = getDraftBuyerRate(d);
       const itemTaxRate = invoice.lineItems[i]?.taxRatePercent ?? invoice.orderItems[i]?.taxRatePercent ?? 18;
       return round2(sum + calcTaxForBase(round2(qty * buyerUnitPrice), itemTaxRate));
     }, 0);
@@ -477,15 +497,18 @@ export function SupplierInvoiceReview({ invoice }: { invoice: SupplierInvoiceDet
                 <span>
                   <strong>Buyer Billed Rate:</strong>{" "}
                   {(() => {
-                    const base = d.approvedUnitPriceOverride
-                      ? parseFloat(d.approvedUnitPriceOverride) || d.originalUnitPrice
-                      : d.originalUnitPrice;
-                    const markup = d.applyMarkup && d.markupPercent != null ? d.markupPercent : 0;
-                    const buyerRate = Math.round((base * (1 + markup / 100) + Number.EPSILON) * 100) / 100;
-                    return `₹${buyerRate.toLocaleString("en-IN")} / ${d.unitLabel ?? "unit"} ${
-                      d.applyMarkup && d.markupPercent
-                        ? `(Base ₹${base.toLocaleString("en-IN")} + ${markup}% markup)`
-                        : `(Flat base rate, no markup)`
+                    const { baseRate, buyerUnitPrice, markupPercent, markupAmount } = getDraftBuyerRate(d);
+                    const percentDerived = Math.round((baseRate * (1 + markupPercent / 100) + Number.EPSILON) * 100) / 100;
+                    const isFlatLabel =
+                      d.applyMarkup &&
+                      markupAmount > 0 &&
+                      Math.abs(buyerUnitPrice - percentDerived) > 0.01;
+                    return `₹${buyerUnitPrice.toLocaleString("en-IN")} / ${d.unitLabel ?? "unit"} ${
+                      !d.applyMarkup || markupAmount === 0
+                        ? "(Flat base rate, no markup)"
+                        : isFlatLabel
+                          ? `(Base ₹${baseRate.toLocaleString("en-IN")} + ₹${markupAmount.toLocaleString("en-IN")} flat markup)`
+                          : `(Base ₹${baseRate.toLocaleString("en-IN")} + ${markupPercent}% markup)`
                     }`;
                   })()}
                 </span>

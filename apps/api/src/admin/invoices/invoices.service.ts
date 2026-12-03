@@ -11,6 +11,7 @@ import {
   normalizeUqc,
   numberToIndianWords,
   roundCurrency,
+  resolveBuyerBilledLineRate,
   assertFullOrderSnapshotIntegrity,
   InconsistentOrderSnapshotError,
 } from "@matsrc/db";
@@ -255,13 +256,19 @@ export class InvoicesService {
     const lineItems = supplierInvoice.lineItems.map((sli: any, index: number) => {
       const item = orderItemById.get(sli.orderItemId);
       const approvedUnitPrice = Number(sli.approvedUnitPrice);
-      const shouldApplyMarkup = sli.applyMarkup !== false;
-      const markupPercent =
-        shouldApplyMarkup && item?.markupPercent !== null && item?.markupPercent !== undefined
-          ? Number(item.markupPercent)
-          : 0;
-      const buyerUnitPrice = Math.round((approvedUnitPrice * (1 + markupPercent / 100) + Number.EPSILON) * 100) / 100;
-      const markupAmount = Math.round((buyerUnitPrice - approvedUnitPrice + Number.EPSILON) * 100) / 100;
+      const { buyerUnitPrice, markupPercent, markupAmount } = resolveBuyerBilledLineRate({
+        approvedUnitPrice,
+        applyMarkup: sli.applyMarkup !== false,
+        orderBuyerUnitPrice: item?.unitPrice !== null && item?.unitPrice !== undefined ? Number(item.unitPrice) : null,
+        orderSupplierUnitPrice:
+          item?.supplierUnitPrice !== null && item?.supplierUnitPrice !== undefined
+            ? Number(item.supplierUnitPrice)
+            : null,
+        orderMarkupPercent:
+          item?.markupPercent !== null && item?.markupPercent !== undefined ? Number(item.markupPercent) : null,
+        orderMarkupAmount:
+          item?.markupAmount !== null && item?.markupAmount !== undefined ? Number(item.markupAmount) : null,
+      });
 
       const taxSplit = calculateLineTaxSplit({
         quantity: Number(sli.actualQuantity),

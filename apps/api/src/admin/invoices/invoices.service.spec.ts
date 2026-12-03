@@ -759,3 +759,131 @@ describe("InvoicesService.findByOrderIdForUser — markup detail visibility", ()
     expect(result.lineItems[0].markupAmount).toBe(10);
   });
 });
+
+describe("InvoicesService.generate — flat markup precision preservation", () => {
+  it("preserves exact ₹63,000 buyer unitPrice on flat ₹800 markup (62200 + 800, markupPercent 1.29) instead of drifting to 63002.38", async () => {
+    const { service, prisma } = buildService({
+      orderOverrides: {
+        items: [
+          {
+            id: "item-1",
+            productId: "product-1",
+            supplierId: "supplier-1",
+            quantity: 1,
+            unitPrice: "63000.00",
+            supplierUnitPrice: "62200.00",
+            markupPercent: "1.29",
+            markupAmount: "800.00",
+            taxRatePercent: "18.00",
+            product: { name: "Vizag Steel 20mm TMT Bar Fe 550D", description: null, supplier: { id: "supplier-1" } },
+          },
+        ],
+        supplierInvoice: {
+          id: "si-1",
+          status: "CONFIRMED",
+          freightChargeAmount: "0",
+          otherChargesAmount: "0",
+          discountAmount: "0",
+          roundingAdjustment: "0",
+          confirmedTaxableValue: "62200.00",
+          confirmedTaxAmount: "11196.00",
+          confirmedTotalAmount: "73396.00",
+          supplier: { region: "Tamil Nadu" },
+          lineItems: [
+            {
+              orderItemId: "item-1",
+              actualQuantity: "1.000",
+              approvedUnitPrice: "62200.00",
+              applyMarkup: true,
+              taxRatePercent: "18.00",
+              lineSubtotal: "62200.00",
+              lineTaxAmount: "11196.00",
+              lineTotal: "73396.00",
+            },
+          ],
+        },
+      },
+    });
+
+    await service.generate("order-1", "admin-1");
+
+    const txCallback = prisma.$transaction.mock.calls[0][0];
+    const invoiceCreateSpy = vi.fn().mockImplementation(({ data }: any) => Promise.resolve({ id: "invoice-1", ...data }));
+    await txCallback({
+      invoice: { findUnique: vi.fn().mockResolvedValue(null), create: invoiceCreateSpy },
+      businessSequence: { upsert: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({ value: 1 }) },
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      auditLog: { create: vi.fn().mockResolvedValue({}) },
+    });
+
+    const createdData = invoiceCreateSpy.mock.calls[0][0].data;
+    const itemLine = createdData.lineItems.create[0];
+    expect(Number(itemLine.unitPrice)).toBe(63000);
+    expect(Number(itemLine.supplierUnitPrice)).toBe(62200);
+    expect(Number(itemLine.markupAmount)).toBe(800);
+    expect(Number(itemLine.markupPercent)).toBe(1.29);
+  });
+
+  it("preserves flat ₹800 markup when approvedUnitPrice is overridden during supplier invoice review", async () => {
+    const { service, prisma } = buildService({
+      orderOverrides: {
+        items: [
+          {
+            id: "item-1",
+            productId: "product-1",
+            supplierId: "supplier-1",
+            quantity: 1,
+            unitPrice: "63000.00",
+            supplierUnitPrice: "62200.00",
+            markupPercent: "1.29",
+            markupAmount: "800.00",
+            taxRatePercent: "18.00",
+            product: { name: "Vizag Steel 20mm TMT Bar Fe 550D", description: null, supplier: { id: "supplier-1" } },
+          },
+        ],
+        supplierInvoice: {
+          id: "si-1",
+          status: "CONFIRMED",
+          freightChargeAmount: "0",
+          otherChargesAmount: "0",
+          discountAmount: "0",
+          roundingAdjustment: "0",
+          confirmedTaxableValue: "62500.00",
+          confirmedTaxAmount: "11250.00",
+          confirmedTotalAmount: "73750.00",
+          supplier: { region: "Tamil Nadu" },
+          lineItems: [
+            {
+              orderItemId: "item-1",
+              actualQuantity: "1.000",
+              approvedUnitPrice: "62500.00",
+              applyMarkup: true,
+              taxRatePercent: "18.00",
+              lineSubtotal: "62500.00",
+              lineTaxAmount: "11250.00",
+              lineTotal: "73750.00",
+            },
+          ],
+        },
+      },
+    });
+
+    await service.generate("order-1", "admin-1");
+
+    const txCallback = prisma.$transaction.mock.calls[0][0];
+    const invoiceCreateSpy = vi.fn().mockImplementation(({ data }: any) => Promise.resolve({ id: "invoice-1", ...data }));
+    await txCallback({
+      invoice: { findUnique: vi.fn().mockResolvedValue(null), create: invoiceCreateSpy },
+      businessSequence: { upsert: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({ value: 1 }) },
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      auditLog: { create: vi.fn().mockResolvedValue({}) },
+    });
+
+    const createdData = invoiceCreateSpy.mock.calls[0][0].data;
+    const itemLine = createdData.lineItems.create[0];
+    expect(Number(itemLine.unitPrice)).toBe(63300);
+    expect(Number(itemLine.supplierUnitPrice)).toBe(62500);
+    expect(Number(itemLine.markupAmount)).toBe(800);
+    expect(Number(itemLine.markupPercent)).toBe(1.28);
+  });
+});

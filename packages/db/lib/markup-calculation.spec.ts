@@ -4,6 +4,7 @@ import {
   isValidMarkupPercent,
   isValidSupplierPrice,
   resolveAndCalculateMarkup,
+  resolveBuyerBilledLineRate,
   resolveEffectiveMarkupPercent,
   resolveMarkupForProduct,
   resolveMarkupForProductsBatch,
@@ -309,5 +310,73 @@ describe("resolveMarkupForProductsBatch (batched database-backed precedence)", (
 
     expect(tx.getCallCount()).toBe(1);
     expect(results).toEqual([null, null]);
+  });
+});
+
+describe("resolveBuyerBilledLineRate", () => {
+  it("preserves exact confirmed buyer unitPrice and flat markupAmount without rounded percentage drift", () => {
+    const result = resolveBuyerBilledLineRate({
+      approvedUnitPrice: 62200,
+      applyMarkup: true,
+      orderBuyerUnitPrice: 63000,
+      orderSupplierUnitPrice: 62200,
+      orderMarkupPercent: 1.29,
+      orderMarkupAmount: 800,
+    });
+    expect(result).toEqual({
+      buyerUnitPrice: 63000,
+      markupPercent: 1.29,
+      markupAmount: 800,
+    });
+  });
+
+  it("preserves flat markupAmount when approvedUnitPrice is overridden during invoice review", () => {
+    const result = resolveBuyerBilledLineRate({
+      approvedUnitPrice: 62500,
+      applyMarkup: true,
+      orderBuyerUnitPrice: 63000,
+      orderSupplierUnitPrice: 62200,
+      orderMarkupPercent: 1.29,
+      orderMarkupAmount: 800,
+    });
+    expect(result).toEqual({
+      buyerUnitPrice: 63300,
+      markupPercent: 1.28,
+      markupAmount: 800,
+    });
+  });
+
+  it("applies percentage markup when the order item originally used percentage markup", () => {
+    const unchanged = resolveBuyerBilledLineRate({
+      approvedUnitPrice: 62200,
+      applyMarkup: true,
+      orderBuyerUnitPrice: 65310,
+      orderSupplierUnitPrice: 62200,
+      orderMarkupPercent: 5,
+      orderMarkupAmount: 3110,
+    });
+    expect(unchanged).toEqual({ buyerUnitPrice: 65310, markupPercent: 5, markupAmount: 3110 });
+
+    const overridden = resolveBuyerBilledLineRate({
+      approvedUnitPrice: 63000,
+      applyMarkup: true,
+      orderBuyerUnitPrice: 65310,
+      orderSupplierUnitPrice: 62200,
+      orderMarkupPercent: 5,
+      orderMarkupAmount: 3110,
+    });
+    expect(overridden).toEqual({ buyerUnitPrice: 66150, markupPercent: 5, markupAmount: 3150 });
+  });
+
+  it("bills zero markup when applyMarkup is false", () => {
+    const result = resolveBuyerBilledLineRate({
+      approvedUnitPrice: 62200,
+      applyMarkup: false,
+      orderBuyerUnitPrice: 63000,
+      orderSupplierUnitPrice: 62200,
+      orderMarkupPercent: 1.29,
+      orderMarkupAmount: 800,
+    });
+    expect(result).toEqual({ buyerUnitPrice: 62200, markupPercent: 0, markupAmount: 0 });
   });
 });

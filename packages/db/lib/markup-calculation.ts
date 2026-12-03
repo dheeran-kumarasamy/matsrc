@@ -263,3 +263,82 @@ export async function resolveMarkupForProductsBatch(
     })
   );
 }
+
+export type BuyerBilledLineRateInput = {
+  /** Admin-approved supplier settlement base rate (SupplierInvoiceLineItem.approvedUnitPrice). */
+  approvedUnitPrice: number;
+  /** Whether Admin chose to apply markup on this invoice line. */
+  applyMarkup: boolean;
+  /** Agreed buyer-facing unit price frozen on OrderItem.unitPrice. */
+  orderBuyerUnitPrice?: number | null;
+  /** Agreed supplier unit price frozen on OrderItem.supplierUnitPrice. */
+  orderSupplierUnitPrice?: number | null;
+  /** Frozen OrderItem.markupPercent (Decimal(5,2)). */
+  orderMarkupPercent?: number | null;
+  /** Frozen OrderItem.markupAmount (exact ₹/unit delta). */
+  orderMarkupAmount?: number | null;
+};
+
+/**
+ * Resolves the buyer-facing billing rate for an invoice line without introducing
+ * percentage rounding drift when the agreed order markup was flat (e.g. +₹800/unit
+ * stored alongside a 2dp-rounded markupPercent like 1.29%).
+ */
+export function resolveBuyerBilledLineRate(input: BuyerBilledLineRateInput): {
+  buyerUnitPrice: number;
+  markupPercent: number;
+  markupAmount: number;
+} {
+  const approvedUnitPrice = roundCurrency(input.approvedUnitPrice);
+  if (!input.applyMarkup) {
+    return {
+      buyerUnitPrice: approvedUnitPrice,
+      markupPercent: 0,
+      markupAmount: 0,
+    };
+  }
+
+  const orderBuyer = input.orderBuyerUnitPrice != null ? roundCurrency(input.orderBuyerUnitPrice) : null;
+  const orderSupplier = input.orderSupplierUnitPrice != null ? roundCurrency(input.orderSupplierUnitPrice) : null;
+  const orderPct = input.orderMarkupPercent != null ? Number(input.orderMarkupPercent) : 0;
+  const orderFlatAmt =
+    input.orderMarkupAmount != null
+      ? roundCurrency(input.orderMarkupAmount)
+      : orderBuyer != null && orderSupplier != null
+        ? Math.max(0, roundCurrency(orderBuyer - orderSupplier))
+        : null;
+
+  // When the supplier base rate was not overridden against the order, preserve
+  // the exact confirmed OrderItem buyer unitPrice & markupAmount verbatim.
+  if (orderBuyer != null && orderSupplier != null && Math.abs(approvedUnitPrice - orderSupplier) <= 0.01) {
+    const buyerUnitPrice = orderBuyer;
+    const markupAmount = roundCurrency(buyerUnitPrice - approvedUnitPrice);
+    const markupPercent =
+      orderPct > 0 || markupAmount === 0
+        ? orderPct
+        : approvedUnitPrice > 0
+          ? roundCurrency((markupAmount / approvedUnitPrice) * 100)
+          : 0;
+    return { buyerUnitPrice, markupPercent, markupAmount };
+  }
+
+  // If Admin overrode approvedUnitPrice, check whether the order item originally
+  // used flat per-unit markup so we keep +₹/unit instead of a drifted %.
+  const percentDerivedOrderBuyer =
+    orderSupplier != null ? roundCurrency(orderSupplier * (1 + orderPct / 100)) : null;
+  const wasFlatMarkup =
+    orderBuyer != null &&
+    percentDerivedOrderBuyer != null &&
+    orderFlatAmt != null &&
+    Math.abs(orderBuyer - percentDerivedOrderBuyer) > 0.01;
+
+  if (wasFlatMarkup && orderFlatAmt != null) {
+    const buyerUnitPrice = roundCurrency(approvedUnitPrice + orderFlatAmt);
+    const markupPercent = approvedUnitPrice > 0 ? roundCurrency((orderFlatAmt / approvedUnitPrice) * 100) : 0;
+    return { buyerUnitPrice, markupPercent, markupAmount: orderFlatAmt };
+  }
+
+  const buyerUnitPrice = roundCurrency(approvedUnitPrice * (1 + orderPct / 100));
+  const markupAmount = roundCurrency(buyerUnitPrice - approvedUnitPrice);
+  return { buyerUnitPrice, markupPercent: orderPct, markupAmount };
+}

@@ -116,6 +116,7 @@ export class SupplierInvoicesService {
                 unitPrice: true,
                 supplierUnitPrice: true,
                 markupPercent: true,
+                markupAmount: true,
                 taxRatePercent: true,
                 // Unit display/validation (audit fix): `product.unit` is
                 // the SAME authoritative free-text unit field every other
@@ -736,6 +737,7 @@ export class SupplierInvoicesService {
         unitPrice: toNumber(item.unitPrice),
         supplierUnitPrice: item.supplierUnitPrice !== null && item.supplierUnitPrice !== undefined ? toNumber(item.supplierUnitPrice) : null,
         markupPercent: item.markupPercent !== null && item.markupPercent !== undefined ? toNumber(item.markupPercent) : null,
+        markupAmount: item.markupAmount !== null && item.markupAmount !== undefined ? toNumber(item.markupAmount) : null,
         taxRatePercent: item.taxRatePercent !== null && item.taxRatePercent !== undefined ? toNumber(item.taxRatePercent) : null,
       })),
       freightChargeAmount: toNumber(invoice.freightChargeAmount),
@@ -818,6 +820,10 @@ export class SupplierInvoicesService {
         markupPercent:
           li.orderItem?.markupPercent !== null && li.orderItem?.markupPercent !== undefined
             ? toNumber(li.orderItem.markupPercent)
+            : null,
+        markupAmount:
+          li.orderItem?.markupAmount !== null && li.orderItem?.markupAmount !== undefined
+            ? toNumber(li.orderItem.markupAmount)
             : null,
         taxRatePercent: li.taxRatePercent !== null && li.taxRatePercent !== undefined ? toNumber(li.taxRatePercent) : null,
         lineSubtotal: toNumber(li.lineSubtotal),

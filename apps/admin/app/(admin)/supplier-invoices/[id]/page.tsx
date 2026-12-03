@@ -53,6 +53,7 @@ type SupplierInvoiceDetail = {
     unitPrice: number;
     supplierUnitPrice?: number | null;
     markupPercent?: number | null;
+    markupAmount?: number | null;
     taxRatePercent: number | null;
   }>;
   lineItems: Array<{
@@ -67,6 +68,9 @@ type SupplierInvoiceDetail = {
     approvedUnitPrice: number;
     supplierInvoicedUnitPrice: number | null;
     rateDiscrepancy: boolean;
+    applyMarkup?: boolean;
+    markupPercent?: number | null;
+    markupAmount?: number | null;
     taxRatePercent: number | null;
     lineSubtotal: number;
     lineTaxAmount: number;

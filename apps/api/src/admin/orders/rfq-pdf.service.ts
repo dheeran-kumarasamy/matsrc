@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
+import { InvoiceStatus } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { renderRfqPdf, type RfqPdfData } from "src/common/rfq-pdf.util";
 
@@ -23,6 +24,7 @@ export class AdminRfqPdfService {
         deliveryDate: true,
         tentativeDeliveryDate: true,
         user: { select: { name: true, email: true, phone: true } },
+        invoice: { select: { id: true, invoiceNumber: true, status: true } },
         site: {
           select: { name: true, addressLine: true, city: true, state: true, pincode: true },
         },
@@ -90,6 +92,7 @@ export class AdminRfqPdfService {
   // doesn't need just to show a download button.
   async getSummary(orderId: string) {
     const order = await this.loadOrder(orderId);
+    const hasActiveInvoice = order.invoice?.status === InvoiceStatus.GENERATED;
     return {
       id: order.id,
       rfqNumber: order.enquiryId ?? order.id,
@@ -97,6 +100,14 @@ export class AdminRfqPdfService {
       createdAt: order.createdAt,
       builder: order.user ? { name: order.user.name, email: order.user.email, phone: order.user.phone } : null,
       itemCount: order.items.length,
+      hasActiveInvoice,
+      activeInvoice: hasActiveInvoice
+        ? {
+            id: order.invoice!.id,
+            invoiceNumber: order.invoice!.invoiceNumber,
+            status: order.invoice!.status,
+          }
+        : null,
     };
   }
 }

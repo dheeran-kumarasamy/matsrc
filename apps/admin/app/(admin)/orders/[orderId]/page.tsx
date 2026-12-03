@@ -12,6 +12,8 @@ type RfqSummary = {
   createdAt: string;
   builder: { name: string | null; email: string | null; phone: string | null } | null;
   itemCount: number;
+  hasActiveInvoice?: boolean;
+  activeInvoice?: { id: string; invoiceNumber: string; status: string } | null;
 };
 
 // Admin RFQ & Quotation Management page:
@@ -59,20 +61,24 @@ export default async function AdminRfqDetailPage({ params }: { params: { orderId
           >
             Download RFQ PDF
           </a>
-          <Link
-            href={`/orders/${params.orderId}/invoice`}
-            className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
-          >
-            View Invoice
-          </Link>
-          <a
-            href={`/api/admin/orders/${params.orderId}/delivery-challan/pdf`}
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
-          >
-            Download Delivery Challan
-          </a>
+          {rfq.hasActiveInvoice ? (
+            <>
+              <Link
+                href={`/orders/${params.orderId}/invoice`}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
+              >
+                View Invoice
+              </Link>
+              <a
+                href={`/api/admin/orders/${params.orderId}/delivery-challan/pdf`}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Download Delivery Challan
+              </a>
+            </>
+          ) : null}
           {rfq.status === "DISPATCHED" ? (
             <AdminConfirmDeliveryButton orderId={params.orderId} />
           ) : null}

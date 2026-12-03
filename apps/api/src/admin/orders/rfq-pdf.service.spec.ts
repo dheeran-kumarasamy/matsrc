@@ -69,6 +69,34 @@ describe("AdminRfqPdfService", () => {
     expect(summary).not.toHaveProperty("notes");
     expect(summary.rfqNumber).toBe("EQ/2601/00001");
     expect(summary.itemCount).toBe(1);
+    expect(summary.hasActiveInvoice).toBe(false);
+    expect(summary.activeInvoice).toBeNull();
+  });
+
+  it("getSummary marks hasActiveInvoice=true when a GENERATED invoice exists across PROCESSING/DISPATCHED/DELIVERED orders", async () => {
+    for (const status of ["PROCESSING", "DISPATCHED", "DELIVERED"]) {
+      const { service } = buildService({
+        status,
+        invoice: { id: "inv-1", invoiceNumber: "IN/2609/00005", status: "GENERATED" },
+      });
+      const summary = await service.getSummary("order-1");
+      expect(summary.hasActiveInvoice).toBe(true);
+      expect(summary.activeInvoice).toEqual({
+        id: "inv-1",
+        invoiceNumber: "IN/2609/00005",
+        status: "GENERATED",
+      });
+    }
+  });
+
+  it("getSummary keeps hasActiveInvoice=false when the invoice is CANCELLED", async () => {
+    const { service } = buildService({
+      status: "DISPATCHED",
+      invoice: { id: "inv-1", invoiceNumber: "IN/2609/00005", status: "CANCELLED" },
+    });
+    const summary = await service.getSummary("order-1");
+    expect(summary.hasActiveInvoice).toBe(false);
+    expect(summary.activeInvoice).toBeNull();
   });
 
   // Identity privacy: the real builder name/contact details (present on

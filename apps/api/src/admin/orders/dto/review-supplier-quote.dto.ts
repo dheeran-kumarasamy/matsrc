@@ -6,14 +6,28 @@ export enum ReviewAction {
   REJECT = "REJECT",
 }
 
+export enum MarkupType {
+  PERCENT = "PERCENT",
+  FLAT = "FLAT",
+}
+
 export class ReviewSupplierQuoteDto {
   @IsEnum(ReviewAction)
   action: ReviewAction;
 
   @IsOptional()
+  @IsEnum(MarkupType)
+  markupType?: MarkupType;
+
+  @IsOptional()
   @IsNumber()
   @Min(0)
   markupPercent?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  markupAmount?: number;
 
   @IsOptional()
   @IsNumber()
@@ -30,9 +44,18 @@ export class BatchReviewQuoteItemDto {
   quoteId: string;
 
   @IsOptional()
+  @IsEnum(MarkupType)
+  markupType?: MarkupType;
+
+  @IsOptional()
   @IsNumber()
   @Min(0)
   markupPercent?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  markupAmount?: number;
 
   @IsOptional()
   @IsNumber()

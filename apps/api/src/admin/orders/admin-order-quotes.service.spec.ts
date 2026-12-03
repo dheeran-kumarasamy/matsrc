@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { AdminOrderQuotesService } from "./admin-order-quotes.service";
-import { ReviewAction } from "./dto/review-supplier-quote.dto";
+import { MarkupType, ReviewAction } from "./dto/review-supplier-quote.dto";
 import { SupplierQuoteStatus } from "@matsrc/db";
 
 describe("AdminOrderQuotesService", () => {
@@ -294,6 +294,94 @@ describe("AdminOrderQuotesService", () => {
         })
       );
     });
+
+    it("updates quote with explicit FLAT per-unit markupAmount without percentage rounding drift", async () => {
+      prisma.order.findUnique.mockResolvedValue({
+        id: "order-1",
+        paymentStatus: "PENDING",
+        purchaseOrders: [],
+      });
+      prisma.supplierQuote.findFirst.mockResolvedValue({
+        id: "q-flat",
+        enquiryId: "order-1",
+        unitPrice: 74000,
+        quantity: 2,
+        gstRatePercent: 18,
+        lineItem: { quantity: 2, product: { id: "p-1", categoryId: "c-1" } },
+      });
+      prisma.supplierQuote.update.mockImplementation(async ({ data }: any) => ({
+        id: "q-flat",
+        ...data,
+      }));
+
+      const result = await service.reviewQuote(
+        "order-1",
+        "q-flat",
+        {
+          action: ReviewAction.SEND_TO_BUYER,
+          markupType: MarkupType.FLAT,
+          markupAmount: 500,
+          markupPercent: 0.68,
+        },
+        "admin-1"
+      );
+
+      expect(result.action).toBe("SENT_TO_BUYER");
+      expect(prisma.supplierQuote.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: "q-flat" },
+          data: expect.objectContaining({
+            status: SupplierQuoteStatus.SENT_TO_BUYER,
+            buyerUnitPrice: 74500,
+            markupAmount: 500,
+            markupPercent: 0.68,
+          }),
+        })
+      );
+    });
+
+    it("updates quote authoritatively from markupPercent when markupType is PERCENT", async () => {
+      prisma.order.findUnique.mockResolvedValue({
+        id: "order-1",
+        paymentStatus: "PENDING",
+        purchaseOrders: [],
+      });
+      prisma.supplierQuote.findFirst.mockResolvedValue({
+        id: "q-pct",
+        enquiryId: "order-1",
+        unitPrice: 1000,
+        quantity: 3,
+        gstRatePercent: 18,
+        lineItem: { quantity: 3, product: { id: "p-1", categoryId: "c-1" } },
+      });
+      prisma.supplierQuote.update.mockImplementation(async ({ data }: any) => ({
+        id: "q-pct",
+        ...data,
+      }));
+
+      await service.reviewQuote(
+        "order-1",
+        "q-pct",
+        {
+          action: ReviewAction.SEND_TO_BUYER,
+          markupType: MarkupType.PERCENT,
+          markupPercent: 5,
+          buyerUnitPrice: 9999, // ignored when markupType is PERCENT
+        },
+        "admin-1"
+      );
+
+      expect(prisma.supplierQuote.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: "q-pct" },
+          data: expect.objectContaining({
+            buyerUnitPrice: 1050,
+            markupPercent: 5,
+            markupAmount: 50,
+          }),
+        })
+      );
+    });
   });
 
   describe("listOrders", () => {
@@ -547,6 +635,76 @@ describe("AdminOrderQuotesService", () => {
       expect(res.success).toBe(true);
       expect(res.count).toBe(2);
       expect(prisma.supplierQuote.updateMany).toHaveBeenCalledTimes(2);
+    });
+
+    it("reviewBatch forwards FLAT per-unit and PERCENT markup modes across batch items", async () => {
+      prisma.order.findUnique.mockResolvedValue({
+        id: "order-1",
+        paymentStatus: "PENDING",
+        purchaseOrders: [],
+      });
+      prisma.supplierQuote.findFirst
+        .mockResolvedValueOnce({
+          id: "q-1",
+          enquiryId: "order-1",
+          supplierId: "sup-1",
+          lineItemId: "item-1",
+          unitPrice: 74000,
+          quantity: 1,
+          gstRatePercent: 18,
+          lineItem: { quantity: 1, product: { id: "p-1", categoryId: "c-1" } },
+        })
+        .mockResolvedValueOnce({
+          id: "q-2",
+          enquiryId: "order-1",
+          supplierId: "sup-1",
+          lineItemId: "item-2",
+          unitPrice: 60000,
+          quantity: 2,
+          gstRatePercent: 18,
+          lineItem: { quantity: 2, product: { id: "p-2", categoryId: "c-1" } },
+        });
+      prisma.supplierQuote.update.mockImplementation(async ({ where, data }: any) => ({
+        id: where.id,
+        ...data,
+      }));
+
+      const res = await service.reviewBatch(
+        "order-1",
+        {
+          action: ReviewAction.SEND_TO_BUYER,
+          items: [
+            { quoteId: "q-1", markupType: MarkupType.FLAT, markupAmount: 500 },
+            { quoteId: "q-2", markupType: MarkupType.PERCENT, markupPercent: 5 },
+          ],
+        },
+        "admin-1"
+      );
+
+      expect(res.success).toBe(true);
+      expect(res.count).toBe(2);
+      expect(prisma.supplierQuote.update).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          where: { id: "q-1" },
+          data: expect.objectContaining({
+            buyerUnitPrice: 74500,
+            markupAmount: 500,
+            markupPercent: 0.68,
+          }),
+        })
+      );
+      expect(prisma.supplierQuote.update).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          where: { id: "q-2" },
+          data: expect.objectContaining({
+            buyerUnitPrice: 63000,
+            markupPercent: 5,
+            markupAmount: 3000,
+          }),
+        })
+      );
     });
   });
 });

@@ -86,11 +86,25 @@ export type AdminQuotationData = {
   supplierSummaries?: AdminSupplierSummary[];
 };
 
+type MarkupMode = "PERCENT" | "FLAT";
+
 type MarkupEdit = {
+  markupType: MarkupMode;
   markupPercent: number;
+  markupAmount: number;
   buyerUnitPrice: number;
+  priceSource: "PERCENT" | "FLAT" | "BUYER_PRICE";
   adminNotes: string;
 };
+
+type BulkMarkupInput = {
+  markupType: MarkupMode;
+  value: string;
+};
+
+type PendingZeroMarkupConfirm =
+  | { kind: "single"; quote: AdminSupplierQuote; zeroQuotes: AdminSupplierQuote[] }
+  | { kind: "batch"; supplierId: string; quotes: AdminSupplierQuote[]; zeroQuotes: AdminSupplierQuote[] };
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -100,68 +114,210 @@ function fmtInr(value: number): string {
   return `₹${value.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+function buildInitialEdit(q: AdminSupplierQuote): MarkupEdit {
+  const markupAmount = Math.max(0, round2(q.markupAmount ?? q.buyerUnitPrice - q.supplierUnitPrice));
+  const buyerFromPercent = round2(q.supplierUnitPrice * (1 + q.markupPercent / 100));
+  const isFlatExact =
+    markupAmount > 0 &&
+    Math.abs(q.buyerUnitPrice - buyerFromPercent) > 0.009 &&
+    Math.abs(q.buyerUnitPrice - round2(q.supplierUnitPrice + markupAmount)) <= 0.01;
+
+  return {
+    markupType: isFlatExact ? "FLAT" : "PERCENT",
+    markupPercent: q.markupPercent,
+    markupAmount,
+    buyerUnitPrice: q.buyerUnitPrice,
+    priceSource: isFlatExact ? "FLAT" : "PERCENT",
+    adminNotes: q.adminNotes || "",
+  };
+}
+
+function applyPercentToQuote(quote: AdminSupplierQuote, newPercent: number, adminNotes: string): MarkupEdit {
+  const validPercent = Number.isFinite(newPercent) && newPercent >= 0 ? newPercent : 0;
+  const derivedBuyerPrice = round2(quote.supplierUnitPrice * (1 + validPercent / 100));
+  const derivedFlatAmount = Math.max(0, round2(derivedBuyerPrice - quote.supplierUnitPrice));
+  return {
+    markupType: "PERCENT",
+    markupPercent: validPercent,
+    markupAmount: derivedFlatAmount,
+    buyerUnitPrice: derivedBuyerPrice,
+    priceSource: "PERCENT",
+    adminNotes,
+  };
+}
+
+function applyFlatToQuote(quote: AdminSupplierQuote, newFlatAmount: number, adminNotes: string): MarkupEdit {
+  const validFlat = Number.isFinite(newFlatAmount) && newFlatAmount >= 0 ? round2(newFlatAmount) : 0;
+  const derivedBuyerPrice = round2(quote.supplierUnitPrice + validFlat);
+  const derivedPercent =
+    quote.supplierUnitPrice > 0 ? round2((validFlat / quote.supplierUnitPrice) * 100) : 0;
+  return {
+    markupType: "FLAT",
+    markupPercent: derivedPercent,
+    markupAmount: validFlat,
+    buyerUnitPrice: derivedBuyerPrice,
+    priceSource: "FLAT",
+    adminNotes,
+  };
+}
+
+function buildQuoteReviewPayload(edit: MarkupEdit) {
+  if (edit.priceSource === "FLAT") {
+    return {
+      markupType: "FLAT" as const,
+      markupAmount: edit.markupAmount,
+      markupPercent: edit.markupPercent,
+      buyerUnitPrice: edit.buyerUnitPrice,
+      adminNotes: edit.adminNotes,
+    };
+  }
+  if (edit.priceSource === "BUYER_PRICE") {
+    return {
+      buyerUnitPrice: edit.buyerUnitPrice,
+      markupPercent: edit.markupPercent,
+      markupAmount: edit.markupAmount,
+      adminNotes: edit.adminNotes,
+    };
+  }
+  return {
+    markupType: "PERCENT" as const,
+    markupPercent: edit.markupPercent,
+    markupAmount: edit.markupAmount,
+    buyerUnitPrice: edit.buyerUnitPrice,
+    adminNotes: edit.adminNotes,
+  };
+}
+
 export function AdminQuotationReview({ initialData }: { initialData: AdminQuotationData }) {
   const [data, setData] = useState<AdminQuotationData>(initialData);
   const [markupEdits, setMarkupEdits] = useState<Record<string, MarkupEdit>>(() => {
     const edits: Record<string, MarkupEdit> = {};
     for (const q of initialData.quotes) {
-      edits[q.id] = {
-        markupPercent: q.markupPercent,
-        buyerUnitPrice: q.buyerUnitPrice,
-        adminNotes: q.adminNotes || "",
-      };
+      edits[q.id] = buildInitialEdit(q);
     }
     return edits;
   });
 
+  const [bulkMarkups, setBulkMarkups] = useState<Record<string, BulkMarkupInput>>({});
+  const [zeroMarkupConfirm, setZeroMarkupConfirm] = useState<PendingZeroMarkupConfirm | null>(null);
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
   const [selectedSupplierFilter, setSelectedSupplierFilter] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   const getEdit = (quote: AdminSupplierQuote): MarkupEdit =>
-    markupEdits[quote.id] || {
-      markupPercent: quote.markupPercent,
-      buyerUnitPrice: quote.buyerUnitPrice,
-      adminNotes: quote.adminNotes || "",
-    };
+    markupEdits[quote.id] || buildInitialEdit(quote);
+
+  const handleMarkupModeChange = (quote: AdminSupplierQuote, markupType: MarkupMode) => {
+    setMarkupEdits((prev) => {
+      const current = prev[quote.id] || buildInitialEdit(quote);
+      return {
+        ...prev,
+        [quote.id]: {
+          ...current,
+          markupType,
+          priceSource: markupType,
+        },
+      };
+    });
+  };
 
   const handleMarkupPercentChange = (quote: AdminSupplierQuote, newPercent: number) => {
-    const validPercent = Number.isFinite(newPercent) && newPercent >= 0 ? newPercent : 0;
-    const derivedBuyerPrice = round2(quote.supplierUnitPrice * (1 + validPercent / 100));
+    setMarkupEdits((prev) => {
+      const notes = prev[quote.id]?.adminNotes ?? quote.adminNotes ?? "";
+      return {
+        ...prev,
+        [quote.id]: applyPercentToQuote(quote, newPercent, notes),
+      };
+    });
+  };
 
-    setMarkupEdits((prev) => ({
-      ...prev,
-      [quote.id]: {
-        ...(prev[quote.id] || { adminNotes: quote.adminNotes || "" }),
-        markupPercent: validPercent,
-        buyerUnitPrice: derivedBuyerPrice,
-      },
-    }));
+  const handleFlatMarkupChange = (quote: AdminSupplierQuote, newFlatAmount: number) => {
+    setMarkupEdits((prev) => {
+      const notes = prev[quote.id]?.adminNotes ?? quote.adminNotes ?? "";
+      return {
+        ...prev,
+        [quote.id]: applyFlatToQuote(quote, newFlatAmount, notes),
+      };
+    });
   };
 
   const handleBuyerUnitPriceChange = (quote: AdminSupplierQuote, newPrice: number) => {
     const validPrice = Number.isFinite(newPrice) && newPrice >= 0 ? newPrice : 0;
-    const markupAmt = Math.max(0, validPrice - quote.supplierUnitPrice);
-    const derivedPercent = quote.supplierUnitPrice > 0 ? round2((markupAmt / quote.supplierUnitPrice) * 100) : 0;
+    const markupAmt = Math.max(0, round2(validPrice - quote.supplierUnitPrice));
+    const derivedPercent =
+      quote.supplierUnitPrice > 0 ? round2((markupAmt / quote.supplierUnitPrice) * 100) : 0;
 
-    setMarkupEdits((prev) => ({
-      ...prev,
-      [quote.id]: {
-        ...(prev[quote.id] || { adminNotes: quote.adminNotes || "" }),
-        markupPercent: derivedPercent,
-        buyerUnitPrice: validPrice,
-      },
-    }));
+    setMarkupEdits((prev) => {
+      const current = prev[quote.id] || buildInitialEdit(quote);
+      return {
+        ...prev,
+        [quote.id]: {
+          ...current,
+          markupPercent: derivedPercent,
+          markupAmount: markupAmt,
+          buyerUnitPrice: validPrice,
+          priceSource: "BUYER_PRICE",
+        },
+      };
+    });
+  };
+
+  const handleBulkMarkupChange = (supplierId: string, patch: Partial<BulkMarkupInput>) => {
+    setBulkMarkups((prev) => {
+      const current = prev[supplierId] || { markupType: "PERCENT" as const, value: "" };
+      return {
+        ...prev,
+        [supplierId]: { ...current, ...patch },
+      };
+    });
+  };
+
+  const handleApplyBulkMarkup = (supplierId: string, quotes: AdminSupplierQuote[]) => {
+    const bulk = bulkMarkups[supplierId] || { markupType: "PERCENT" as const, value: "" };
+    const parsed = parseFloat(bulk.value);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setMessage({ type: "error", text: "Enter a valid non-negative bulk markup value before applying." });
+      return;
+    }
+
+    setMarkupEdits((prev) => {
+      const next = { ...prev };
+      for (const q of quotes) {
+        const notes = prev[q.id]?.adminNotes ?? q.adminNotes ?? "";
+        next[q.id] =
+          bulk.markupType === "FLAT"
+            ? applyFlatToQuote(q, parsed, notes)
+            : applyPercentToQuote(q, parsed, notes);
+      }
+      return next;
+    });
+
+    setMessage({
+      type: "success",
+      text:
+        bulk.markupType === "FLAT"
+          ? `Applied +₹${parsed}/unit flat markup to all ${quotes.length} line(s) for ${quotes[0]?.supplierName ?? "supplier"}. Review totals and click Approve & Send All when ready.`
+          : `Applied +${parsed}% markup to all ${quotes.length} line(s) for ${quotes[0]?.supplierName ?? "supplier"}. Review totals and click Approve & Send All when ready.`,
+    });
   };
 
   const handleNotesChange = (quoteId: string, notes: string) => {
-    setMarkupEdits((prev) => ({
-      ...prev,
-      [quoteId]: {
-        ...(prev[quoteId] || { markupPercent: 0, buyerUnitPrice: 0 }),
-        adminNotes: notes,
-      },
-    }));
+    setMarkupEdits((prev) => {
+      const existing = prev[quoteId];
+      return {
+        ...prev,
+        [quoteId]: existing
+          ? { ...existing, adminNotes: notes }
+          : {
+              markupType: "PERCENT",
+              markupPercent: 0,
+              markupAmount: 0,
+              buyerUnitPrice: 0,
+              priceSource: "PERCENT",
+              adminNotes: notes,
+            },
+      };
+    });
   };
 
   const refreshQuotes = async (reviewedIds: string[]) => {
@@ -178,18 +334,17 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
         if (!reviewedSet.has(q.id) && prev[q.id]) {
           next[q.id] = prev[q.id];
         } else {
-          next[q.id] = {
-            markupPercent: q.markupPercent,
-            buyerUnitPrice: q.buyerUnitPrice,
-            adminNotes: q.adminNotes || "",
-          };
+          next[q.id] = buildInitialEdit(q);
         }
       }
       return next;
     });
   };
 
-  const handleReviewAction = async (quote: AdminSupplierQuote, action: "SEND_TO_BUYER" | "REJECT") => {
+  const getZeroMarkupQuotes = (quotes: AdminSupplierQuote[]) =>
+    quotes.filter((q) => round2(getEdit(q).buyerUnitPrice - q.supplierUnitPrice) <= 0);
+
+  const submitReviewAction = async (quote: AdminSupplierQuote, action: "SEND_TO_BUYER" | "REJECT") => {
     setLoadingKey(quote.id);
     setMessage(null);
     const edit = getEdit(quote);
@@ -200,9 +355,7 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action,
-          markupPercent: edit.markupPercent,
-          buyerUnitPrice: edit.buyerUnitPrice,
-          adminNotes: edit.adminNotes,
+          ...buildQuoteReviewPayload(edit),
         }),
       });
 
@@ -224,16 +377,22 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
     }
   };
 
-  const handleSupplierBatchAction = async (
+  const handleReviewAction = async (quote: AdminSupplierQuote, action: "SEND_TO_BUYER" | "REJECT") => {
+    if (action === "SEND_TO_BUYER") {
+      const zeroQuotes = getZeroMarkupQuotes([quote]);
+      if (zeroQuotes.length > 0) {
+        setZeroMarkupConfirm({ kind: "single", quote, zeroQuotes });
+        return;
+      }
+    }
+    await submitReviewAction(quote, action);
+  };
+
+  const submitSupplierBatchAction = async (
     supplierId: string,
-    quotes: AdminSupplierQuote[],
+    targetQuotes: AdminSupplierQuote[],
     action: "SEND_TO_BUYER" | "REJECT"
   ) => {
-    const targetQuotes =
-      action === "SEND_TO_BUYER"
-        ? quotes
-        : quotes.filter((q) => q.status !== "REJECTED");
-
     if (targetQuotes.length === 0) return;
 
     setLoadingKey(`batch:${supplierId}:${action}`);
@@ -245,15 +404,10 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action,
-          items: targetQuotes.map((q) => {
-            const edit = getEdit(q);
-            return {
-              quoteId: q.id,
-              markupPercent: edit.markupPercent,
-              buyerUnitPrice: edit.buyerUnitPrice,
-              adminNotes: edit.adminNotes,
-            };
-          }),
+          items: targetQuotes.map((q) => ({
+            quoteId: q.id,
+            ...buildQuoteReviewPayload(getEdit(q)),
+          })),
         }),
       });
 
@@ -266,8 +420,8 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
         type: "success",
         text:
           action === "SEND_TO_BUYER"
-            ? `Released ${targetQuotes.length} line quote(s) from ${quotes[0]?.supplierName ?? "supplier"} to the buyer.`
-            : `Rejected ${targetQuotes.length} line quote(s) from ${quotes[0]?.supplierName ?? "supplier"}.`,
+            ? `Released ${targetQuotes.length} line quote(s) from ${targetQuotes[0]?.supplierName ?? "supplier"} to the buyer.`
+            : `Rejected ${targetQuotes.length} line quote(s) from ${targetQuotes[0]?.supplierName ?? "supplier"}.`,
       });
 
       await refreshQuotes(targetQuotes.map((q) => q.id));
@@ -276,6 +430,29 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
     } finally {
       setLoadingKey(null);
     }
+  };
+
+  const handleSupplierBatchAction = async (
+    supplierId: string,
+    quotes: AdminSupplierQuote[],
+    action: "SEND_TO_BUYER" | "REJECT"
+  ) => {
+    const targetQuotes =
+      action === "SEND_TO_BUYER"
+        ? quotes
+        : quotes.filter((q) => q.status !== "REJECTED");
+
+    if (targetQuotes.length === 0) return;
+
+    if (action === "SEND_TO_BUYER") {
+      const zeroQuotes = getZeroMarkupQuotes(targetQuotes);
+      if (zeroQuotes.length > 0) {
+        setZeroMarkupConfirm({ kind: "batch", supplierId, quotes: targetQuotes, zeroQuotes });
+        return;
+      }
+    }
+
+    await submitSupplierBatchAction(supplierId, targetQuotes, action);
   };
 
   // Compute live per-supplier order totals from the latest quotes + live markup edits
@@ -301,11 +478,7 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
         let buyerItemsTotal = 0;
 
         for (const q of linesForTotals) {
-          const edit = markupEdits[q.id] || {
-            markupPercent: q.markupPercent,
-            buyerUnitPrice: q.buyerUnitPrice,
-            adminNotes: q.adminNotes || "",
-          };
+          const edit = markupEdits[q.id] || buildInitialEdit(q);
           const lineBase = round2(q.supplierUnitPrice * q.quantity);
           const lineSub = round2(edit.buyerUnitPrice * q.quantity);
           const lineGst = round2((lineSub * q.gstRatePercent) / 100);
@@ -605,6 +778,63 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
                       </div>
                     </div>
 
+                    {!data.isLocked && (() => {
+                      const bulk = bulkMarkups[sup.supplierId] || { markupType: "PERCENT" as const, value: "" };
+                      return (
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">
+                            Bulk Markup (All Lines)
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="inline-flex overflow-hidden rounded-md border border-slate-300 bg-white text-xs font-semibold">
+                              <button
+                                type="button"
+                                disabled={loadingKey !== null}
+                                onClick={() => handleBulkMarkupChange(sup.supplierId, { markupType: "PERCENT" })}
+                                className={`px-2 py-1 ${
+                                  bulk.markupType === "PERCENT"
+                                    ? "bg-slate-900 text-white"
+                                    : "text-slate-600 hover:bg-slate-100"
+                                }`}
+                              >
+                                %
+                              </button>
+                              <button
+                                type="button"
+                                disabled={loadingKey !== null}
+                                onClick={() => handleBulkMarkupChange(sup.supplierId, { markupType: "FLAT" })}
+                                className={`px-2 py-1 ${
+                                  bulk.markupType === "FLAT"
+                                    ? "bg-slate-900 text-white"
+                                    : "text-slate-600 hover:bg-slate-100"
+                                }`}
+                              >
+                                ₹/unit
+                              </button>
+                            </div>
+                            <input
+                              type="number"
+                              min="0"
+                              step={bulk.markupType === "PERCENT" ? "0.1" : "1"}
+                              placeholder={bulk.markupType === "PERCENT" ? "e.g. 5" : "e.g. 500"}
+                              disabled={loadingKey !== null}
+                              value={bulk.value}
+                              onChange={(e) => handleBulkMarkupChange(sup.supplierId, { value: e.target.value })}
+                              className="w-24 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none disabled:bg-slate-100"
+                            />
+                            <button
+                              type="button"
+                              disabled={loadingKey !== null || bulk.value.trim() === ""}
+                              onClick={() => handleApplyBulkMarkup(sup.supplierId, sup.quotes)}
+                              className="rounded-md bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                            >
+                              Apply
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
                       <button
                         type="button"
@@ -742,6 +972,11 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
                                     Rejected
                                   </span>
                                 )}
+                                {round2(edit.buyerUnitPrice - quote.supplierUnitPrice) <= 0 && quote.status !== "REJECTED" && (
+                                  <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 border border-amber-200">
+                                    ₹0 Markup
+                                  </span>
+                                )}
                                 <span className="text-xs text-slate-400">
                                   · {new Date(quote.createdAt).toLocaleString("en-IN")}
                                 </span>
@@ -759,18 +994,58 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
 
                             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
                               <div>
-                                <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                                  Markup %
-                                </label>
+                                <div className="flex items-center justify-between gap-2">
+                                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                                    {edit.markupType === "FLAT" ? `Flat Markup (₹/${quote.unit})` : "Markup %"}
+                                  </label>
+                                  <div className="inline-flex overflow-hidden rounded border border-slate-300 bg-white text-[11px] font-semibold">
+                                    <button
+                                      type="button"
+                                      disabled={data.isLocked || loadingKey !== null}
+                                      onClick={() => handleMarkupModeChange(quote, "PERCENT")}
+                                      className={`px-1.5 py-0.5 ${
+                                        edit.markupType === "PERCENT"
+                                          ? "bg-slate-900 text-white"
+                                          : "text-slate-600 hover:bg-slate-100"
+                                      }`}
+                                    >
+                                      %
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={data.isLocked || loadingKey !== null}
+                                      onClick={() => handleMarkupModeChange(quote, "FLAT")}
+                                      className={`px-1.5 py-0.5 ${
+                                        edit.markupType === "FLAT"
+                                          ? "bg-slate-900 text-white"
+                                          : "text-slate-600 hover:bg-slate-100"
+                                      }`}
+                                    >
+                                      ₹/{quote.unit}
+                                    </button>
+                                  </div>
+                                </div>
                                 <input
                                   type="number"
-                                  step="0.1"
+                                  step={edit.markupType === "FLAT" ? "1" : "0.1"}
                                   min="0"
                                   disabled={data.isLocked || loadingKey !== null}
-                                  value={edit.markupPercent}
-                                  onChange={(e) => handleMarkupPercentChange(quote, parseFloat(e.target.value) || 0)}
+                                  value={edit.markupType === "FLAT" ? edit.markupAmount : edit.markupPercent}
+                                  onChange={(e) => {
+                                    const parsed = parseFloat(e.target.value) || 0;
+                                    if (edit.markupType === "FLAT") {
+                                      handleFlatMarkupChange(quote, parsed);
+                                    } else {
+                                      handleMarkupPercentChange(quote, parsed);
+                                    }
+                                  }}
                                   className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm font-semibold text-slate-900 focus:border-slate-900 focus:outline-none disabled:bg-slate-100"
                                 />
+                                <span className="mt-0.5 block text-[11px] text-slate-500">
+                                  {edit.markupType === "FLAT"
+                                    ? `+${edit.markupPercent}% (${fmtInr(edit.markupAmount)}/${quote.unit})`
+                                    : `+${fmtInr(edit.markupAmount)}/${quote.unit}`}
+                                </span>
                               </div>
 
                               <div>
@@ -851,6 +1126,73 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
             })}
           </div>
         </>
+      )}
+
+      {zeroMarkupConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="zero-markup-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+        >
+          <div className="w-full max-w-lg rounded-xl border border-amber-200 bg-white p-5 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-100 text-sm font-bold text-amber-800">
+                !
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 id="zero-markup-dialog-title" className="text-base font-bold text-slate-900">
+                  Confirm Sending Quote With ₹0 Markup
+                </h3>
+                <p className="mt-1 text-sm text-slate-600">
+                  {zeroMarkupConfirm.kind === "single"
+                    ? `You are about to release "${zeroMarkupConfirm.quote.materialName}" (${zeroMarkupConfirm.quote.supplierName}) to the buyer without any markup above the supplier rate.`
+                    : `${zeroMarkupConfirm.zeroQuotes.length} of ${zeroMarkupConfirm.quotes.length} line item(s) from ${zeroMarkupConfirm.quotes[0]?.supplierName ?? "this supplier"} have ₹0 markup above the supplier rate.`}
+                </p>
+
+                <ul className="mt-3 max-h-48 space-y-1.5 overflow-y-auto rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950">
+                  {zeroMarkupConfirm.zeroQuotes.map((q) => {
+                    const edit = getEdit(q);
+                    return (
+                      <li key={q.id} className="flex items-center justify-between gap-2">
+                        <span className="font-semibold">{q.materialName}</span>
+                        <span className="shrink-0">
+                          Supplier ₹{q.supplierUnitPrice.toLocaleString("en-IN")}/{q.unit} → Buyer ₹
+                          {edit.buyerUnitPrice.toLocaleString("en-IN")}/{q.unit}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+
+                <div className="mt-4 flex flex-wrap justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setZeroMarkupConfirm(null)}
+                    className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Go Back & Add Markup
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const pending = zeroMarkupConfirm;
+                      setZeroMarkupConfirm(null);
+                      if (pending.kind === "single") {
+                        await submitReviewAction(pending.quote, "SEND_TO_BUYER");
+                      } else {
+                        await submitSupplierBatchAction(pending.supplierId, pending.quotes, "SEND_TO_BUYER");
+                      }
+                    }}
+                    className="rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700"
+                  >
+                    Send Anyway (₹0 Markup)
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

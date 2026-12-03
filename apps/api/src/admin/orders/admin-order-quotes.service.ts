@@ -8,7 +8,7 @@ import {
   roundCurrency,
   SupplierQuoteStatus,
 } from "@matsrc/db";
-import { ReviewAction, ReviewSupplierQuoteDto, ReviewSupplierQuotesBatchDto } from "./dto/review-supplier-quote.dto";
+import { MarkupType, ReviewAction, ReviewSupplierQuoteDto, ReviewSupplierQuotesBatchDto } from "./dto/review-supplier-quote.dto";
 
 function toTimestamp(value: Date | string | null | undefined): number {
   if (!value) return 0;
@@ -456,14 +456,27 @@ export class AdminOrderQuotesService {
     let markupPercent: number;
     let markupAmount: number;
 
-    if (dto.buyerUnitPrice !== undefined && Number.isFinite(dto.buyerUnitPrice) && dto.buyerUnitPrice >= 0) {
-      buyerUnitPrice = Math.round((dto.buyerUnitPrice + Number.EPSILON) * 100) / 100;
-      markupAmount = Math.max(0, Math.round((buyerUnitPrice - supplierUnitPrice + Number.EPSILON) * 100) / 100);
-      markupPercent = supplierUnitPrice > 0 ? Math.round(((markupAmount / supplierUnitPrice) * 100 + Number.EPSILON) * 100) / 100 : 0;
-    } else if (dto.markupPercent !== undefined && Number.isFinite(dto.markupPercent) && dto.markupPercent >= 0) {
-      markupPercent = Math.round((dto.markupPercent + Number.EPSILON) * 100) / 100;
-      buyerUnitPrice = Math.round((supplierUnitPrice * (1 + markupPercent / 100) + Number.EPSILON) * 100) / 100;
-      markupAmount = Math.round((buyerUnitPrice - supplierUnitPrice + Number.EPSILON) * 100) / 100;
+    const hasValidFlatAmount =
+      dto.markupAmount !== undefined && Number.isFinite(dto.markupAmount) && dto.markupAmount >= 0;
+    const hasValidBuyerPrice =
+      dto.buyerUnitPrice !== undefined && Number.isFinite(dto.buyerUnitPrice) && dto.buyerUnitPrice >= 0;
+    const hasValidPercent =
+      dto.markupPercent !== undefined && Number.isFinite(dto.markupPercent) && dto.markupPercent >= 0;
+
+    if (dto.markupType === MarkupType.FLAT && hasValidFlatAmount) {
+      markupAmount = roundCurrency(dto.markupAmount!);
+      buyerUnitPrice = roundCurrency(supplierUnitPrice + markupAmount);
+      markupPercent =
+        supplierUnitPrice > 0 ? roundCurrency((markupAmount / supplierUnitPrice) * 100) : 0;
+    } else if (dto.markupType !== MarkupType.PERCENT && hasValidBuyerPrice) {
+      buyerUnitPrice = roundCurrency(dto.buyerUnitPrice!);
+      markupAmount = Math.max(0, roundCurrency(buyerUnitPrice - supplierUnitPrice));
+      markupPercent =
+        supplierUnitPrice > 0 ? roundCurrency((markupAmount / supplierUnitPrice) * 100) : 0;
+    } else if (hasValidPercent) {
+      markupPercent = roundCurrency(dto.markupPercent!);
+      buyerUnitPrice = roundCurrency(supplierUnitPrice * (1 + markupPercent / 100));
+      markupAmount = roundCurrency(buyerUnitPrice - supplierUnitPrice);
     } else {
       const suggested = await this.markupService.resolveMarkupForProduct({
         productId: quote.lineItem.product.id,
@@ -532,7 +545,9 @@ export class AdminOrderQuotesService {
           item.quoteId,
           {
             action: dto.action,
+            markupType: item.markupType,
             markupPercent: item.markupPercent,
+            markupAmount: item.markupAmount,
             buyerUnitPrice: item.buyerUnitPrice,
             adminNotes: item.adminNotes,
           },

@@ -222,11 +222,11 @@ export default function NewDashboardPage() {
     DELIVERED: "/orders?status=DELIVERED",
     WATCHLIST: "/watchlist",
   };
-  // The single reusable details panel (below) defaults to showing the
-  // Watchlist (its original, always-on content) until the user clicks a
-  // previewable stat card; from then on it always reflects whichever stat
-  // was last clicked. No separate/duplicate panel is ever rendered.
-  const activeStat: StatPreviewKind = selectedStat ?? "WATCHLIST";
+  // The single reusable details panel (below) defaults to showing
+  // Active Orders until the user clicks another previewable stat card;
+  // from then on it always reflects whichever stat was last clicked. No
+  // separate/duplicate panel is ever rendered.
+  const activeStat: StatPreviewKind = selectedStat ?? "ACTIVE";
 
   // ── Left-column panel — exactly two user-selectable options ─────────────────
   // Only "AI Suggestions" and "Recent Orders" are shown. There is no
@@ -455,15 +455,14 @@ export default function NewDashboardPage() {
           </aside>
 
           {/* RIGHT — the ONE reusable stat-details panel. Defaults to
-              Watchlist (its original always-on content) and dynamically
-              swaps to Active Orders / Delivered Orders content when the
-              corresponding stat card above is clicked — same container,
-              same styling (rounded-2xl border p-5 shadow-sm md:p-6),
-              never a second/duplicate box. Heading + "View all" href both
-              follow `activeStat` via the existing PREVIEW_TITLES /
-              PREVIEW_VIEW_ALL_HREF maps. On mobile this panel sits in
-              `order-1` (immediately below the stats grid); at `lg:` it
-              reverts to its normal right-column position. */}
+              Active Orders and dynamically swaps to Delivered Orders /
+              Watchlist content when the corresponding stat card above is
+              clicked — same container, same styling (rounded-2xl border p-5
+              shadow-sm md:p-6), never a second/duplicate box. Heading +
+              "View all" href both follow `activeStat` via the existing
+              PREVIEW_TITLES / PREVIEW_VIEW_ALL_HREF maps. On mobile this
+              panel sits in `order-1` (immediately below the stats grid); at
+              `lg:` it reverts to its normal right-column position. */}
           <section className="order-1 flex flex-1 flex-col rounded-2xl border p-5 shadow-sm md:p-6 lg:order-none"
             style={{ background: CARD, borderColor: B60 }}>
             <div className="flex items-center justify-between gap-3">

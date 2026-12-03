@@ -1,82 +1,154 @@
 import { NextResponse } from "next/server";
-import { OrderStatus, lockAdvanceAccountRow, releaseAdvanceReservation } from "@matsrc/db";
+import {
+  OrderStatus,
+  closeAllSuppliersForCancelledOrder,
+  lockAdvanceAccountRow,
+  releaseAdvanceReservation,
+} from "@matsrc/db";
 import { getOrCreateBuilder, getUserCtx, prisma } from "@/lib/builder-db";
 import {
-  builderCancellationRejectionReason,
+  evaluateBuilderCancellationEligibility,
   formatBuilderCancellationNote,
-  isBuilderCancellableOrderStatus,
   isCancellationReasonKey,
 } from "@/lib/order-cancellation";
 
 export const dynamic = "force-dynamic";
 
+class CancellationConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CancellationConflictError";
+  }
+}
+
+function isPoolLockedStatus(status?: string | null): boolean {
+  return status === "LOCKED" || status === "FULFILLING" || status === "CLOSED";
+}
+
 // POST /api/builder/orders/[id]/cancel
 //
-// Builder-initiated order cancellation. This is the ONLY sanctioned way for a
-// builder to change an order's confirmed quantity requirement without editing
-// a Purchase Order directly: cancel the current order (if eligible) and start
-// a fresh enquiry (via the existing sourcing/cart flow) for the new quantity.
-//
-// Cancellation eligibility (see lib/order-cancellation.ts) mirrors the
-// existing, already-established transition rules for this enum — no new
-// cancellation policy is introduced here, this only lets the *builder*
-// trigger the same PLACED -> CANCELLED transition the supplier's own
-// "Decline Enquiry" action already performs.
-//
-// This never touches the order's PurchaseOrder/PurchaseOrderLineItem rows —
-// a confirmed PO's quantity remains exactly as issued, and payment fields are
-// left untouched (see note below).
+// Builder-initiated enquiry cancellation: allowed at any stage before
+// Purchase Order creation or Payment completion (PLACED or PROCESSING), while
+// blocking cancellation if a payment verification screenshot is pending admin
+// review or a PO/completed payment already exists.
 export async function POST(request: Request, { params }: { params: { id: string } }) {
   try {
     const ctx = getUserCtx(request);
     const user = await getOrCreateBuilder(ctx.userId, ctx.email, ctx.name);
 
-    // Optional cancellation reason (§5) — folded into OrderTracking.note
-    // below rather than a new column; an absent/invalid body still cancels
-    // the order exactly as before (backward compatible with any existing
-    // caller that posts no body).
     const body = await request.json().catch(() => ({}));
     const reasonKey = isCancellationReasonKey(body?.reason) ? body.reason : null;
     const otherDetail = typeof body?.otherDetail === "string" ? body.otherDetail : null;
 
+    // When the UI submits with explicit intentional confirmation fields,
+    // validate both reason selection and typing "CANCEL" server-side while
+    // preserving backward compatibility for callers posting an empty body.
+    if (body?.confirmText !== undefined) {
+      const normalizedConfirm = typeof body.confirmText === "string" ? body.confirmText.trim().toUpperCase() : "";
+      if (normalizedConfirm !== "CANCEL") {
+        return NextResponse.json(
+          { error: 'Please type "CANCEL" to confirm enquiry cancellation.' },
+          { status: 400 }
+        );
+      }
+    }
+    if (body?.requireReason === true && !reasonKey) {
+      return NextResponse.json({ error: "Please select a reason for cancelling this enquiry." }, { status: 400 });
+    }
+    if (reasonKey === "OTHER" && body?.requireReason === true && !(otherDetail ?? "").trim()) {
+      return NextResponse.json({ error: "Please enter a brief explanation for cancelling." }, { status: 400 });
+    }
+
     // Order lookup is scoped to `userId: user.id` — a builder can only ever
-    // find/cancel their OWN order. A mismatched id (another builder's order,
-    // or one that doesn't exist) yields the identical 404 below, so this
-    // never discloses whether the order exists for someone else.
+    // find/cancel their OWN order.
     const order = await prisma.order.findFirst({
       where: { id: params.id, userId: user.id },
-      select: { id: true, status: true, paymentStatus: true },
+      select: {
+        id: true,
+        enquiryId: true,
+        status: true,
+        paymentStatus: true,
+        aggregationPool: { select: { status: true } },
+        purchaseOrders: { select: { id: true }, take: 1 },
+        paymentVerification: { select: { status: true } },
+      },
     });
 
     if (!order) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
     }
 
-    if (!isBuilderCancellableOrderStatus(order.status)) {
+    const settledAdvanceTx =
+      typeof prisma.customerAdvanceTransaction?.findFirst === "function"
+        ? await prisma.customerAdvanceTransaction.findFirst({
+            where: { orderId: order.id, type: "ORDER_PAYMENT", status: "APPROVED" },
+            select: { id: true },
+          })
+        : null;
+
+    const eligibility = evaluateBuilderCancellationEligibility({
+      status: order.status,
+      paymentStatus: order.paymentStatus,
+      hasPurchaseOrder: (order.purchaseOrders?.length ?? 0) > 0,
+      hasApprovedPaymentProof: order.paymentVerification?.status === "APPROVED",
+      hasPendingPaymentVerification: order.paymentVerification?.status === "PENDING",
+      hasSettledAdvancePayment: Boolean(settledAdvanceTx),
+      isPoolLocked: isPoolLockedStatus(order.aggregationPool?.status),
+    });
+
+    if (!eligibility.allowed) {
       return NextResponse.json(
-        { error: builderCancellationRejectionReason(order.status) },
+        { error: eligibility.reason ?? "This enquiry can no longer be cancelled." },
         { status: 400 }
       );
     }
 
-    // No payment transfer/refund logic is invoked here — a PLACED order (the
-    // only status this endpoint accepts) is, by definition, still awaiting
-    // supplier confirmation and therefore has no completed payment to
-    // reconcile (see PaymentStatus.PAID/REFUNDED handling elsewhere, e.g.
-    // app/api/builder/orders/[id]/route.ts's paymentMethod guard). The
-    // PurchaseOrder/PurchaseOrderLineItem rows for this order (if a PO was
-    // already issued) are never read or written here, so the confirmed PO
-    // quantity is guaranteed untouched by this action.
-    //
-    // Advance Balance reservation release: defensive/future-proofing — in
-    // today's application flow a PLACED order cannot yet have an advance
-    // reservation (the "Use Advance Balance" panel only appears once
-    // paymentLinkAvailable is true, which requires the order to have left
-    // PLACED), but if that ever changes, cancellation must never leave
-    // advance money permanently RESERVED. Atomic with the cancellation
-    // itself — if the release somehow fails, the whole transaction (and the
-    // cancellation) rolls back rather than leaving an inconsistent state.
+    // Atomic cancellation transaction: lock the Order row (when $queryRaw is
+    // present), re-verify pre-PO & pre-payment invariants, transition status
+    // -> CANCELLED, close open supplier candidates/quotes, notify suppliers,
+    // reject any pending-review SupplierInvoice, and release any active advance
+    // balance reservation back to AVAILABLE.
     const updated = await prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === "function") {
+        await (tx as any).$queryRaw`SELECT "id" FROM "Order" WHERE "id" = ${order.id} FOR UPDATE`;
+        const fresh = await tx.order.findFirst({
+          where: { id: order.id, userId: user.id },
+          select: {
+            id: true,
+            enquiryId: true,
+            status: true,
+            paymentStatus: true,
+            aggregationPool: { select: { status: true } },
+            purchaseOrders: { select: { id: true }, take: 1 },
+            paymentVerification: { select: { status: true } },
+          },
+        });
+        const freshAdvanceTx =
+          typeof (tx as any).customerAdvanceTransaction?.findFirst === "function"
+            ? await (tx as any).customerAdvanceTransaction.findFirst({
+                where: { orderId: order.id, type: "ORDER_PAYMENT", status: "APPROVED" },
+                select: { id: true },
+              })
+            : null;
+        if (!fresh) {
+          throw new CancellationConflictError("Order not found");
+        }
+        const freshEligibility = evaluateBuilderCancellationEligibility({
+          status: fresh.status,
+          paymentStatus: fresh.paymentStatus,
+          hasPurchaseOrder: (fresh.purchaseOrders?.length ?? 0) > 0,
+          hasApprovedPaymentProof: fresh.paymentVerification?.status === "APPROVED",
+          hasPendingPaymentVerification: fresh.paymentVerification?.status === "PENDING",
+          hasSettledAdvancePayment: Boolean(freshAdvanceTx),
+          isPoolLocked: isPoolLockedStatus(fresh.aggregationPool?.status),
+        });
+        if (!freshEligibility.allowed) {
+          throw new CancellationConflictError(
+            freshEligibility.reason ?? "This enquiry can no longer be cancelled."
+          );
+        }
+      }
+
       const cancelled = await tx.order.update({
         where: { id: order.id },
         data: { status: OrderStatus.CANCELLED },
@@ -90,6 +162,23 @@ export async function POST(request: Request, { params }: { params: { id: string 
           note: formatBuilderCancellationNote(reasonKey, otherDetail),
         },
       });
+
+      await closeAllSuppliersForCancelledOrder(tx as any, {
+        orderId: order.id,
+        enquiryId: order.enquiryId,
+      });
+
+      if (typeof (tx as any).supplierInvoice?.updateMany === "function") {
+        await (tx as any).supplierInvoice.updateMany({
+          where: { orderId: order.id, status: "PENDING_REVIEW" },
+          data: {
+            status: "REJECTED",
+            rejectedAt: new Date(),
+            rejectedBy: user.id,
+            rejectionReason: "Enquiry cancelled by buyer",
+          },
+        });
+      }
 
       const advanceAccount = await tx.customerAdvanceAccount.findFirst({
         where: { buyerId: user.id },
@@ -110,6 +199,9 @@ export async function POST(request: Request, { params }: { params: { id: string 
 
     return NextResponse.json({ id: updated.id, status: updated.status });
   } catch (error) {
+    if (error instanceof CancellationConflictError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     console.error("Order cancel POST error:", error);
     return NextResponse.json({ error: "Failed to cancel order" }, { status: 500 });
   }

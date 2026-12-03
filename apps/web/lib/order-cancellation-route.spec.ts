@@ -146,8 +146,105 @@ describe("POST /api/builder/orders/[id]/cancel — successful cancellation", () 
   });
 });
 
+describe("POST /api/builder/orders/[id]/cancel — PROCESSING, pre-PO/pre-payment & confirmation guards", () => {
+  it("allows cancellation when status is PROCESSING with no PO, no completed payment, and no pending verification", async () => {
+    const { POST } = await import("../app/api/builder/orders/[id]/cancel/route");
+
+    orderFindFirst.mockResolvedValue({
+      ...orderRow({ status: "PROCESSING" }),
+      purchaseOrders: [],
+      paymentVerification: null,
+    });
+    orderUpdate.mockResolvedValue({ id: ORDER_ID, status: "CANCELLED" });
+    orderTrackingCreate.mockResolvedValue({});
+
+    const response = await POST(
+      makeRequest(OWNER, { reason: "NO_LONGER_REQUIRED", confirmText: "CANCEL", requireReason: true }),
+      { params: { id: ORDER_ID } }
+    );
+
+    expect(response.status).toBe(200);
+    expect(orderUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: ORDER_ID }, data: { status: "CANCELLED" } })
+    );
+    expect(orderTrackingCreate.mock.calls[0][0].data.note).toMatch(/no longer required/i);
+  });
+
+  it("rejects cancellation when confirmText does not equal CANCEL", async () => {
+    const { POST } = await import("../app/api/builder/orders/[id]/cancel/route");
+
+    orderFindFirst.mockResolvedValue(orderRow());
+
+    const response = await POST(
+      makeRequest(OWNER, { reason: "NO_LONGER_REQUIRED", confirmText: "NOPE", requireReason: true }),
+      { params: { id: ORDER_ID } }
+    );
+
+    expect(response.status).toBe(400);
+    expect(orderUpdate).not.toHaveBeenCalled();
+  });
+
+  it("rejects cancellation when requireReason is set without a valid reason", async () => {
+    const { POST } = await import("../app/api/builder/orders/[id]/cancel/route");
+
+    orderFindFirst.mockResolvedValue(orderRow());
+
+    const response = await POST(
+      makeRequest(OWNER, { confirmText: "CANCEL", requireReason: true }),
+      { params: { id: ORDER_ID } }
+    );
+
+    expect(response.status).toBe(400);
+    expect(orderUpdate).not.toHaveBeenCalled();
+  });
+
+  it("rejects cancellation when a Purchase Order already exists", async () => {
+    const { POST } = await import("../app/api/builder/orders/[id]/cancel/route");
+
+    orderFindFirst.mockResolvedValue({
+      ...orderRow({ status: "PROCESSING" }),
+      purchaseOrders: [{ id: "po-1" }],
+      paymentVerification: null,
+    });
+
+    const response = await POST(makeRequest(OWNER), { params: { id: ORDER_ID } });
+    expect(response.status).toBe(400);
+    expect(orderUpdate).not.toHaveBeenCalled();
+  });
+
+  it("rejects cancellation when payment verification is pending admin review", async () => {
+    const { POST } = await import("../app/api/builder/orders/[id]/cancel/route");
+
+    orderFindFirst.mockResolvedValue({
+      ...orderRow({ status: "PROCESSING" }),
+      paymentStatus: "PENDING_VERIFICATION",
+      purchaseOrders: [],
+      paymentVerification: { status: "PENDING" },
+    });
+
+    const response = await POST(makeRequest(OWNER), { params: { id: ORDER_ID } });
+    expect(response.status).toBe(400);
+    expect(orderUpdate).not.toHaveBeenCalled();
+  });
+
+  it("rejects cancellation when payment is already PAID", async () => {
+    const { POST } = await import("../app/api/builder/orders/[id]/cancel/route");
+
+    orderFindFirst.mockResolvedValue({
+      ...orderRow({ status: "PROCESSING" }),
+      paymentStatus: "PAID",
+      purchaseOrders: [],
+      paymentVerification: { status: "APPROVED" },
+    });
+
+    const response = await POST(makeRequest(OWNER), { params: { id: ORDER_ID } });
+    expect(response.status).toBe(400);
+    expect(orderUpdate).not.toHaveBeenCalled();
+  });
+});
+
 describe("POST /api/builder/orders/[id]/cancel — invalid status is rejected", () => {
-  const ineligibleStatuses = ["PROCESSING", "DISPATCHED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"];
+  const ineligibleStatuses = ["DISPATCHED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"];
 
   it.each(ineligibleStatuses)("rejects cancellation when status is %s", async (status) => {
     const { POST } = await import("../app/api/builder/orders/[id]/cancel/route");

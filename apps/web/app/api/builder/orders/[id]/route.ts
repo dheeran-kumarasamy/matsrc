@@ -17,6 +17,10 @@ import {
   getUserCtx,
 } from "@/lib/builder-db";
 import { getSupplierDisplayName } from "@/lib/supplier-display";
+import {
+  evaluateBuilderCancellationEligibility,
+  resolveCancellationActorFromTracking,
+} from "@/lib/order-cancellation";
 
 export const dynamic = "force-dynamic";
 
@@ -57,6 +61,9 @@ export async function GET(
         purchaseOrders: {
           select: { id: true, poNumber: true, status: true, version: true },
           orderBy: { version: "desc" },
+        },
+        paymentVerification: {
+          select: { status: true },
         },
         // Invoice Generation & Management: read-only surface for the
         // Contractor/Client order page — only present once an Admin has
@@ -245,6 +252,28 @@ export async function GET(
 
     const finalOrderTotal = order.invoice ? Number(order.invoice.totalAmount) : resolvedTotal;
 
+    const settledAdvanceTx =
+      typeof (prisma as any).customerAdvanceTransaction?.findFirst === "function"
+        ? await (prisma as any).customerAdvanceTransaction.findFirst({
+            where: { orderId: order.id, type: "ORDER_PAYMENT", status: "APPROVED" },
+            select: { id: true },
+          })
+        : null;
+    const isPoolLocked =
+      order.aggregationPool?.status === "LOCKED" ||
+      order.aggregationPool?.status === "FULFILLING" ||
+      order.aggregationPool?.status === "CLOSED";
+    const cancellationEligibility = evaluateBuilderCancellationEligibility({
+      status: order.status,
+      paymentStatus: order.paymentStatus,
+      hasPurchaseOrder: (order.purchaseOrders?.length ?? 0) > 0,
+      hasApprovedPaymentProof: (order as any).paymentVerification?.status === "APPROVED",
+      hasPendingPaymentVerification: (order as any).paymentVerification?.status === "PENDING",
+      hasSettledAdvancePayment: Boolean(settledAdvanceTx),
+      isPoolLocked,
+    });
+    const cancellationActor = resolveCancellationActorFromTracking(order.tracking);
+
     return NextResponse.json({
       id: order.id,
       enquiryId: order.enquiryId ?? order.id,
@@ -302,6 +331,9 @@ export async function GET(
       // quoteSelectionCompletedAt was set earlier (e.g. a supplier confirmed,
       // then all remaining candidates later declined some other line item).
       quoteAccepted: Boolean(order.quoteSelectionCompletedAt) && order.status !== OrderStatus.CANCELLED,
+      canCancel: cancellationEligibility.allowed,
+      cancelBlockedReason: cancellationEligibility.reason,
+      cancellationActor,
 
       isAggregated: order.isAggregated,
       aggregationPoolId: order.aggregationPoolId,

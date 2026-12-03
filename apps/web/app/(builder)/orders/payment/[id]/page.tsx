@@ -8,6 +8,7 @@ import { getSupplierDisplayName } from "@/lib/supplier-display";
 import { getBankAccountDetails } from "@/lib/bank-account-config";
 import { resolveBuyerPoDocumentNumber } from "@/lib/purchase-order-utils";
 import { formatCurrency } from "@/lib/currency";
+import CancelEnquiryButton from "@/components/orders/CancelEnquiryButton";
 
 type OrderPayment = {
   id: string;
@@ -28,6 +29,9 @@ type OrderPayment = {
   total: number;
   totalLabel: string;
   quoteAccepted: boolean;
+  canCancel?: boolean;
+  cancelBlockedReason?: string | null;
+  cancellationActor?: "BUILDER" | "SUPPLIER" | "UNKNOWN" | null;
   purchaseOrder: { id: string; poNumber: string; status: string; version: number } | null;
   // The Order's own already-authoritative business number
   // ("OD/YYMM/SSSSS") — the same number the downloaded buyer-facing PO PDF
@@ -69,7 +73,9 @@ export default async function OrderPaymentPage({ params }: { params: { id: strin
       <div className="posh-card space-y-4 p-6">
         <div className={`rounded-2xl p-4 text-sm font-medium ${order.status === "CANCELLED" ? "border border-[color:var(--posh-primary)] bg-[color:var(--posh-bg-card)] text-[color:var(--posh-fg)]" : "border border-[color:var(--posh-border)] bg-[rgba(var(--posh-wash-rgb),0.03)] text-[color:var(--posh-fg-muted)]"}`}>
           {order.status === "CANCELLED"
-            ? "This enquiry was declined, so payment cannot be completed for this order."
+            ? order.cancellationActor === "BUILDER"
+              ? "This enquiry was cancelled by you, so payment cannot be completed for this order."
+              : "This enquiry was declined, so payment cannot be completed for this order."
             : order.status === "PLACED"
             ? "Payment is not yet enabled for this enquiry."
             : order.paymentLinkAvailable
@@ -122,6 +128,14 @@ export default async function OrderPaymentPage({ params }: { params: { id: strin
           </Link>
         </div>
       </div>
+
+      <CancelEnquiryButton
+        orderId={order.id}
+        enquiryId={order.enquiryId}
+        status={order.status}
+        canCancel={Boolean(order.canCancel)}
+        cancelBlockedReason={order.cancelBlockedReason ?? null}
+      />
 
       {order.quoteAccepted ? (
         <div className="posh-card space-y-3 p-6">

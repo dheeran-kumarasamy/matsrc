@@ -17,10 +17,82 @@
 // Prisma test harness — see apps/web/vitest.config.ts (environment: "node").
 export type OrderStatus = "PLACED" | "PROCESSING" | "DISPATCHED" | "OUT_FOR_DELIVERY" | "DELIVERED" | "CANCELLED";
 
-const BUILDER_CANCELLABLE_STATUSES: readonly OrderStatus[] = ["PLACED"];
+export type BuilderCancellationPaymentStatus =
+  | "PENDING"
+  | "PENDING_VERIFICATION"
+  | "PAID"
+  | "FAILED"
+  | "REFUNDED";
+
+const BUILDER_CANCELLABLE_STATUSES: readonly OrderStatus[] = ["PLACED", "PROCESSING"];
 
 export function isBuilderCancellableOrderStatus(status: OrderStatus): boolean {
   return BUILDER_CANCELLABLE_STATUSES.includes(status);
+}
+
+export type BuilderCancellationEligibilityInput = {
+  status: OrderStatus;
+  paymentStatus?: BuilderCancellationPaymentStatus | string | null;
+  hasPurchaseOrder?: boolean;
+  hasApprovedPaymentProof?: boolean;
+  hasPendingPaymentVerification?: boolean;
+  hasSettledAdvancePayment?: boolean;
+  isPoolLocked?: boolean;
+};
+
+export type BuilderCancellationEligibilityResult = {
+  allowed: boolean;
+  reason: string | null;
+};
+
+/**
+ * Authoritative pre-PO, pre-payment cancellation rule shared by UI and API.
+ * An enquiry may be cancelled at any time while PLACED or PROCESSING provided
+ * no Purchase Order has been generated, payment has not been completed, and
+ * no payment verification is currently pending admin review.
+ */
+export function evaluateBuilderCancellationEligibility(
+  input: BuilderCancellationEligibilityInput
+): BuilderCancellationEligibilityResult {
+  if (input.status === "CANCELLED") {
+    return { allowed: false, reason: "This order is already cancelled" };
+  }
+  if (!isBuilderCancellableOrderStatus(input.status)) {
+    return {
+      allowed: false,
+      reason: "This order can no longer be cancelled — it has already moved past the stage where cancellation is allowed",
+    };
+  }
+  if (input.hasPurchaseOrder) {
+    return {
+      allowed: false,
+      reason: "This enquiry can no longer be cancelled because a Purchase Order has already been created.",
+    };
+  }
+  if (
+    input.paymentStatus === "PAID" ||
+    input.hasApprovedPaymentProof ||
+    input.hasSettledAdvancePayment
+  ) {
+    return {
+      allowed: false,
+      reason: "This enquiry can no longer be cancelled because payment has already been completed.",
+    };
+  }
+  if (input.paymentStatus === "PENDING_VERIFICATION" || input.hasPendingPaymentVerification) {
+    return {
+      allowed: false,
+      reason:
+        "Payment proof is currently pending admin verification — cancellation is blocked until the admin completes the review.",
+    };
+  }
+  if (input.isPoolLocked) {
+    return {
+      allowed: false,
+      reason: "This group order pool is already locked and can no longer be cancelled.",
+    };
+  }
+  return { allowed: true, reason: null };
 }
 
 // Human-readable reason surfaced by the cancel API when a cancellation
@@ -30,6 +102,28 @@ export function builderCancellationRejectionReason(status: OrderStatus): string 
     return "This order is already cancelled";
   }
   return "This order can no longer be cancelled — it has already moved past the stage where cancellation is allowed";
+}
+
+export type CancellationActor = "BUILDER" | "SUPPLIER" | "UNKNOWN";
+
+/**
+ * Inspects CANCELLED tracking entries (newest-first) to attribute whether the
+ * buyer cancelled the enquiry or the supplier declined it.
+ */
+export function resolveCancellationActorFromTracking(
+  tracking: Array<{ status?: string | null; note?: string | null; label?: string | null }> | null | undefined
+): CancellationActor | null {
+  if (!Array.isArray(tracking)) return null;
+  for (let i = tracking.length - 1; i >= 0; i--) {
+    const entry = tracking[i];
+    if (entry?.status !== "CANCELLED") continue;
+    const text = (entry.note ?? entry.label ?? "").toLowerCase();
+    if (!text) return "UNKNOWN";
+    if (text.includes("builder") || text.includes("buyer")) return "BUILDER";
+    if (text.includes("supplier") || text.includes("declined")) return "SUPPLIER";
+    return "UNKNOWN";
+  }
+  return null;
 }
 
 // Lightweight builder-cancellation reason mechanism (no existing one was
@@ -48,8 +142,8 @@ export type CancellationReasonKey =
   | "OTHER";
 
 export const CANCELLATION_REASONS: ReadonlyArray<{ key: CancellationReasonKey; label: string }> = [
-  { key: "QUANTITY_CHANGED", label: "Quantity changed" },
   { key: "NO_LONGER_REQUIRED", label: "No longer required" },
+  { key: "QUANTITY_CHANGED", label: "Quantity changed" },
   { key: "CREATED_NEW_ENQUIRY", label: "Created a new enquiry" },
   { key: "OTHER", label: "Other" },
 ];

@@ -181,9 +181,15 @@ export class SupplierInvoicesService {
   // write — so a review can never commit against a row that a concurrent
   // confirm() has already finalized.
   async reviewLineItems(id: string, dto: ReviewSupplierInvoiceLineItemsDto) {
-    const invoice = await this.prisma.supplierInvoice.findUnique({ where: { id } });
+    const invoice = await this.prisma.supplierInvoice.findUnique({
+      where: { id },
+      include: { order: { select: { status: true } } },
+    });
     if (!invoice) {
       throw new NotFoundException("Supplier invoice not found");
+    }
+    if (invoice.order?.status === "CANCELLED") {
+      throw new BadRequestException("Cannot review a supplier invoice for a cancelled enquiry");
     }
     if (invoice.status === "CONFIRMED") {
       throw new BadRequestException("A confirmed supplier invoice cannot be re-reviewed");
@@ -551,6 +557,10 @@ export class SupplierInvoicesService {
     });
     if (!invoice) {
       throw new NotFoundException("Supplier invoice not found");
+    }
+
+    if (invoice.order?.status === "CANCELLED") {
+      throw new BadRequestException("Cannot confirm a supplier invoice for a cancelled enquiry");
     }
 
     if (invoice.status === "CONFIRMED") {

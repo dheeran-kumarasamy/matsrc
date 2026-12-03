@@ -19,6 +19,8 @@ import GeneratePoButton from "@/components/orders/GeneratePoButton";
 import OrderSiteAssignment from "@/components/orders/OrderSiteAssignment";
 import { resolveBuyerPoDocumentNumber } from "@/lib/purchase-order-utils";
 import ConfirmDeliveryCard from "@/components/orders/ConfirmDeliveryCard";
+import CancelEnquiryButton from "@/components/orders/CancelEnquiryButton";
+import { resolveCancellationActorFromTracking } from "@/lib/order-cancellation";
 
 
 export type OverlayOrderDetail = {
@@ -33,7 +35,10 @@ export type OverlayOrderDetail = {
   // field for the full rationale.
   confirmationState?: "NOT_YET_CONFIRMED" | "AWAITING_FINAL_CONFIRMATION" | "CONFIRMED" | "CANCELLED";
   confirmationStateLabel?: string;
-  paymentStatus: "PENDING" | "PAID" | "FAILED" | "REFUNDED";
+  paymentStatus: "PENDING" | "PENDING_VERIFICATION" | "PAID" | "FAILED" | "REFUNDED";
+  canCancel?: boolean;
+  cancelBlockedReason?: string | null;
+  cancellationActor?: "BUILDER" | "SUPPLIER" | "UNKNOWN" | null;
   paymentLinkAvailable: boolean;
   paymentLink: string;
   supplierId: string | null;
@@ -280,7 +285,9 @@ export default function OrderDetailOverlay({ order }: Props) {
 
           {order.status === "CANCELLED" ? (
             <div className="rounded-2xl border border-rose-100 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-              Supplier declined this enquiry. You can review the details and place a fresh order if needed.
+              {(order.cancellationActor ?? resolveCancellationActorFromTracking(order.tracking)) === "BUILDER"
+                ? "You cancelled this enquiry and stopped further processing. You can review the details and place a fresh enquiry if needed."
+                : "Supplier declined this enquiry. You can review the details and place a fresh order if needed."}
             </div>
           ) : null}
 
@@ -445,7 +452,9 @@ export default function OrderDetailOverlay({ order }: Props) {
                 <h2 className="text-lg font-semibold text-slate-800">Payment</h2>
                 <p className="text-sm text-slate-500">
                   {order.status === "CANCELLED"
-                    ? "This enquiry was declined, so payment is not available."
+                    ? (order.cancellationActor ?? resolveCancellationActorFromTracking(order.tracking)) === "BUILDER"
+                      ? "This enquiry was cancelled by you, so payment is not available."
+                      : "This enquiry was declined, so payment is not available."
                     : order.status === "PLACED"
                     ? "Waiting for supplier confirmation before payment becomes available."
                     : order.paymentLinkAvailable
@@ -489,6 +498,14 @@ export default function OrderDetailOverlay({ order }: Props) {
               ) : null}
 
               {order.status === "DELIVERED" ? <OrderRatingForm orderId={order.id} /> : null}
+
+              <CancelEnquiryButton
+                orderId={order.id}
+                enquiryId={order.enquiryId}
+                status={order.status}
+                canCancel={Boolean(order.canCancel)}
+                cancelBlockedReason={order.cancelBlockedReason ?? null}
+              />
             </aside>
           </div>
         </div>

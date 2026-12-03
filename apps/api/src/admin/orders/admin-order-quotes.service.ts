@@ -114,7 +114,8 @@ export class AdminOrderQuotesService {
         totalQuotesCount: supplierQuoteMap.size,
         pendingReviewCount,
         sentToBuyerCount,
-        isLocked: order.paymentStatus === "PAID" || order.purchaseOrders.length > 0,
+        isLocked:
+          order.status === "CANCELLED" || order.paymentStatus === "PAID" || order.purchaseOrders.length > 0,
       };
     });
   }
@@ -151,7 +152,8 @@ export class AdminOrderQuotesService {
       throw new NotFoundException("Order not found");
     }
 
-    const isLocked = order.paymentStatus === "PAID" || order.purchaseOrders.length > 0;
+    const isLocked =
+      order.status === "CANCELLED" || order.paymentStatus === "PAID" || order.purchaseOrders.length > 0;
     const latestQuotes = dedupeLatestQuotesBySupplierLine(order.supplierQuotes as any[]);
 
     const mappedQuotes = await Promise.all(
@@ -341,11 +343,14 @@ export class AdminOrderQuotesService {
       status: order.status,
       paymentStatus: order.paymentStatus,
       isLocked,
-      lockReason: order.paymentStatus === "PAID"
-        ? "Payment completed"
-        : order.purchaseOrders.length > 0
-        ? "Purchase Order generated"
-        : null,
+      lockReason:
+        order.status === "CANCELLED"
+          ? "Enquiry has been cancelled."
+          : order.paymentStatus === "PAID"
+          ? "Payment completed"
+          : order.purchaseOrders.length > 0
+          ? "Purchase Order generated"
+          : null,
       selectedSupplierId: order.selectedSupplierId,
       selectedQuoteId: order.selectedQuoteId,
       builder: order.user ? { name: order.user.name, email: order.user.email, phone: order.user.phone } : null,
@@ -371,6 +376,10 @@ export class AdminOrderQuotesService {
 
     if (!order) {
       throw new NotFoundException("Order not found");
+    }
+
+    if (order.status === "CANCELLED") {
+      throw new BadRequestException("This enquiry has been cancelled and quotations are locked.");
     }
 
     if (order.paymentStatus === "PAID" || order.purchaseOrders.length > 0) {

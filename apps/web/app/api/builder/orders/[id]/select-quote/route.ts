@@ -37,6 +37,13 @@ export async function POST(
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
     }
 
+    if (order.status === OrderStatus.CANCELLED) {
+      return NextResponse.json(
+        { error: "This enquiry has been cancelled and can no longer accept quotations." },
+        { status: 400 }
+      );
+    }
+
     // Strict Lock Check: Cannot select or switch quote once paid or PO issued
     if (order.paymentStatus === PaymentStatus.PAID) {
       return NextResponse.json(

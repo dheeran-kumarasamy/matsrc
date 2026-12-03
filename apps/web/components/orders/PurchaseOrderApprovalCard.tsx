@@ -9,7 +9,7 @@ import { resolveBuyerPoDocumentNumber } from "@/lib/purchase-order-utils";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   CANCELLATION_REASONS,
-  isBuilderCancellableOrderStatus,
+  evaluateBuilderCancellationEligibility,
   type CancellationReasonKey,
   type OrderStatus,
 } from "@/lib/order-cancellation";
@@ -113,7 +113,13 @@ export default function PurchaseOrderApprovalCard({ po: initialPo }: { po: Purch
 
   const isDraft = po.status === "DRAFT";
   const currentOrderStatus = cancelledOrderStatus ?? po.orderStatus ?? null;
-  const canCancelOrder = currentOrderStatus !== null && isBuilderCancellableOrderStatus(currentOrderStatus);
+  // Once any Purchase Order has been created, buyer cancellation is blocked.
+  const canCancelOrder =
+    currentOrderStatus !== null &&
+    evaluateBuilderCancellationEligibility({
+      status: currentOrderStatus,
+      hasPurchaseOrder: true,
+    }).allowed;
 
   // "Create New Enquiry" carries forward the product/material name and the
   // order's tagged site as a convenience (§1) — quantity is deliberately

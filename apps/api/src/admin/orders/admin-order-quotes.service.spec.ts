@@ -122,9 +122,37 @@ describe("AdminOrderQuotesService", () => {
       expect(result.isLocked).toBe(true);
       expect(result.lockReason).toBe("Purchase Order generated");
     });
+
+    it("identifies order as locked when order status is CANCELLED", async () => {
+      prisma.order.findUnique.mockResolvedValue({
+        id: "order-1",
+        status: "CANCELLED",
+        paymentStatus: "PENDING",
+        user: null,
+        items: [],
+        purchaseOrders: [],
+        supplierQuotes: [],
+      });
+
+      const result = await service.getQuotes("order-1");
+      expect(result.isLocked).toBe(true);
+      expect(result.lockReason).toBe("Enquiry has been cancelled.");
+    });
   });
 
   describe("reviewQuote", () => {
+    it("rejects review if order is cancelled", async () => {
+      prisma.order.findUnique.mockResolvedValue({
+        id: "order-1",
+        status: "CANCELLED",
+        paymentStatus: "PENDING",
+        purchaseOrders: [],
+      });
+
+      await expect(
+        service.reviewQuote("order-1", "q-1", { action: ReviewAction.SEND_TO_BUYER }, "admin-1")
+      ).rejects.toThrow(BadRequestException);
+    });
     it("rejects review if order is locked by payment", async () => {
       prisma.order.findUnique.mockResolvedValue({
         id: "order-1",

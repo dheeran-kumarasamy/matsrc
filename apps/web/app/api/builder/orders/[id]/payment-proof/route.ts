@@ -89,6 +89,12 @@ export async function POST(request: Request, { params }: { params: { id: string 
     if (!order) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
     }
+    if (order.status === "CANCELLED") {
+      return NextResponse.json(
+        { error: "This enquiry has been cancelled, so payment proof cannot be submitted." },
+        { status: 400 }
+      );
+    }
 
     // Admin-Confirmed Freight / Buyer Final Confirmation / Payment-Gated
     // Dispatch — a buyer must not be able to initiate a NEW bank-transfer

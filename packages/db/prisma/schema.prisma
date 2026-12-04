@@ -159,6 +159,11 @@ model User {
   // supplier payment (see SupplierPayment.recordedBy).
   supplierPaymentsRecorded SupplierPayment[]
 
+  // Consolidated Admin Reviews (Phase 2: Admin -> Supplier & Admin -> Buyer repository)
+  adminSupplierReviewsGiven    AdminSupplierReview[] @relation("AdminSupplierReviewAuthor")
+  buyerBehaviorReviewsReceived BuyerBehaviorReview[] @relation("BuyerBehaviorReviewSubject")
+  buyerBehaviorReviewsGiven    BuyerBehaviorReview[] @relation("BuyerBehaviorReviewAuthor")
+
   notificationPreference NotificationPreference?
   creditProfile          CreditProfile?
   supplierProfile        SupplierProfile?
@@ -522,6 +527,7 @@ model SupplierProfile {
   quotes              Quote[]
   supplierQuotes      SupplierQuote[]
   ratings             SupplierRating[]
+  adminReviews        AdminSupplierReview[]
   selectedOrders      Order[]                      @relation("SelectedSupplierOrders")
   mtcCertificates     MtcCertificate[]
   purchaseOrders      PurchaseOrder[]
@@ -1158,6 +1164,8 @@ model Order {
   dispute                Dispute?
   supplierQuotes         SupplierQuote[]
   supplierRating         SupplierRating?
+  adminSupplierReviews   AdminSupplierReview[]
+  buyerBehaviorReviews   BuyerBehaviorReview[]
   purchaseOrders         PurchaseOrder[]
   aggregationParticipant AggregationParticipant?
   paymentVerification    PaymentVerification?
@@ -2716,6 +2724,61 @@ model SupplierRating {
 
   @@index([supplierId])
   @@index([builderId])
+}
+
+enum BuyerRiskTier {
+  PREFERRED
+  STANDARD
+  WATCHLIST
+  HIGH_RISK
+}
+
+model AdminSupplierReview {
+  id                       String          @id @default(cuid())
+  supplierId               String
+  supplier                 SupplierProfile @relation(fields: [supplierId], references: [id])
+  orderId                  String?
+  order                    Order?          @relation(fields: [orderId], references: [id])
+  adminUserId              String
+  adminUser                User            @relation("AdminSupplierReviewAuthor", fields: [adminUserId], references: [id])
+  deliveryServiceRating    Int
+  productQualityRating     Int
+  serviceConvenienceRating Int
+  overallScore             Decimal         @db.Decimal(3, 2)
+  tags                     String[]        @default([])
+  comment                  String?
+  createdAt                DateTime        @default(now())
+  updatedAt                DateTime        @updatedAt
+
+  @@index([supplierId, createdAt])
+  @@index([orderId])
+  @@index([adminUserId])
+}
+
+model BuyerBehaviorReview {
+  id                            String        @id @default(cuid())
+  buyerId                       String
+  buyer                         User          @relation("BuyerBehaviorReviewSubject", fields: [buyerId], references: [id])
+  orderId                       String?
+  order                         Order?        @relation(fields: [orderId], references: [id])
+  adminUserId                   String
+  adminUser                     User          @relation("BuyerBehaviorReviewAuthor", fields: [adminUserId], references: [id])
+  paymentPromptnessRating       Int
+  orderCommitmentRating         Int
+  siteCoordinationRating        Int
+  documentationComplianceRating Int
+  overallScore                  Decimal       @db.Decimal(3, 2)
+  riskTier                      BuyerRiskTier @default(STANDARD)
+  recommendedCreditDays         Int?
+  recommendedTerms              String?
+  tags                          String[]      @default([])
+  notes                         String?
+  createdAt                     DateTime      @default(now())
+  updatedAt                     DateTime      @updatedAt
+
+  @@index([buyerId, createdAt])
+  @@index([orderId])
+  @@index([adminUserId])
 }
 
 enum PurchaseOrderStatus {

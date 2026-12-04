@@ -216,7 +216,9 @@ export function isAllowedAdminProxyRoute(slug: string, method: string): boolean 
 
   // 18. Vendors & Buyers
   if (m === 'GET' && (slug === 'admin/vendors' || /^admin\/vendors\/[a-zA-Z0-9_-]+$/.test(slug))) return true;
-  if (m === 'GET' && slug === 'admin/buyers') return true;
+  if (m === 'POST' && /^admin\/vendors\/[a-zA-Z0-9_-]+\/reviews$/.test(slug)) return true;
+  if (m === 'GET' && (slug === 'admin/buyers' || /^admin\/buyers\/[a-zA-Z0-9_-]+$/.test(slug))) return true;
+  if (m === 'POST' && /^admin\/buyers\/[a-zA-Z0-9_-]+\/reviews$/.test(slug)) return true;
   if (m === 'PATCH' && /^admin\/buyers\/[a-zA-Z0-9_-]+\/credit-terms$/.test(slug)) return true;
 
   // 19. WhatsApp Alerts / Notifications

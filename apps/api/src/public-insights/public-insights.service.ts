@@ -1,14 +1,13 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
-import { ProductInterestEventType } from "@matsrc/db";
+import {
+  getConsolidatedSupplierRating,
+  ProductInterestEventType,
+  type ConsolidatedSupplierRating,
+} from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { RecordInterestEventDto } from "./dto/record-interest-event.dto";
 
-type RatingsSummaryResponse = {
-  avgDeliveryRating: number | null;
-  avgQualityRating: number | null;
-  totalRatings: number;
-  insufficientData: boolean;
-};
+type RatingsSummaryResponse = ConsolidatedSupplierRating;
 
 @Injectable()
 export class PublicInsightsService {
@@ -26,22 +25,7 @@ export class PublicInsightsService {
       return cached.value;
     }
 
-    const aggregate = await this.prisma.supplierRating.aggregate({
-      where: { supplierId },
-      _count: { _all: true },
-      _avg: {
-        deliveryRating: true,
-        qualityRating: true,
-      },
-    });
-
-    const totalRatings = aggregate._count._all;
-    const response: RatingsSummaryResponse = {
-      avgDeliveryRating: aggregate._avg.deliveryRating ? Number(aggregate._avg.deliveryRating.toFixed(1)) : null,
-      avgQualityRating: aggregate._avg.qualityRating ? Number(aggregate._avg.qualityRating.toFixed(1)) : null,
-      totalRatings,
-      insufficientData: totalRatings < 5,
-    };
+    const response = await getConsolidatedSupplierRating(this.prisma as any, supplierId);
 
     this.ratingsSummaryCache.set(supplierId, {
       expiresAt: Date.now() + PublicInsightsService.RATINGS_SUMMARY_TTL_MS,

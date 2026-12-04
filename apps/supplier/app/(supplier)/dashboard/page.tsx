@@ -8,12 +8,14 @@ import { DashboardQueueSwitcher } from "@/components/supplier/DashboardQueueSwit
 import { AggregationPoolsWidget } from "@/components/supplier/AggregationPoolsWidget";
 import { DistrictPricingWidget } from "@/components/supplier/DistrictPricingWidget";
 import { MarketIntelligenceSummaryWidget } from "@/components/supplier/MarketIntelligenceSummaryWidget";
+import { SupplierRatingsPanel } from "@/components/supplier/SupplierRatingsPanel";
 import {
   getSupplierDashboardData,
   getMarketScrollerData,
   getSupplierListings,
   getSupplierAggregationPools,
   getSupplierDistrictPricing,
+  getSupplierRatingsSummaryData,
 } from "@/lib/supplier-data";
 import { getMarketIntelligenceSummary } from "@/lib/market-intelligence-data";
 
@@ -27,6 +29,7 @@ export default async function SupplierDashboardPage() {
     aggregationPools,
     districtPricingRows,
     marketIntelligenceSummary,
+    ratingsSummary,
   ] = await Promise.all([
     getSupplierDashboardData(session.user.email),
     getMarketScrollerData(session.user.email),
@@ -34,6 +37,7 @@ export default async function SupplierDashboardPage() {
     getSupplierAggregationPools(session.user.email),
     getSupplierDistrictPricing(session.user.email),
     getMarketIntelligenceSummary(session.user.email),
+    getSupplierRatingsSummaryData(session.user.email),
   ]);
 
   return (
@@ -41,6 +45,8 @@ export default async function SupplierDashboardPage() {
       <MarketScroller initialItems={scrollerItems} />
 
       <DashboardQueueSwitcher kpis={kpis} orders={orders} listings={listings} pendingEnquiries={pendingEnquiries} />
+
+      <SupplierRatingsPanel data={ratingsSummary} />
 
       <AggregationPoolsWidget pools={aggregationPools} />
 

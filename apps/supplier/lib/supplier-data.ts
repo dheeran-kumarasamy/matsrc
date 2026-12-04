@@ -23,6 +23,8 @@ import {
   GENERIC_ORDER_CLOSURE_REASON,
   closeCompetingSuppliersForOrder,
   sanitizeOrderTrackingNote,
+  getConsolidatedSupplierRating,
+  type ConsolidatedSupplierRating,
 } from "@matsrc/db";
 import { formatCurrency, formatProductPrice } from "./currency";
 import { waitUntil } from "@vercel/functions";
@@ -3466,6 +3468,87 @@ async function createEnquiryLineQuotesForSupplier(
 
   const latest = created[created.length - 1];
   return { id: latest?.id ?? enquiryId, rfqId: enquiryId, price: latest?.unitPrice?.toString() ?? "0" };
+}
+
+export type SupplierRecentFeedbackItem = {
+  id: string;
+  source: "BUYER" | "ADMIN";
+  overallScore: number;
+  deliveryRating: number;
+  qualityRating: number;
+  serviceConvenienceRating: number | null;
+  tags: string[];
+  comment: string | null;
+  createdAt: string;
+};
+
+export type SupplierRatingsSummaryData = {
+  consolidatedRating: ConsolidatedSupplierRating;
+  recentFeedback: SupplierRecentFeedbackItem[];
+};
+
+export async function getSupplierRatingsSummaryData(email: string): Promise<SupplierRatingsSummaryData> {
+  const { supplierProfile } = await ensureSupplierContext(email);
+
+  const [consolidatedRating, adminReviews, buyerRatings] = await Promise.all([
+    getConsolidatedSupplierRating(prisma as any, supplierProfile.id),
+    prisma.adminSupplierReview.findMany({
+      where: { supplierId: supplierProfile.id },
+      select: {
+        id: true,
+        deliveryServiceRating: true,
+        productQualityRating: true,
+        serviceConvenienceRating: true,
+        overallScore: true,
+        tags: true,
+        comment: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: "desc" },
+      take: 5,
+    }),
+    prisma.supplierRating.findMany({
+      where: { supplierId: supplierProfile.id },
+      select: {
+        id: true,
+        deliveryRating: true,
+        qualityRating: true,
+        comment: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: "desc" },
+      take: 5,
+    }),
+  ]);
+
+  const recentFeedback: SupplierRecentFeedbackItem[] = [
+    ...adminReviews.map((review) => ({
+      id: `admin-${review.id}`,
+      source: "ADMIN" as const,
+      overallScore: Number(review.overallScore),
+      deliveryRating: review.deliveryServiceRating,
+      qualityRating: review.productQualityRating,
+      serviceConvenienceRating: review.serviceConvenienceRating,
+      tags: Array.isArray(review.tags) ? review.tags : [],
+      comment: review.comment,
+      createdAt: review.createdAt.toISOString(),
+    })),
+    ...buyerRatings.map((rating) => ({
+      id: `buyer-${rating.id}`,
+      source: "BUYER" as const,
+      overallScore: Number(((rating.deliveryRating + rating.qualityRating) / 2).toFixed(1)),
+      deliveryRating: rating.deliveryRating,
+      qualityRating: rating.qualityRating,
+      serviceConvenienceRating: null,
+      tags: [],
+      comment: rating.comment,
+      createdAt: rating.createdAt.toISOString(),
+    })),
+  ]
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, 6);
+
+  return { consolidatedRating, recentFeedback };
 }
 
 export async function getSupplierProfileData(email: string) {

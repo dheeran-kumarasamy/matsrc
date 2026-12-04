@@ -13,6 +13,8 @@ type Props = {
 type RatingsSummary = {
   avgDeliveryRating: number | null;
   avgQualityRating: number | null;
+  avgServiceConvenienceRating?: number | null;
+  overallRating?: number | null;
   totalRatings: number;
   insufficientData: boolean;
 };
@@ -68,7 +70,23 @@ export default function SupplierSocialProof({
       return "New supplier - not enough ratings yet";
     }
 
-    return `⭐ ${ratings.avgDeliveryRating?.toFixed(1) ?? "-"} delivery · ⭐ ${ratings.avgQualityRating?.toFixed(1) ?? "-"} product quality (from ${ratings.totalRatings} ratings)`;
+    const parts = [
+      `⭐ ${ratings.avgDeliveryRating?.toFixed(1) ?? "-"} delivery`,
+      `⭐ ${ratings.avgQualityRating?.toFixed(1) ?? "-"} product quality`,
+    ];
+    if (
+      ratings.avgServiceConvenienceRating !== null &&
+      ratings.avgServiceConvenienceRating !== undefined
+    ) {
+      parts.push(`⭐ ${ratings.avgServiceConvenienceRating.toFixed(1)} service`);
+    }
+
+    const prefix =
+      ratings.overallRating !== null && ratings.overallRating !== undefined
+        ? `★ ${ratings.overallRating.toFixed(1)} overall · `
+        : "";
+
+    return `${prefix}${parts.join(" · ")} (from ${ratings.totalRatings} ratings)`;
   }, [ratings]);
 
   const showAnchoring = Boolean(anchoring && anchoring.lockedPercent !== null);

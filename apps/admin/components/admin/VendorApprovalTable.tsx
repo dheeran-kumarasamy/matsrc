@@ -5,12 +5,15 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { adminApiPatch } from "@/lib/api-client";
 
+import type { ConsolidatedVendorRating } from "./AdminVendorReviewPanel";
+
 type Vendor = {
   id: string;
   company: string;
   category: string;
   city: string;
   risk: "LOW" | "MEDIUM" | "HIGH";
+  consolidatedRating?: ConsolidatedVendorRating | null;
 };
 
 const riskStyle: Record<Vendor["risk"], string> = {
@@ -43,6 +46,7 @@ export function VendorApprovalTable({ vendors }: { vendors: Vendor[] }) {
           <thead className="bg-slate-50 text-left text-slate-500">
             <tr>
               <th className="px-4 py-3 font-semibold">Vendor</th>
+              <th className="px-4 py-3 font-semibold">Consolidated Rating</th>
               <th className="px-4 py-3 font-semibold">Category</th>
               <th className="px-4 py-3 font-semibold">City</th>
               <th className="px-4 py-3 font-semibold">Risk</th>
@@ -50,9 +54,35 @@ export function VendorApprovalTable({ vendors }: { vendors: Vendor[] }) {
             </tr>
           </thead>
           <tbody>
-            {vendors.map((vendor) => (
+            {vendors.map((vendor) => {
+              const rating = vendor.consolidatedRating;
+              const hasScore =
+                rating !== null &&
+                rating !== undefined &&
+                rating.overallRating !== null &&
+                rating.totalRatings > 0;
+
+              return (
               <tr key={vendor.id} className="border-t border-slate-100">
-                <td className="px-4 py-3 font-semibold text-slate-800">{vendor.company}</td>
+                <td className="px-4 py-3 font-semibold text-slate-800">
+                  <Link href={`/vendors/${vendor.id}`} className="hover:underline">
+                    {vendor.company}
+                  </Link>
+                </td>
+                <td className="px-4 py-3">
+                  {hasScore ? (
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold text-amber-600">
+                        ★ {rating.overallRating!.toFixed(1)}
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        ({rating.totalRatings} {rating.totalRatings === 1 ? "review" : "reviews"})
+                      </span>
+                    </div>
+                  ) : (
+                    <span className="text-xs font-medium text-slate-400">Unrated</span>
+                  )}
+                </td>
                 <td className="px-4 py-3 text-slate-700">{vendor.category}</td>
                 <td className="px-4 py-3 text-slate-700">{vendor.city}</td>
                 <td className="px-4 py-3">
@@ -80,7 +110,8 @@ export function VendorApprovalTable({ vendors }: { vendors: Vendor[] }) {
                   </div>
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>

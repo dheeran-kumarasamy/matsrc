@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
-import { OrderStatus } from "@matsrc/db";
+import { getConsolidatedSupplierRating, OrderStatus } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { SupplierContextService } from "src/supplier/supplier-context.service";
 
@@ -56,9 +56,12 @@ export class SupplierReportsService {
       qtyByProduct.set(item.productId, existing);
     }
 
-    const confirmedPOs = await this.prisma.purchaseOrder.count({
-      where: { supplierId: supplierProfile.id, createdAt: { gte: since } },
-    });
+    const [confirmedPOs, consolidatedRating] = await Promise.all([
+      this.prisma.purchaseOrder.count({
+        where: { supplierId: supplierProfile.id, createdAt: { gte: since } },
+      }),
+      getConsolidatedSupplierRating(this.prisma as any, supplierProfile.id),
+    ]);
     confirmed = confirmedPOs;
 
     const topProduct = [...qtyByProduct.values()].sort((a, b) => b.qty - a.qty)[0] ?? null;
@@ -72,6 +75,7 @@ export class SupplierReportsService {
       ordersDelivered: delivered,
       totalTransactionValue,
       topProductByVolume: topProduct ? { name: topProduct.name, quantity: topProduct.qty } : null,
+      consolidatedRating,
       pdfDownloadUrl: this.buildPdfLink("summary"),
     };
   }

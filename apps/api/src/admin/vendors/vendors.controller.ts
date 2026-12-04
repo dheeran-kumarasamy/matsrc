@@ -1,10 +1,11 @@
-import { Body, Controller, Get, Param, Patch, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Param, Patch, Post, UseGuards } from "@nestjs/common";
 import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
 import { CurrentUser } from "src/auth/current-user.decorator";
 import { VendorsService } from "./vendors.service";
 import { UpdateVendorKycDto } from "./dto/update-vendor-kyc.dto";
+import { CreateAdminSupplierReviewDto } from "./dto/create-admin-supplier-review.dto";
 
 @Controller("admin/vendors")
 @UseGuards(OptionalJwtAuthGuard, RoleGuard)
@@ -25,5 +26,10 @@ export class VendorsController {
   @Patch(":id/kyc")
   updateKyc(@Param("id") id: string, @Body() dto: UpdateVendorKycDto, @CurrentUser() user: any) {
     return this.vendorsService.updateKyc(id, dto.status, user.userId, dto.note);
+  }
+
+  @Post(":id/reviews")
+  createReview(@Param("id") id: string, @Body() dto: CreateAdminSupplierReviewDto, @CurrentUser() user: any) {
+    return this.vendorsService.createReview(id, dto, user);
   }
 }

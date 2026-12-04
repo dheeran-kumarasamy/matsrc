@@ -6,10 +6,10 @@ import { PublicInsightsService } from "./public-insights.service";
 function buildPrisma(overrides: Partial<any> = {}) {
   return {
     supplierRating: {
-      aggregate: vi.fn().mockResolvedValue({
-        _count: { _all: 0 },
-        _avg: { deliveryRating: null, qualityRating: null },
-      }),
+      findMany: vi.fn().mockResolvedValue([]),
+    },
+    adminSupplierReview: {
+      findMany: vi.fn().mockResolvedValue([]),
     },
     product: {
       findUnique: vi.fn().mockResolvedValue({ id: "listing-1" }),
@@ -27,10 +27,14 @@ describe("PublicInsightsService.getSupplierRatingsSummary", () => {
   it("flags insufficientData when totalRatings is below 5", async () => {
     const prisma = buildPrisma({
       supplierRating: {
-        aggregate: vi.fn().mockResolvedValue({
-          _count: { _all: 3 },
-          _avg: { deliveryRating: 4.3333, qualityRating: 4.0 },
-        }),
+        findMany: vi.fn().mockResolvedValue([
+          { supplierId: "sup-1", deliveryRating: 5, qualityRating: 4 },
+          { supplierId: "sup-1", deliveryRating: 4, qualityRating: 4 },
+          { supplierId: "sup-1", deliveryRating: 4, qualityRating: 4 },
+        ]),
+      },
+      adminSupplierReview: {
+        findMany: vi.fn().mockResolvedValue([]),
       },
     });
 
@@ -41,38 +45,68 @@ describe("PublicInsightsService.getSupplierRatingsSummary", () => {
     expect(result.insufficientData).toBe(true);
     expect(result.avgDeliveryRating).toBe(4.3);
     expect(result.avgQualityRating).toBe(4.0);
+    expect(result.overallRating).toBe(4.2);
   });
 
-  it("returns insufficientData false and rounds averages when totalRatings >= 5", async () => {
+  it("consolidates buyer and admin reviews and rounds averages when totalRatings >= 5", async () => {
     const prisma = buildPrisma({
       supplierRating: {
-        aggregate: vi.fn().mockResolvedValue({
-          _count: { _all: 12 },
-          _avg: { deliveryRating: 4.567, qualityRating: 3.849 },
-        }),
+        findMany: vi.fn().mockResolvedValue([
+          { supplierId: "sup-2", deliveryRating: 5, qualityRating: 4 },
+          { supplierId: "sup-2", deliveryRating: 4, qualityRating: 4 },
+          { supplierId: "sup-2", deliveryRating: 5, qualityRating: 3 },
+        ]),
+      },
+      adminSupplierReview: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            supplierId: "sup-2",
+            deliveryServiceRating: 5,
+            productQualityRating: 4,
+            serviceConvenienceRating: 5,
+          },
+          {
+            supplierId: "sup-2",
+            deliveryServiceRating: 4,
+            productQualityRating: 4,
+            serviceConvenienceRating: 4,
+          },
+        ]),
       },
     });
 
     const service = new PublicInsightsService(prisma as any);
     const result = await service.getSupplierRatingsSummary("sup-2");
 
+    expect(result.totalRatings).toBe(5);
     expect(result.insufficientData).toBe(false);
     expect(result.avgDeliveryRating).toBe(4.6);
     expect(result.avgQualityRating).toBe(3.8);
+    expect(result.avgServiceConvenienceRating).toBe(4.5);
+    expect(result.buyer.count).toBe(3);
+    expect(result.admin.count).toBe(2);
   });
 
   it("caches the summary for subsequent calls within the TTL window", async () => {
-    const aggregate = vi.fn().mockResolvedValue({
-      _count: { _all: 10 },
-      _avg: { deliveryRating: 4, qualityRating: 4 },
+    const findManyBuyer = vi.fn().mockResolvedValue([
+      { supplierId: "sup-3", deliveryRating: 4, qualityRating: 4 },
+      { supplierId: "sup-3", deliveryRating: 4, qualityRating: 4 },
+      { supplierId: "sup-3", deliveryRating: 4, qualityRating: 4 },
+      { supplierId: "sup-3", deliveryRating: 4, qualityRating: 4 },
+      { supplierId: "sup-3", deliveryRating: 4, qualityRating: 4 },
+    ]);
+    const findManyAdmin = vi.fn().mockResolvedValue([]);
+    const prisma = buildPrisma({
+      supplierRating: { findMany: findManyBuyer },
+      adminSupplierReview: { findMany: findManyAdmin },
     });
-    const prisma = buildPrisma({ supplierRating: { aggregate } });
 
     const service = new PublicInsightsService(prisma as any);
     await service.getSupplierRatingsSummary("sup-3");
     await service.getSupplierRatingsSummary("sup-3");
 
-    expect(aggregate).toHaveBeenCalledTimes(1);
+    expect(findManyBuyer).toHaveBeenCalledTimes(1);
+    expect(findManyAdmin).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -209,7 +243,8 @@ describe("PublicInsightsService interest-event lifecycle (integration-style)", (
 
     const prisma = {
       product: { findUnique: vi.fn().mockResolvedValue({ id: "listing-1" }) },
-      supplierRating: { aggregate: vi.fn() },
+      supplierRating: { findMany: vi.fn().mockResolvedValue([]) },
+      adminSupplierReview: { findMany: vi.fn().mockResolvedValue([]) },
       productInterestEvent: {
         findFirst: vi.fn(async ({ where }: any) => {
           return (

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getConsolidatedSupplierRatings } from "@matsrc/db";
 import { prisma, getOrCreateBuilder, getUserCtx } from "@/lib/builder-db";
 import { getSupplierListings, type SupplierListing } from "@/lib/listings";
 import { createOrdersFromCart } from "@/lib/order-checkout";
@@ -137,9 +138,9 @@ export async function POST(request: Request) {
     const listings = await getSupplierListings();
     const matchable = listings.map(toMatchableListing);
 
-    // Build a rating lookup (avg of deliveryRating + qualityRating per
-    // supplier) used by the matcher's tie-break rule. Computed once up front
-    // for all suppliers referenced by the fetched listings.
+    // Build a consolidated rating lookup (buyer delivery/quality + admin reviews)
+    // used by the matcher's tie-break rule. Computed once up front for all
+    // suppliers referenced by the fetched listings.
     const supplierIds = Array.from(
       new Set(
         matchable
@@ -148,19 +149,13 @@ export async function POST(request: Request) {
       )
     );
 
-    const ratingAggregates = supplierIds.length
-      ? await prisma.supplierRating.groupBy({
-          by: ["supplierId"],
-          where: { supplierId: { in: supplierIds } },
-          _avg: { deliveryRating: true, qualityRating: true },
-        })
-      : [];
+    const consolidatedRatings = await getConsolidatedSupplierRatings(prisma as any, supplierIds);
 
     const ratingLookupMap = new Map<string, number>();
-    for (const row of ratingAggregates) {
-      const delivery = row._avg.deliveryRating ?? 0;
-      const quality = row._avg.qualityRating ?? 0;
-      ratingLookupMap.set(row.supplierId, (delivery + quality) / 2);
+    for (const [supplierId, summary] of consolidatedRatings.entries()) {
+      if (summary.overallRating !== null) {
+        ratingLookupMap.set(supplierId, summary.overallRating);
+      }
     }
 
     const getSupplierRating: SupplierRatingLookup = (supplierId) => ratingLookupMap.get(supplierId) ?? null;

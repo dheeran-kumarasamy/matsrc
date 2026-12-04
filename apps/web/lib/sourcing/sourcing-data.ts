@@ -10,6 +10,7 @@
 //   - PricePoint.freight for real freight observations
 //   - Brand + PricingDistrict master data to keep extraction grounded
 
+import { computeConsolidatedSupplierRating } from "@matsrc/db";
 import { prisma } from "@/lib/builder-db";
 import { getSupplierDisplayName } from "@/lib/supplier-display";
 
@@ -81,24 +82,56 @@ export async function loadGeographyIndex(): Promise<GeographyIndex> {
 }
 
 /**
- * Mean SupplierRating (delivery + quality) per supplier, 0-5.
+ * Mean consolidated supplier score (buyer delivery/quality + admin service reviews), 0-5.
  *
  * Suppliers with no ratings are simply absent from the map — the caller maps
  * that to null, never to a default score.
  */
 export async function loadSupplierRatings(): Promise<Map<string, number>> {
-  const grouped = await prisma.supplierRating.groupBy({
-    by: ["supplierId"],
-    _avg: { deliveryRating: true, qualityRating: true },
-  });
+  const [buyerRows, adminRows] = await Promise.all([
+    prisma.supplierRating.findMany({
+      select: { supplierId: true, deliveryRating: true, qualityRating: true },
+    }),
+    prisma.adminSupplierReview.findMany({
+      select: {
+        supplierId: true,
+        deliveryServiceRating: true,
+        productQualityRating: true,
+        serviceConvenienceRating: true,
+      },
+    }),
+  ]);
+
+  const bySupplier = new Map<
+    string,
+    {
+      buyerRatings: Array<{ deliveryRating: number; qualityRating: number }>;
+      adminReviews: Array<{
+        deliveryServiceRating: number;
+        productQualityRating: number;
+        serviceConvenienceRating: number;
+      }>;
+    }
+  >();
+
+  for (const row of buyerRows) {
+    const entry = bySupplier.get(row.supplierId) ?? { buyerRatings: [], adminReviews: [] };
+    entry.buyerRatings.push(row);
+    bySupplier.set(row.supplierId, entry);
+  }
+
+  for (const row of adminRows) {
+    const entry = bySupplier.get(row.supplierId) ?? { buyerRatings: [], adminReviews: [] };
+    entry.adminReviews.push(row);
+    bySupplier.set(row.supplierId, entry);
+  }
 
   const ratings = new Map<string, number>();
-  for (const row of grouped) {
-    const values = [row._avg.deliveryRating, row._avg.qualityRating].filter(
-      (value): value is number => typeof value === "number" && Number.isFinite(value)
-    );
-    if (values.length === 0) continue;
-    ratings.set(row.supplierId, values.reduce((sum, value) => sum + value, 0) / values.length);
+  for (const [supplierId, entry] of bySupplier.entries()) {
+    const consolidated = computeConsolidatedSupplierRating(entry);
+    if (consolidated.overallRating !== null) {
+      ratings.set(supplierId, consolidated.overallRating);
+    }
   }
 
   return ratings;

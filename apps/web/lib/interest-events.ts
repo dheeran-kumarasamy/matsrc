@@ -44,6 +44,8 @@ export async function getSupplierRatingsSummary(supplierId: string) {
   return response.json() as Promise<{
     avgDeliveryRating: number | null;
     avgQualityRating: number | null;
+    avgServiceConvenienceRating?: number | null;
+    overallRating?: number | null;
     totalRatings: number;
     insufficientData: boolean;
   }>;

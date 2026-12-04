@@ -176,6 +176,10 @@ export * from "./lib/competing-supplier-closure";
 // suffixes from quotation confirmation/switch notes across all portals.
 export * from "./lib/order-tracking-note";
 
+// Consolidated Supplier Ratings & Buyer Behavior Repository — shared aggregation
+// across Buyer ratings, Admin supplier reviews, and Admin contractor reviews.
+export * from "./lib/ratings-summary";
+
 import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };

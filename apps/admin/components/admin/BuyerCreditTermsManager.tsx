@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { adminApiPatch } from "@/lib/api-client";
+import { RISK_TIER_BADGE, type BuyerBehaviorSummaryData } from "./BuyerBehaviorRepository";
 
 export type BuyerRow = {
   id: string;
@@ -16,6 +18,7 @@ export type BuyerRow = {
   billingState: string | null;
   billingPincode: string | null;
   paymentDueDays: number;
+  behaviorSummary?: BuyerBehaviorSummaryData | null;
 };
 
 export function BuyerCreditTermsManager({ buyers: initialBuyers }: { buyers: BuyerRow[] }) {
@@ -96,8 +99,9 @@ export function BuyerCreditTermsManager({ buyers: initialBuyers }: { buyers: Buy
             <tr>
               <th className="px-4 py-3 font-semibold">Buyer / Company</th>
               <th className="px-4 py-3 font-semibold">Contact</th>
-              <th className="px-4 py-3 font-semibold">GSTIN</th>
-              <th className="px-4 py-3 font-semibold">Billing Location</th>
+              <th className="px-4 py-3 font-semibold">GSTIN & Location</th>
+              <th className="px-4 py-3 font-semibold">Risk & Behavior</th>
+              <th className="px-4 py-3 font-semibold">Orders / On-time</th>
               <th className="px-4 py-3 font-semibold">Default Due Terms</th>
               <th className="px-4 py-3 text-right font-semibold">Actions</th>
             </tr>
@@ -105,28 +109,67 @@ export function BuyerCreditTermsManager({ buyers: initialBuyers }: { buyers: Buy
           <tbody className="divide-y divide-slate-200 text-slate-700">
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                   No buyers found matching your search.
                 </td>
               </tr>
             ) : (
               filtered.map((b) => {
                 const isEditing = editingId === b.id;
+                const reviews = b.behaviorSummary?.reviews;
+                const telemetry = b.behaviorSummary?.telemetry;
+                const riskTier = reviews?.latestRiskTier;
+                const onTimeText =
+                  telemetry?.onTimePaymentRate !== null && telemetry?.onTimePaymentRate !== undefined
+                    ? `${Math.round(telemetry.onTimePaymentRate)}% on-time`
+                    : "— on-time";
+
                 return (
                   <tr key={b.id} className="hover:bg-slate-50/50">
                     <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-900">{b.legalName || b.name || "Unnamed Buyer"}</div>
+                      <Link
+                        href={`/buyers/${b.id}`}
+                        className="font-semibold text-slate-900 hover:underline"
+                      >
+                        {b.legalName || b.name || "Unnamed Buyer"}
+                      </Link>
                       {b.tradeName ? <div className="text-[11px] text-slate-500">{b.tradeName}</div> : null}
                     </td>
                     <td className="px-4 py-3">
                       <div>{b.email || "—"}</div>
                       <div className="text-[11px] text-slate-500">{b.phone || ""}</div>
                     </td>
-                    <td className="px-4 py-3 font-mono font-medium text-slate-800">
-                      {b.gstin || "URP"}
+                    <td className="px-4 py-3">
+                      <div className="font-mono font-medium text-slate-800">{b.gstin || "URP"}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {b.billingCity && b.billingState ? `${b.billingCity}, ${b.billingState}` : "—"}
+                      </div>
                     </td>
-                    <td className="px-4 py-3 text-slate-600">
-                      {b.billingCity && b.billingState ? `${b.billingCity}, ${b.billingState}` : "—"}
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {riskTier ? (
+                          <span
+                            className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${RISK_TIER_BADGE[riskTier]}`}
+                          >
+                            {riskTier}
+                          </span>
+                        ) : (
+                          <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
+                            UNRATED
+                          </span>
+                        )}
+                        {reviews?.overallScore !== null && reviews?.overallScore !== undefined ? (
+                          <span className="font-bold text-amber-600">
+                            ★ {reviews.overallScore.toFixed(1)} ({reviews.count})
+                          </span>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-slate-800">
+                        {telemetry?.deliveredOrders ?? 0} / {telemetry?.totalOrders ?? 0} delivered
+                      </div>
+                      <div className="text-[11px] text-slate-500">{onTimeText}</div>
                     </td>
                     <td className="px-4 py-3">
                       {isEditing ? (
@@ -170,12 +213,20 @@ export function BuyerCreditTermsManager({ buyers: initialBuyers }: { buyers: Buy
                           </button>
                         </div>
                       ) : (
-                        <button
-                          onClick={() => startEdit(b)}
-                          className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                        >
-                          Edit Terms
-                        </button>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Link
+                            href={`/buyers/${b.id}`}
+                            className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            Profile & Reviews
+                          </Link>
+                          <button
+                            onClick={() => startEdit(b)}
+                            className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            Edit Terms
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>

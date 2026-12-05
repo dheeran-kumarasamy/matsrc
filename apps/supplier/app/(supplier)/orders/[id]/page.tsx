@@ -202,11 +202,14 @@ export default async function SupplierOrderDetailPage({ params }: Props) {
         </div>
 
         {/* Supplier Invoice Upload / Admin Verification workflow: shown
-            once the order has moved past the quotation stage (PLACED), so
-            the supplier can upload their own invoice for Admin review.
-            Uploading here never itself generates the BuildOhub buyer
-            invoice — only an Admin's explicit confirmation does that. */}
-        {!order.isClosedToSupplier && order.status !== "PLACED" ? <SupplierInvoiceUpload orderId={order.id} /> : null}
+            once the order has moved past the quotation stage (PLACED) and
+            has not been CANCELLED, so the supplier can upload their own
+            invoice for Admin review. Uploading here never itself generates
+            the BuildOhub buyer invoice — only an Admin's explicit
+            confirmation does that. */}
+        {!order.isClosedToSupplier && order.status !== "PLACED" && order.status !== "CANCELLED" ? (
+          <SupplierInvoiceUpload orderId={order.id} />
+        ) : null}
       </section>
 
       {order.isClosedToSupplier ? (

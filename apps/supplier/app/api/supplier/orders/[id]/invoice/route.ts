@@ -88,10 +88,17 @@ export async function POST(request: Request, { params }: { params: { id: string 
 
     const order = await prisma.order.findFirst({
       where: { id: params.id, items: { some: { supplierId: supplierProfile.id } } },
-      select: { id: true },
+      select: { id: true, status: true },
     });
     if (!order) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    }
+
+    if (order.status === "CANCELLED") {
+      return NextResponse.json(
+        { error: "Invoices cannot be uploaded for a cancelled order" },
+        { status: 400 }
+      );
     }
 
     const existing = await prisma.supplierInvoice.findUnique({

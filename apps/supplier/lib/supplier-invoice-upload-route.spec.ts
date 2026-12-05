@@ -92,6 +92,22 @@ describe("GET /api/supplier/orders/[id]/invoice", () => {
 });
 
 describe("POST /api/supplier/orders/[id]/invoice", () => {
+  it("rejects an upload when the order is CANCELLED", async () => {
+    orderFindFirst.mockResolvedValue({ id: "order-1", status: "CANCELLED" });
+    const { POST } = await import("@/app/api/supplier/orders/[id]/invoice/route");
+    const req = makeUploadRequest("https://supplier.example.com/api/supplier/orders/order-1/invoice", {
+      name: "invoice.pdf",
+      type: "application/pdf",
+      bytes: PDF_BYTES,
+    });
+    const res = await POST(req, { params: { id: "order-1" } });
+    expect(res.status).toBe(400);
+    const data = await res.json();
+    expect(data.error).toContain("cancelled order");
+    expect(supplierInvoiceFindUnique).not.toHaveBeenCalled();
+    expect(supplierInvoiceUpsert).not.toHaveBeenCalled();
+  });
+
   it("rejects an upload when the existing invoice is already CONFIRMED", async () => {
     supplierInvoiceFindUnique.mockResolvedValue({ id: "si-1", status: "CONFIRMED" });
     const { POST } = await import("@/app/api/supplier/orders/[id]/invoice/route");

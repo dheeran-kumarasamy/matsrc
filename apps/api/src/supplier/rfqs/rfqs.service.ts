@@ -382,7 +382,6 @@ export class RfqsService {
         .sendRfqQuoteReceived({
           userId: enquiry.userId,
           enquiryId,
-          supplierName: bestPriceResult.selectedSupplierName,
           bestPriceTotal: bestPriceResult.bestPriceTotal?.toString(),
         })
         .catch((error) => {

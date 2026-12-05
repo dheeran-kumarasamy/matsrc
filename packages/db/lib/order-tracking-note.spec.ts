@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import { sanitizeOrderTrackingNote } from "./order-tracking-note";
 
 describe("sanitizeOrderTrackingNote", () => {
-  it("strips legacy (₹.../unit) suffixes from buyer quotation confirmation notes", () => {
+  it("strips legacy (₹.../unit) suffixes and scrubs supplier names from buyer quotation notes", () => {
     expect(sanitizeOrderTrackingNote("Buyer confirmed quotation from Pioneer Steel (₹78500/unit)")).toBe(
-      "Buyer confirmed quotation from Pioneer Steel"
+      "Buyer confirmed quotation"
     );
     expect(sanitizeOrderTrackingNote("Buyer switched quotation to Pioneer Steel (₹1,250.50/unit)")).toBe(
-      "Buyer switched quotation to Pioneer Steel"
+      "Buyer switched quotation"
     );
     expect(sanitizeOrderTrackingNote("Buyer confirmed quotation for Vizag Steel 12mm TMT Bar Fe 550D (₹64570/unit)")).toBe(
       "Buyer confirmed quotation for Vizag Steel 12mm TMT Bar Fe 550D"

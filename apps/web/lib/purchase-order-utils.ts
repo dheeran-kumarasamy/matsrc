@@ -1,4 +1,10 @@
-import { OrderStatus, PurchaseOrderStatus, calculateLineGst } from "@matsrc/db";
+import {
+  OrderStatus,
+  PurchaseOrderStatus,
+  calculateLineGst,
+  createSupplierAnonymizer,
+  type SupplierAnonymizer,
+} from "@matsrc/db";
 
 export function toNumber(value: unknown): number {
   return value === null || value === undefined ? 0 : Number(value);
@@ -118,7 +124,7 @@ export function resolveBuyerPoDocumentNumber(po: { orderNumber?: string | null; 
   return po.orderNumber ?? po.poNumber;
 }
 
-export function serializePurchaseOrder(po: any) {
+export function serializePurchaseOrder(po: any, anonymizer: SupplierAnonymizer = createSupplierAnonymizer()) {
   return {
     id: po.id,
     poNumber: po.poNumber,
@@ -150,11 +156,11 @@ export function serializePurchaseOrder(po: any) {
     orderSiteId: po.order?.siteId ?? null,
     supplier: {
       id: po.supplier.id,
-      companyName: po.supplier.companyName,
-      gstin: po.supplier.gstin ?? null,
+      companyName: anonymizer.getLabel(po.supplier.companyName, po.supplier.id),
+      gstin: null,
       region: po.supplier.region ?? null,
-      email: po.supplier.user?.email ?? null,
-      phone: po.supplier.user?.phone ?? null,
+      email: null,
+      phone: null,
     },
     builder: {
       id: po.builder.id,
@@ -180,13 +186,13 @@ export function serializePurchaseOrder(po: any) {
     // `site` selected (see `purchaseOrderInclude` below).
     deliverTo: po.order?.site
       ? {
-          name: po.order.site.name,
-          addressLine: po.order.site.addressLine ?? null,
-          city: po.order.site.city ?? null,
-          state: po.order.site.state ?? null,
-          pincode: po.order.site.pincode ?? null,
-          gstin: po.order.site.gstin ?? null,
-        }
+        name: po.order.site.name,
+        addressLine: po.order.site.addressLine ?? null,
+        city: po.order.site.city ?? null,
+        state: po.order.site.state ?? null,
+        pincode: po.order.site.pincode ?? null,
+        gstin: po.order.site.gstin ?? null,
+      }
       : po.order?.deliveryAddress
         ? { name: null, addressLine: po.order.deliveryAddress, city: null, state: null, pincode: null, gstin: null }
         : null,

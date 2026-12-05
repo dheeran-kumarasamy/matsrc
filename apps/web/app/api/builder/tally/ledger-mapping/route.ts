@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { createSupplierAnonymizer } from "@matsrc/db";
 import { prisma, getOrCreateBuilder, getUserCtx } from "@/lib/builder-db";
 
 export const dynamic = "force-dynamic";
@@ -32,13 +33,16 @@ export async function GET(request: Request) {
       });
     }
 
-    // Also return the builder's suppliers (from order history) so the UI
-    // can render a per-supplier ledger-name mapping form.
+    // Also return the builder's suppliers (from order history) ordered
+    // deterministically by id (never by real companyName) and anonymized so
+    // the buyer can configure Tally party ledgers without ever seeing real
+    // supplier names.
     const suppliers = await prisma.supplierProfile.findMany({
       where: { orderItems: { some: { order: { userId: user.id } } } },
       select: { id: true, companyName: true },
-      orderBy: { companyName: "asc" },
+      orderBy: { id: "asc" },
     });
+    const anonymizer = createSupplierAnonymizer();
 
     return NextResponse.json({
       id: mapping.id,
@@ -49,7 +53,7 @@ export async function GET(request: Request) {
       igstLedger: mapping.igstLedger,
       roundOffLedger: mapping.roundOffLedger,
       supplierLedgerMap: mapping.supplierLedgerMap,
-      suppliers: suppliers.map((s) => ({ id: s.id, name: s.companyName })),
+      suppliers: suppliers.map((s, idx) => ({ id: s.id, name: anonymizer.getLabel(s.companyName, s.id, idx) })),
     });
   } catch (error) {
     console.error("Tally ledger mapping GET error:", error);

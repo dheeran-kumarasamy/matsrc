@@ -1,3 +1,5 @@
+import { ANONYMIZED_SUPPLIER_PATTERN, createSupplierAnonymizer, HIDE_SUPPLIER_NAMES } from "@matsrc/db";
+
 // Tally-compatible Purchase Voucher XML generation (India/GST context).
 // One <VOUCHER> per order/invoice. CGST+SGST is used for intra-state
 // purchases (builder site state == supplier state), IGST for inter-state.
@@ -123,12 +125,32 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+function buildSafeVoucherSupplierLabels(vouchers: TallyVoucherInput[]): Map<string, string> {
+  const anonymizer = createSupplierAnonymizer();
+  const labels = new Map<string, string>();
+  vouchers.forEach((voucher, idx) => {
+    if (labels.has(voucher.supplierId)) return;
+    const trimmed = (voucher.supplierName ?? "").trim();
+    if (!HIDE_SUPPLIER_NAMES) {
+      labels.set(voucher.supplierId, trimmed || "Supplier");
+      return;
+    }
+    if (ANONYMIZED_SUPPLIER_PATTERN.test(trimmed)) {
+      labels.set(voucher.supplierId, trimmed);
+      return;
+    }
+    labels.set(voucher.supplierId, anonymizer.getLabel(trimmed, voucher.supplierId, idx));
+  });
+  return labels;
+}
+
 // Validates that every order's supplier has a configured Tally party ledger
 // mapping. Returns blockers (unmapped suppliers) without generating any XML.
 export function validateVouchers(
   vouchers: TallyVoucherInput[],
   mapping: TallyLedgerMappingConfig
 ): TallyDryRunResult {
+  const safeLabels = buildSafeVoucherSupplierLabels(vouchers);
   const blockers: TallyValidationBlocker[] = [];
   let totalValue = 0;
   let confirmedCount = 0;
@@ -142,9 +164,10 @@ export function validateVouchers(
       confirmedCount += 1;
     }
     if (!mapping.supplierLedgerMap[voucher.supplierId]) {
+      const safeName = safeLabels.get(voucher.supplierId) ?? "Supplier 1";
       blockers.push({
         orderId: voucher.orderId,
-        reason: `No Tally party ledger mapped for supplier "${voucher.supplierName}". Configure it in Tally Settings before exporting.`,
+        reason: `No Tally party ledger mapped for supplier "${safeName}". Configure it in Tally Settings before exporting.`,
       });
     }
   }
@@ -165,7 +188,12 @@ export function buildTallyImportXml(
   vouchers: TallyVoucherInput[],
   mapping: TallyLedgerMappingConfig
 ): string {
-  const voucherXmls = vouchers.map((voucher) => buildSingleVoucherXml(voucher, mapping)).join("\n");
+  const safeLabels = buildSafeVoucherSupplierLabels(vouchers);
+  const voucherXmls = vouchers
+    .map((voucher) =>
+      buildSingleVoucherXml(voucher, mapping, safeLabels.get(voucher.supplierId) ?? "Supplier 1")
+    )
+    .join("\n");
 
   return `<ENVELOPE>
  <HEADER>
@@ -187,8 +215,12 @@ ${voucherXmls}
 </ENVELOPE>`;
 }
 
-function buildSingleVoucherXml(voucher: TallyVoucherInput, mapping: TallyLedgerMappingConfig): string {
-  const partyLedger = mapping.supplierLedgerMap[voucher.supplierId] ?? voucher.supplierName;
+function buildSingleVoucherXml(
+  voucher: TallyVoucherInput,
+  mapping: TallyLedgerMappingConfig,
+  fallbackPartyLedger: string
+): string {
+  const partyLedger = mapping.supplierLedgerMap[voucher.supplierId]?.trim() || fallbackPartyLedger;
   const intraState = isIntraState(voucher.supplierGstin, voucher.siteGstin);
   const voucherNumber = voucher.orderId.slice(0, 12);
   const date = formatTallyDate(voucher.orderDate);

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { PurchaseOrderStatus } from "@matsrc/db";
+import { PurchaseOrderStatus, createSupplierAnonymizer } from "@matsrc/db";
 import { prisma, getOrCreateBuilder, getUserCtx } from "@/lib/builder-db";
 import {
   serializePurchaseOrder,
@@ -33,7 +33,8 @@ export async function GET(request: Request) {
       orderBy: { createdAt: "desc" },
     });
 
-    return NextResponse.json(purchaseOrders.map(serializePurchaseOrder));
+    const anonymizer = createSupplierAnonymizer();
+    return NextResponse.json(purchaseOrders.map((po) => serializePurchaseOrder(po, anonymizer)));
   } catch (error) {
     console.error("Purchase orders GET error:", error);
     return NextResponse.json({ error: "Failed to fetch purchase orders" }, { status: 500 });

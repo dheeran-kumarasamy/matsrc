@@ -12,6 +12,7 @@
 // No new business logic here — this is a pure refactor/extraction of the
 // existing route handlers' bodies.
 
+import { createSupplierAnonymizer } from "@matsrc/db";
 import { prisma } from "@/lib/builder-db";
 import { getSupplierListings, parseListingPrice } from "@/lib/listings";
 import { shouldShowSupplierNames } from "@/lib/report-flags";
@@ -254,6 +255,7 @@ export async function getLiveMarketPriceRows(builderId: string): Promise<LiveMar
   const supplierNameById = new Map(suppliers.map((s) => [s.id, s.companyName]));
 
   const showSupplierNames = shouldShowSupplierNames();
+  const anonymizer = createSupplierAnonymizer();
 
   const rows: LiveMarketPriceRow[] = [];
 
@@ -264,9 +266,13 @@ export async function getLiveMarketPriceRows(builderId: string): Promise<LiveMar
     if (matches.length === 0) continue;
 
     const allOffers = matches
-      .map((listing) => ({
+      .map((listing, idx) => ({
         supplierId: listing.supplierId,
-        supplierName: supplierNameById.get(listing.supplierId) ?? listing.supplierId,
+        supplierName: anonymizer.getLabel(
+          supplierNameById.get(listing.supplierId) ?? listing.supplierId,
+          listing.supplierId,
+          idx
+        ),
         price: parseListingPrice(listing.price),
       }))
       .sort((a, b) => a.price - b.price);

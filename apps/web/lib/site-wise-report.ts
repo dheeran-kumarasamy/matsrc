@@ -1,3 +1,4 @@
+import { createSupplierAnonymizer } from "@matsrc/db";
 import { prisma, formatCurrency, formatDate } from "@/lib/builder-db";
 import type {
   SiteWiseDetailRow,
@@ -53,36 +54,64 @@ export async function getSiteWiseReportData(
     where.product = { categoryId: filters.categoryId };
   }
 
-  const items = await prisma.orderItem.findMany({
-    where,
-    select: {
-      id: true,
-      quantity: true,
-      unitPrice: true,
-      taxRatePercent: true,
-      supplierId: true,
-      supplier: { select: { companyName: true } },
-      product: {
-        select: {
-          name: true,
-          unit: true,
-          categoryId: true,
-          category: { select: { id: true, name: true } },
+  const [items, sites, suppliers, categories] = await Promise.all([
+    prisma.orderItem.findMany({
+      where,
+      select: {
+        id: true,
+        quantity: true,
+        unitPrice: true,
+        taxRatePercent: true,
+        supplierId: true,
+        supplier: { select: { companyName: true } },
+        product: {
+          select: {
+            name: true,
+            unit: true,
+            categoryId: true,
+            category: { select: { id: true, name: true } },
+          },
+        },
+        order: {
+          select: {
+            id: true,
+            enquiryId: true,
+            status: true,
+            createdAt: true,
+            siteId: true,
+            site: { select: { id: true, name: true } },
+          },
         },
       },
-      order: {
-        select: {
-          id: true,
-          enquiryId: true,
-          status: true,
-          createdAt: true,
-          siteId: true,
-          site: { select: { id: true, name: true } },
-        },
-      },
-    },
-    orderBy: { order: { createdAt: "desc" } },
-  });
+      orderBy: { order: { createdAt: "desc" } },
+    }),
+    prisma.site.findMany({
+      where: { builderId },
+      select: { id: true, name: true, status: true },
+      orderBy: { name: "asc" },
+    }),
+    // Ordered deterministically by id (never by real companyName) so neither
+    // the dropdown order nor the "Supplier 1"/"Supplier 2" numbering hints at
+    // real supplier names.
+    prisma.supplierProfile.findMany({
+      where: { orderItems: { some: { order: { userId: builderId } } } },
+      select: { id: true, companyName: true },
+      orderBy: { id: "asc" },
+    }),
+    prisma.category.findMany({
+      where: { products: { some: { orderItems: { some: { order: { userId: builderId } } } } } },
+      select: { id: true, name: true },
+      orderBy: { name: "asc" },
+    }),
+  ]);
+
+  const anonymizer = createSupplierAnonymizer();
+  // Seed the anonymizer across the builder's full supplier list first so a
+  // supplier's "Supplier N" label stays identical whether filtered or unfiltered.
+  const supplierOptions = suppliers.map((s, idx) => ({
+    id: s.id,
+    name: anonymizer.getLabel(s.companyName, s.id, idx),
+  }));
 
   const spendBySupplierMap = new Map<string, { supplierName: string; spend: number }>();
   const spendByCategoryMap = new Map<string, { categoryName: string; spend: number }>();
@@ -100,7 +129,7 @@ export async function getSiteWiseReportData(
 
     orderIds.add(item.order.id);
 
-    const supplierName = item.supplier.companyName;
+    const supplierName = anonymizer.getLabel(item.supplier.companyName, item.supplierId);
     const supplierEntry = spendBySupplierMap.get(item.supplierId) ?? {
       supplierName,
       spend: 0,
@@ -177,27 +206,9 @@ export async function getSiteWiseReportData(
       .sort((a, b) => b.spend - a.spend),
   };
 
-  const [sites, suppliers, categories] = await Promise.all([
-    prisma.site.findMany({
-      where: { builderId },
-      select: { id: true, name: true, status: true },
-      orderBy: { name: "asc" },
-    }),
-    prisma.supplierProfile.findMany({
-      where: { orderItems: { some: { order: { userId: builderId } } } },
-      select: { id: true, companyName: true },
-      orderBy: { companyName: "asc" },
-    }),
-    prisma.category.findMany({
-      where: { products: { some: { orderItems: { some: { order: { userId: builderId } } } } } },
-      select: { id: true, name: true },
-      orderBy: { name: "asc" },
-    }),
-  ]);
-
   const options: SiteWiseFilterOptions = {
     sites,
-    suppliers: suppliers.map((s) => ({ id: s.id, name: s.companyName })),
+    suppliers: supplierOptions,
     categories,
   };
 

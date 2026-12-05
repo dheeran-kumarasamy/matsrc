@@ -343,8 +343,8 @@ describe("buildVouchersForBuilder — multi-supplier orders", () => {
     const bySupplier = new Map(vouchers.map((v) => [v.supplierId, v]));
     expect(bySupplier.get(SUPPLIER_A)?.lineItems).toHaveLength(1);
     expect(bySupplier.get(SUPPLIER_B)?.lineItems).toHaveLength(1);
-    expect(bySupplier.get(SUPPLIER_A)?.supplierName).toBe("Supplier A");
-    expect(bySupplier.get(SUPPLIER_B)?.supplierName).toBe("Supplier B");
+    expect(bySupplier.get(SUPPLIER_A)?.supplierName).toBe("Supplier 1");
+    expect(bySupplier.get(SUPPLIER_B)?.supplierName).toBe("Supplier 2");
   });
 
   it("confirmed multi-supplier order is rejected with a clear blocker, never split with an invented allocation", async () => {

@@ -202,15 +202,14 @@ export async function POST(
         enquiryId: order.enquiryId,
       });
 
-      // 5. Record audit tracking entry (omit per-unit price so multi-item
-      // orders never display the first item's rate as the order rate)
+      // 5. Record audit tracking entry (omit per-unit price and supplier name
+      // so buyer timelines never leak supplier identity or imply the first
+      // item's rate applies to the whole order)
       await tx.orderTracking.create({
         data: {
           orderId: order.id,
           status: nextStatus,
-          note: isSwitch
-            ? `Buyer switched quotation to ${quote.supplier?.companyName || "supplier"}`
-            : `Buyer confirmed quotation from ${quote.supplier?.companyName || "supplier"}`,
+          note: isSwitch ? "Buyer switched quotation" : "Buyer confirmed quotation",
         },
       });
     });

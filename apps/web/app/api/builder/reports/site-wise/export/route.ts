@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import ExcelJS from "exceljs";
+import { ANONYMIZED_SUPPLIER_PATTERN, createSupplierAnonymizer, HIDE_SUPPLIER_NAMES } from "@matsrc/db";
 import { getOrCreateBuilder, resolveUserCtx } from "@/lib/builder-db";
 import { getSiteWiseReportData } from "@/lib/site-wise-report";
 import type { SiteWiseReportFilters } from "@/lib/reports-types";
@@ -55,6 +56,19 @@ export async function GET(request: Request) {
     const filters = readFilters(url);
 
     const { summary, allRows } = await getSiteWiseReportData(user.id, filters);
+    const anonymizer = createSupplierAnonymizer();
+    const resolveExportSupplierName = (
+      supplierName?: string | null,
+      supplierId?: string | null,
+      fallbackIndex?: number
+    ): string => {
+      const trimmed = (supplierName ?? "").trim();
+      if (HIDE_SUPPLIER_NAMES && ANONYMIZED_SUPPLIER_PATTERN.test(trimmed)) {
+        return trimmed;
+      }
+      return anonymizer.getLabel(supplierName, supplierId, fallbackIndex);
+    };
+
     const generatedAt = new Date().toISOString();
     const filenameBase = `site-wise-report-${generatedAt.slice(0, 10)}`;
 
@@ -75,14 +89,14 @@ export async function GET(request: Request) {
         "Total",
       ];
       const lines = [header.join(",")];
-      for (const row of allRows) {
+      allRows.forEach((row, idx) => {
         lines.push(
           [
             escapeCsv(row.orderId),
             escapeCsv(row.orderDateLabel),
             escapeCsv(row.status),
             escapeCsv(row.siteName),
-            escapeCsv(row.supplierName),
+            escapeCsv(resolveExportSupplierName(row.supplierName, row.supplierId, idx)),
             escapeCsv(row.productName),
             escapeCsv(row.quantity),
             escapeCsv(row.unit),
@@ -93,7 +107,7 @@ export async function GET(request: Request) {
             escapeCsv(row.total.toFixed(2)),
           ].join(",")
         );
-      }
+      });
       lines.push("");
       lines.push(`Total Spend,,,,,,,,,,,,${summary.totalSpend.toFixed(2)}`);
 
@@ -120,9 +134,12 @@ export async function GET(request: Request) {
       summarySheet.addRow([]);
       summarySheet.addRow(["Spend by Supplier"]);
       summarySheet.addRow(["Supplier", "Spend"]);
-      for (const s of summary.spendBySupplier) {
-        summarySheet.addRow([s.supplierName, s.spend.toFixed(2)]);
-      }
+      (summary.spendBySupplier ?? []).forEach((s, idx) => {
+        summarySheet.addRow([
+          resolveExportSupplierName(s.supplierName, s.supplierId, idx),
+          s.spend.toFixed(2),
+        ]);
+      });
       summarySheet.addRow([]);
       summarySheet.addRow(["Spend by Site"]);
       summarySheet.addRow(["Site", "Spend", "Order Count"]);
@@ -155,13 +172,13 @@ export async function GET(request: Request) {
         "Total",
       ]);
       detailSheet.getRow(1).font = { bold: true };
-      for (const row of allRows) {
+      allRows.forEach((row, idx) => {
         detailSheet.addRow([
           row.orderId,
           row.orderDateLabel,
           row.status,
           row.siteName,
-          row.supplierName,
+          resolveExportSupplierName(row.supplierName, row.supplierId, idx),
           row.productName,
           row.quantity,
           row.unit,
@@ -171,7 +188,7 @@ export async function GET(request: Request) {
           Number(row.gstAmount.toFixed(2)),
           Number(row.total.toFixed(2)),
         ]);
-      }
+      });
       detailSheet.columns.forEach((col) => {
         col.width = 18;
       });
@@ -188,12 +205,12 @@ export async function GET(request: Request) {
     if (format === "pdf") {
       const rows = allRows
         .map(
-          (row) => `
+          (row, idx) => `
         <tr>
           <td>${escapeHtml(row.orderId)}</td>
           <td>${escapeHtml(row.orderDateLabel)}</td>
           <td>${escapeHtml(row.siteName)}</td>
-          <td>${escapeHtml(row.supplierName)}</td>
+          <td>${escapeHtml(resolveExportSupplierName(row.supplierName, row.supplierId, idx))}</td>
           <td>${escapeHtml(row.productName)}</td>
           <td style="text-align:right">${row.quantity} ${escapeHtml(row.unit)}</td>
           <td style="text-align:right">₹${row.unitPrice.toLocaleString("en-IN")}</td>

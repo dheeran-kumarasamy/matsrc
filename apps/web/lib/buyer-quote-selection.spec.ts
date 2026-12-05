@@ -360,9 +360,9 @@ describe("Buyer Quotations API", () => {
         }),
       });
 
-      // Verify tracking note omits per-unit rate
+      // Verify tracking note omits per-unit rate and supplier name
       expect(mockTxUpdates.tracking).toHaveLength(1);
-      expect(mockTxUpdates.tracking[0].data.note).toBe("Buyer confirmed quotation from Supplier A");
+      expect(mockTxUpdates.tracking[0].data.note).toBe("Buyer confirmed quotation");
     });
   });
 });

@@ -79,14 +79,15 @@ describe("validateVouchers", () => {
     expect(result.totalValue).toBeCloseTo(1180, 2);
   });
 
-  it("returns a blocker for each voucher whose supplier is unmapped", () => {
+  it("returns an anonymized blocker for each voucher whose supplier is unmapped", () => {
     const result = validateVouchers(
       [voucher({ supplierId: "supplier-unmapped", supplierName: "Unmapped Co" })],
       mapping()
     );
     expect(result.blockers).toHaveLength(1);
     expect(result.blockers[0].orderId).toBe("order-1");
-    expect(result.blockers[0].reason).toContain("Unmapped Co");
+    expect(result.blockers[0].reason).not.toContain("Unmapped Co");
+    expect(result.blockers[0].reason).toContain("Supplier 1");
   });
 
   it("sums totalValue across multiple vouchers", () => {

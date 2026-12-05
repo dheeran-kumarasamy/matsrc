@@ -6,7 +6,14 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { waitUntil } from "@vercel/functions";
-import { OrderStatus, PurchaseOrderStatus, calculateLineGst, resolveInvoiceDisplayUnit } from "@matsrc/db";
+import {
+  OrderStatus,
+  PurchaseOrderStatus,
+  calculateLineGst,
+  createSupplierAnonymizer,
+  resolveInvoiceDisplayUnit,
+  type SupplierAnonymizer,
+} from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { BuilderContextService } from "src/builder/builder-context.service";
 import { NotificationService } from "src/notifications/notification.service";
@@ -77,7 +84,7 @@ export class PurchaseOrdersService {
     return `PO-${year}-${sequence}`;
   }
 
-  private serialize(po: any) {
+  private serialize(po: any, anonymizer: SupplierAnonymizer = createSupplierAnonymizer()) {
     return {
       id: po.id,
       poNumber: po.poNumber,
@@ -96,7 +103,7 @@ export class PurchaseOrdersService {
       enquiryId: po.order?.enquiryId ?? po.orderId,
       supplier: {
         id: po.supplier.id,
-        companyName: po.supplier.companyName,
+        companyName: anonymizer.getLabel(po.supplier.companyName, po.supplier.id),
       },
       builder: {
         id: po.builder.id,
@@ -180,7 +187,8 @@ export class PurchaseOrdersService {
       orderBy: { createdAt: "desc" },
     });
 
-    return purchaseOrders.map((po) => this.serialize(po));
+    const anonymizer = createSupplierAnonymizer();
+    return purchaseOrders.map((po) => this.serialize(po, anonymizer));
   }
 
   async findOne(userCtx: any, id: string) {

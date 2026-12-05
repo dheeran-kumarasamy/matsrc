@@ -180,6 +180,9 @@ export * from "./lib/order-tracking-note";
 // across Buyer ratings, Admin supplier reviews, and Admin contractor reviews.
 export * from "./lib/ratings-summary";
 
+// Shared request/report-scoped supplier anonymizer ("Supplier 1", "Supplier 2", ...).
+export * from "./lib/supplier-display";
+
 import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };

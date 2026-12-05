@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/builder-db";
-import { calculateLineGst, roundCurrency, DEFAULT_TAX_RATE_PERCENT } from "@matsrc/db";
+import { calculateLineGst, createSupplierAnonymizer, roundCurrency, DEFAULT_TAX_RATE_PERCENT } from "@matsrc/db";
 import type { TallyValidationBlocker, TallyVoucherInput, TallyVoucherLineItem } from "@/lib/tally-xml";
 
 // Buyer Invoice / Frozen Order Snapshot Reconciliation (Phase 5B) reused
@@ -76,12 +76,15 @@ function buildEstimateLineItem(item: OrderItemRow): TallyVoucherLineItem {
 // every OrderItem always carries exactly one supplierId, and there is no
 // invoice-level aggregate (freight/discount/rounding) to allocate across
 // suppliers at this stage, unlike the confirmed path below.
-function buildEstimateVouchers(order: {
-  id: string;
-  createdAt: Date;
-  site: { state: string | null; gstin: string | null } | null;
-  items: OrderItemRow[];
-}): TallyVoucherInput[] {
+function buildEstimateVouchers(
+  order: {
+    id: string;
+    createdAt: Date;
+    site: { state: string | null; gstin: string | null } | null;
+    items: OrderItemRow[];
+  },
+  getSupplierLabel: (supplierName: string, supplierId: string) => string
+): TallyVoucherInput[] {
   const groups = new Map<string, OrderItemRow[]>();
   for (const item of order.items) {
     const group = groups.get(item.supplierId) ?? [];
@@ -98,7 +101,7 @@ function buildEstimateVouchers(order: {
       orderId: order.id,
       orderDate: order.createdAt,
       supplierId,
-      supplierName: items[0].supplier.companyName,
+      supplierName: getSupplierLabel(items[0].supplier.companyName, supplierId),
       supplierGstin: items[0].supplier.gstin,
       siteState: order.site?.state ?? null,
       siteGstin: order.site?.gstin ?? null,
@@ -200,6 +203,39 @@ export async function buildVouchersForBuilder(
     orderBy: { createdAt: "desc" },
   });
 
+  const anonymizer = createSupplierAnonymizer();
+  // Seed the anonymizer in the same deterministic id:asc order as
+  // /api/builder/tally/ledger-mapping so "Supplier 1", "Supplier 2", ...
+  // match between Tally Settings, dry-run blockers, and exported XML.
+  const allBuilderSuppliers =
+    typeof (prisma as any).supplierProfile?.findMany === "function"
+      ? ((await prisma.supplierProfile
+          .findMany({
+            where: { orderItems: { some: { order: { userId: builderId } } } },
+            select: { id: true, companyName: true },
+            orderBy: { id: "asc" },
+          })
+          .catch(() => [])) as Array<{ id: string; companyName: string }>)
+      : [];
+
+  if (allBuilderSuppliers.length > 0) {
+    allBuilderSuppliers.forEach((s, idx) => anonymizer.getLabel(s.companyName, s.id, idx));
+  } else {
+    const seen = new Map<string, string>();
+    for (const order of orders) {
+      for (const item of order.items) {
+        if (!seen.has(item.supplierId)) {
+          seen.set(item.supplierId, item.supplier.companyName);
+        }
+      }
+    }
+    Array.from(seen.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .forEach(([id, companyName], idx) => anonymizer.getLabel(companyName, id, idx));
+  }
+  const getSupplierLabel = (supplierName: string, supplierId: string) =>
+    anonymizer.getLabel(supplierName, supplierId);
+
   const vouchers: TallyVoucherInput[] = [];
   const blockers: TallyValidationBlocker[] = [];
 
@@ -209,7 +245,7 @@ export async function buildVouchersForBuilder(
     const supplierInvoice = (order as any).supplierInvoice;
 
     if (supplierInvoice && supplierInvoice.status === "CONFIRMED") {
-      const result = buildConfirmedVoucher(order as any, supplierInvoice);
+      const result = buildConfirmedVoucher(order as any, supplierInvoice, getSupplierLabel);
       if ("blocker" in result) {
         blockers.push(result.blocker);
       } else {
@@ -221,7 +257,7 @@ export async function buildVouchersForBuilder(
     // Absent, PENDING_REVIEW, or REJECTED SupplierInvoice — all treated
     // identically as "no confirmed supplier cost available yet": build an
     // explicit estimate from the agreed OrderItem.supplierUnitPrice.
-    vouchers.push(...buildEstimateVouchers(order as any));
+    vouchers.push(...buildEstimateVouchers(order as any, getSupplierLabel));
   }
 
   return { vouchers, blockers };
@@ -255,7 +291,8 @@ function buildConfirmedVoucher(
       lineTaxAmount: unknown;
       lineTotal: unknown;
     }>;
-  }
+  },
+  getSupplierLabel: (supplierName: string, supplierId: string) => string
 ): { voucher: TallyVoucherInput } | { blocker: TallyValidationBlocker } {
   // Multi-supplier orders: every OrderItem.supplierId is already known, but
   // unlike the estimate path, a CONFIRMED SupplierInvoice carries
@@ -376,7 +413,7 @@ function buildConfirmedVoucher(
       orderId: order.id,
       orderDate: order.createdAt,
       supplierId: primaryItem.supplierId,
-      supplierName: primaryItem.supplier.companyName,
+      supplierName: getSupplierLabel(primaryItem.supplier.companyName, primaryItem.supplierId),
       supplierGstin: primaryItem.supplier.gstin,
       siteState: order.site?.state ?? null,
       siteGstin: order.site?.gstin ?? null,

@@ -5,7 +5,8 @@
 // lib/purchase-order-export-route.spec.ts's structure for the sibling
 // export route.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import ExcelJS from "exceljs";
 
 const resolveUserCtx = vi.fn(async (..._args: unknown[]) => ({
   userId: "user-1",
@@ -17,7 +18,7 @@ const getOrCreateBuilder = vi.fn(async (..._args: unknown[]) => ({
   email: "builder@example.com",
   name: "Builder",
 }));
-const getSiteWiseReportData = vi.fn(async (..._args: unknown[]) => ({
+const getSiteWiseReportData = vi.fn(async (..._args: unknown[]): Promise<any> => ({
   summary: { totalSpend: 1000, orderCount: 1, itemCount: 1 },
   allRows: [
     {
@@ -78,6 +79,12 @@ beforeEach(() => {
 });
 
 describe("GET /api/builder/reports/site-wise/export", () => {
+  let GET: (request: Request) => Promise<Response>;
+
+  beforeAll(async () => {
+    ({ GET } = await import("@/app/api/builder/reports/site-wise/export/route"));
+  }, 20000);
+
   it("returns 401 (not a generic 500) when the session cannot be resolved", async () => {
     // Mirrors a plain <a href> download navigation (CSV/XLSX) or
     // <a href target="_blank"> (PDF) with no valid session cookie —
@@ -86,7 +93,6 @@ describe("GET /api/builder/reports/site-wise/export", () => {
     // like every other resolveUserCtx() consumer in this app.
     resolveUserCtx.mockRejectedValue(new Error("UNAUTHENTICATED"));
 
-    const { GET } = await import("@/app/api/builder/reports/site-wise/export/route");
     const res = await GET(
       makeRequest("https://example.com/api/builder/reports/site-wise/export?format=pdf")
     );
@@ -95,23 +101,72 @@ describe("GET /api/builder/reports/site-wise/export", () => {
     expect(getSiteWiseReportData).not.toHaveBeenCalled();
   });
 
-  it("returns a real PDF-ready HTML attachment for ?format=pdf", async () => {
-    const { GET } = await import("@/app/api/builder/reports/site-wise/export/route");
+  it("returns a real PDF-ready HTML attachment for ?format=pdf and anonymizes supplier names", async () => {
     const res = await GET(
       makeRequest("https://example.com/api/builder/reports/site-wise/export?format=pdf")
     );
 
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toContain("text/html");
+    const html = await res.text();
+    expect(html).not.toContain("Acme");
+    expect(html).toContain("Supplier 1");
   });
 
-  it("returns the CSV export when format=csv", async () => {
-    const { GET } = await import("@/app/api/builder/reports/site-wise/export/route");
+  it("returns the CSV export when format=csv and anonymizes supplier names", async () => {
     const res = await GET(
       makeRequest("https://example.com/api/builder/reports/site-wise/export?format=csv")
     );
 
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toContain("text/csv");
+    const csv = await res.text();
+    expect(csv).not.toContain("Acme");
+    expect(csv).toContain("Supplier 1");
+  });
+
+  it("returns the XLSX export when format=xlsx and anonymizes supplier names", async () => {
+    getSiteWiseReportData.mockResolvedValue({
+      summary: {
+        totalSpend: 4130,
+        orderCount: 1,
+        itemCount: 1,
+        spendBySupplier: [{ supplierId: "sup-1", supplierName: "Acme", spend: 4130 }],
+        spendBySite: [],
+        spendOverTime: [],
+      },
+      allRows: [
+        {
+          orderId: "order-1",
+          orderDateLabel: "01 Jan 2026",
+          status: "DELIVERED",
+          siteName: "Site A",
+          supplierId: "sup-1",
+          supplierName: "Acme",
+          productName: "Cement",
+          quantity: 10,
+          unit: "bag",
+          unitPrice: 350,
+          taxableValue: 3500,
+          taxRatePercent: 18,
+          gstAmount: 630,
+          total: 4130,
+        },
+      ],
+    });
+
+    const res = await GET(
+      makeRequest("https://example.com/api/builder/reports/site-wise/export?format=xlsx")
+    );
+
+    expect(res.status).toBe(200);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await res.arrayBuffer());
+    const summaryText = JSON.stringify(workbook.getWorksheet("Summary")?.getSheetValues() ?? []);
+    const detailText = JSON.stringify(workbook.getWorksheet("Detail")?.getSheetValues() ?? []);
+    expect(summaryText).not.toContain("Acme");
+    expect(summaryText).toContain("Supplier 1");
+    expect(detailText).not.toContain("Acme");
+    expect(detailText).toContain("Supplier 1");
   });
 });

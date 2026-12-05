@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
-import { resolveMarkupForProduct } from "@matsrc/db";
+import { createSupplierAnonymizer, resolveMarkupForProduct } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { formatCurrency } from "src/supplier/utils";
 import { BuilderContextService } from "src/builder/builder-context.service";
@@ -55,6 +55,8 @@ export class CartService {
 
     const subtotal = itemsWithBuyerPrice.reduce((acc, { unitPrice, item }) => acc + unitPrice * item.quantity, 0);
 
+    const anonymizer = createSupplierAnonymizer();
+
     return {
       items: itemsWithBuyerPrice.map(({ item, unitPrice }) => ({
         id: item.id,
@@ -62,7 +64,7 @@ export class CartService {
         name: item.product.name,
         unit: item.product.unit,
         supplierId: item.product.supplierId,
-        supplierName: item.product.supplier.companyName,
+        supplierName: anonymizer.getLabel(item.product.supplier.companyName, item.product.supplierId),
         quantity: item.quantity,
         unitPrice,
         lineTotal: unitPrice * item.quantity,

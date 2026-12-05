@@ -1,6 +1,13 @@
 import { Injectable, BadRequestException, NotFoundException, Logger } from "@nestjs/common";
 import { waitUntil } from "@vercel/functions";
-import { OrderStatus, PaymentMethod, PaymentStatus, generateEnquiryId, sanitizeOrderTrackingNote } from "@matsrc/db";
+import {
+  OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
+  createSupplierAnonymizer,
+  generateEnquiryId,
+  sanitizeOrderTrackingNote,
+} from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { formatCurrency, formatDate, humanizeToken } from "src/supplier/utils";
 import { BuilderContextService } from "src/builder/builder-context.service";
@@ -57,6 +64,7 @@ export class BuilderOrdersService {
               select: {
                 supplier: {
                   select: {
+                    id: true,
                     companyName: true,
                   },
                 },
@@ -68,23 +76,27 @@ export class BuilderOrdersService {
       orderBy: { createdAt: "desc" },
     });
 
-    return orders.map((order) => ({
-      id: order.id,
-      // Business Number (e.g. "EQ/2604/00001") — falls back to the raw
-      // order id for pre-migration orders. See
-      // packages/db/lib/business-number.ts.
-      enquiryId: order.enquiryId ?? order.id,
-      orderNumber: order.orderNumber ?? null,
-      status: order.status,
-      paymentStatus: order.paymentStatus,
-      itemCount: order.items.length,
-      total: Number(order.totalAmount),
-      totalLabel: formatCurrency(order.totalAmount.toString()),
-      createdAt: order.createdAt,
-      supplierName: order.items[0]?.product.supplier.companyName ?? "Supplier",
-      paymentLinkAvailable: order.status === OrderStatus.PROCESSING && order.paymentStatus === PaymentStatus.PENDING,
-      paymentLink: getPaymentLink(order.id),
-    }));
+    const anonymizer = createSupplierAnonymizer();
+    return orders.map((order, idx) => {
+      const supplier = order.items[0]?.product.supplier;
+      return {
+        id: order.id,
+        // Business Number (e.g. "EQ/2604/00001") — falls back to the raw
+        // order id for pre-migration orders. See
+        // packages/db/lib/business-number.ts.
+        enquiryId: order.enquiryId ?? order.id,
+        orderNumber: order.orderNumber ?? null,
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        itemCount: order.items.length,
+        total: Number(order.totalAmount),
+        totalLabel: formatCurrency(order.totalAmount.toString()),
+        createdAt: order.createdAt,
+        supplierName: anonymizer.getLabel(supplier?.companyName, supplier?.id, idx),
+        paymentLinkAvailable: order.status === OrderStatus.PROCESSING && order.paymentStatus === PaymentStatus.PENDING,
+        paymentLink: getPaymentLink(order.id),
+      };
+    });
   }
 
   async findOne(userCtx: any, id: string) {
@@ -112,6 +124,7 @@ export class BuilderOrdersService {
                 unit: true,
                 supplier: {
                   select: {
+                    id: true,
                     companyName: true,
                   },
                 },
@@ -135,6 +148,9 @@ export class BuilderOrdersService {
       throw new NotFoundException("Order not found");
     }
 
+    const anonymizer = createSupplierAnonymizer();
+    const firstSupplier = order.items[0]?.product.supplier;
+
     return {
       id: order.id,
       enquiryId: order.enquiryId ?? order.id,
@@ -147,7 +163,7 @@ export class BuilderOrdersService {
       total: Number(order.totalAmount),
       totalLabel: formatCurrency(order.totalAmount.toString()),
       deliveryDate: formatDate(order.deliveryDate),
-      supplierName: order.items[0]?.product.supplier.companyName ?? "Supplier",
+      supplierName: anonymizer.getLabel(firstSupplier?.companyName, firstSupplier?.id),
       items: order.items.map((item) => ({
         id: item.id,
         name: item.product.name,
@@ -257,6 +273,7 @@ export class BuilderOrdersService {
       status: OrderStatus;
       itemIds: string[];
     }> = [];
+    const anonymizer = createSupplierAnonymizer();
 
     for (const group of groupedItems.values()) {
       const totalAmount = group.items.reduce((acc, item) => acc + item.unitPrice * item.quantity, 0);
@@ -332,7 +349,7 @@ export class BuilderOrdersService {
         id: order.id,
         enquiryId: order.enquiryId ?? order.id,
         supplierId: group.supplierId,
-        supplierName: group.supplierName,
+        supplierName: anonymizer.getLabel(group.supplierName, group.supplierId, createdOrders.length),
         total: Number(order.totalAmount),
         itemCount: order.items.length,
         status: order.status,

@@ -5,6 +5,7 @@ import {
   parseOptionalDispatchDate,
   parseOptionalQuoteCharge,
   parseQuotedPrice,
+  resolveSitePincode,
 } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { SupplierContextService } from "src/supplier/supplier-context.service";
@@ -63,7 +64,7 @@ export class RfqsService {
         },
         include: {
           product: true,
-          order: true,
+          order: { include: { site: { select: { pincode: true } } } },
           supplierQuotes: {
             where: { supplierId: supplierProfile.id },
             orderBy: { createdAt: "desc" },
@@ -98,7 +99,7 @@ export class RfqsService {
       enquiryId: item.order.enquiryId ?? item.orderId,
       material: item.product.name,
       quantity: `${item.quantity} ${item.product.unit}`,
-      pincode: item.order.deliveryAddress ?? "See order for delivery details",
+      pincode: resolveSitePincode(item.order.site, item.order.deliveryAddress) ?? "Not specified",
       dueBy: formatDate(item.deliveryDate ?? item.order.deliveryDate),
       latestQuote: (item as any).supplierQuotes?.[0]
         ? {

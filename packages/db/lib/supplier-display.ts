@@ -55,3 +55,18 @@ export function createSupplierAnonymizer(): SupplierAnonymizer {
   };
 }
 
+/**
+ * Extracts ONLY a destination pincode (from `site.pincode` or a 6-digit Indian
+ * pincode inside `deliveryAddress`) so supplier-facing views, PDFs, and
+ * WhatsApp alerts never expose site names or street addresses.
+ */
+export function resolveSitePincode(
+  site?: { pincode?: string | null } | null,
+  deliveryAddress?: string | null
+): string | null {
+  const explicit = site?.pincode?.trim();
+  if (explicit) return explicit;
+  const match = deliveryAddress?.match(/\b\d{6}\b/);
+  return match ? match[0] : null;
+}
+

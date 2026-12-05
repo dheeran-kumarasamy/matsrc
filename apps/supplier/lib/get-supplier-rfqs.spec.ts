@@ -77,13 +77,13 @@ describe("getSupplierRfqs", () => {
     expect(result[0]).toMatchObject({ id: "rfq-1", source: "RFQ", material: "TMT Bar" });
   });
 
-  it("falls back to PLACED order enquiries tagged source: ENQUIRY when there are no QuickRequest rows", async () => {
+  it("falls back to PLACED order enquiries tagged source: ENQUIRY and exposes only pincode", async () => {
     orderItemRows.push({
       orderId: "order-1",
       quantity: 10,
       deliveryDate: null,
       product: { name: "OPC Cement", unit: "BAG" },
-      order: { deliveryAddress: "Site A, Chennai", deliveryDate: new Date("2026-02-01T00:00:00Z") },
+      order: { deliveryAddress: "Site A, Chennai", site: { pincode: "600001" }, deliveryDate: new Date("2026-02-01T00:00:00Z") },
     });
 
     const result = await getSupplierRfqs("supplier@example.com");
@@ -93,7 +93,7 @@ describe("getSupplierRfqs", () => {
       source: "ENQUIRY",
       material: "OPC Cement",
       quantity: "10 BAG",
-      pincode: "Site A, Chennai",
+      pincode: "600001",
     });
   });
 
@@ -153,7 +153,7 @@ describe("getSupplierRfqs", () => {
       enquiryId: "EQ/2611/00042",
       material: "Vizag Steel 20mm TMT Bar Fe 500D",
       quantity: "25 MT",
-      pincode: "Site Construction Zone, Madurai",
+      pincode: "Not specified",
       latestQuote: {
         price: "52000",
         validUntil: "2026-03-02T00:00:00.000Z",

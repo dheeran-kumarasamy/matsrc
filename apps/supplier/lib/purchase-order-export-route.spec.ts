@@ -140,8 +140,8 @@ describe("GET /api/supplier/purchase-orders/[id]/export", () => {
     const data = await res.json();
     expect(data.documentType).toBe("PURCHASE_ORDER");
     expect(data.poNumber).toBe("PO-2026-00001");
-    expect(data.approvedBy).toBe("Customer");
-    expect(data.builder.name).toBe("Buyer 1");
+    expect(data.approvedBy).toBe("Buildohub");
+    expect(data.builder.name).toBe("Buildohub");
     expect(data.builder.email).toBeNull();
   });
 
@@ -201,7 +201,7 @@ describe("GET /api/supplier/purchase-orders/[id]/export", () => {
     expect(data.deliverTo.masked).toBe(true);
   });
 
-  it("discloses full site name and address once order is ready for dispatch", async () => {
+  it("continues to withhold site name and street address once order is ready for dispatch, returning only site pincode", async () => {
     purchaseOrderFindFirst.mockResolvedValue(
       fakePo({
         order: {
@@ -228,11 +228,11 @@ describe("GET /api/supplier/purchase-orders/[id]/export", () => {
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.isReadyForDispatch).toBe(true);
-    expect(data.deliverTo.name).toBe("Secret Project Alpha");
-    expect(data.deliverTo.addressLine).toBe("123 Construction Ave");
-    expect(data.deliverTo.city).toBe("Mumbai");
-    expect(data.deliverTo.state).toBe("Maharashtra");
+    expect(data.deliverTo.name).toBeNull();
+    expect(data.deliverTo.addressLine).toBeNull();
+    expect(data.deliverTo.city).toBeNull();
+    expect(data.deliverTo.state).toBeNull();
     expect(data.deliverTo.pincode).toBe("400001");
-    expect(data.deliverTo.masked).toBe(false);
+    expect(data.deliverTo.masked).toBe(true);
   });
 });

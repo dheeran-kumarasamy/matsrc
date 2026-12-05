@@ -57,19 +57,7 @@ export default async function SupplierOrderDetailPage({ params }: Props) {
         <p className="mt-1 text-sm text-slate-600">
           Buyer: {order.buyer} | Delivery: {order.deliveryDate}
         </p>
-        {order.isReadyForDispatch ? (
-          <>
-            <p className="mt-1 text-sm text-slate-600">
-              Site: {order.siteName ?? "Unassigned"}
-              {order.sitePincode ? ` (Pincode: ${order.sitePincode})` : ""}
-            </p>
-            {order.deliveryAddress ? (
-              <p className="mt-1 text-sm text-slate-600">Address: {order.deliveryAddress}</p>
-            ) : null}
-          </>
-        ) : (
-          <p className="mt-1 text-sm text-slate-600">Site Pincode: {order.sitePincode ?? "Not specified"}</p>
-        )}
+        <p className="mt-1 text-sm text-slate-600">Site Pincode: {order.sitePincode ?? "Not specified"}</p>
 
         {/* Order Materials Table */}
         <div className="mt-4">

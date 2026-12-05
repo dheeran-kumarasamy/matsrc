@@ -104,7 +104,31 @@ describe("SupplierRfqReceivedNotificationService.notify", () => {
       expect.objectContaining({
         data: expect.objectContaining({
           templateName: "supplier_quote_alert",
-          parameters: ["TMT Bar 12mm", "50 BAG", "123 Site Road, Chennai", "02 Jan"],
+          parameters: ["TMT Bar 12mm", "50 BAG", "See order for delivery details", "02 Jan"],
+        }),
+      })
+    );
+  });
+
+  it("sends only site pincode when present without exposing street address", async () => {
+    const { service, prisma } = buildHarness({
+      orderItem: makeOrderItem({
+        order: {
+          id: "order-1",
+          deliveryAddress: "123 Site Road, Chennai",
+          site: { name: "Secret Tower Site", pincode: "600001" },
+          createdAt: new Date("2026-01-01T00:00:00Z"),
+        },
+      }),
+    });
+
+    await service.notify("item-1");
+
+    expect(prisma.whatsAppMessageLog.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          templateName: "supplier_quote_alert",
+          parameters: ["TMT Bar 12mm", "50 BAG", "600001", "02 Jan"],
         }),
       })
     );
@@ -161,7 +185,7 @@ describe("SupplierRfqReceivedNotificationService.notify", () => {
     expect(bodyComponent.parameters).toEqual([
       { type: "text", text: "TMT Bar 12mm" },
       { type: "text", text: "50 BAG" },
-      { type: "text", text: "123 Site Road, Chennai" },
+      { type: "text", text: "See order for delivery details" },
       { type: "text", text: "02 Jan" },
     ]);
 
@@ -208,7 +232,7 @@ describe("SupplierRfqReceivedNotificationService.notify", () => {
   it("notifyOrder dispatches one consolidated alert per supplier across multi-item orders including candidates", async () => {
     const order = {
       id: "order-multi-1",
-      deliveryAddress: "123 Industrial Estate, Pune",
+      deliveryAddress: "123 Industrial Estate, Pune 411001",
       createdAt: new Date("2026-01-01T00:00:00Z"),
       items: [
         {
@@ -246,7 +270,7 @@ describe("SupplierRfqReceivedNotificationService.notify", () => {
     expect(prisma.whatsAppMessageLog.create.mock.calls[0][0].data.parameters).toEqual([
       "TMT Bar 10mm (5 MT), TMT Bar 12mm (3 MT)",
       "2 line items (see order link)",
-      "123 Industrial Estate, Pune",
+      "411001",
       "02 Jan",
     ]);
   });

@@ -43,7 +43,7 @@ export async function GET(request: Request, { params }: { params: { id: string }
         deliveryDate: true,
         tentativeDeliveryDate: true,
         site: {
-          select: { name: true, addressLine: true, city: true, state: true, pincode: true },
+          select: { pincode: true },
         },
         // Only THIS supplier's own line items are ever rendered — a
         // multi-supplier-candidate RFQ never leaks a competing supplier's

@@ -40,10 +40,10 @@ export type RfqPdfData = {
   // identity field on this type at all, so no caller can accidentally
   // wire real contact details into the rendered document.
   site: {
-    name: string;
-    addressLine: string | null;
-    city: string | null;
-    state: string | null;
+    name?: string | null;
+    addressLine?: string | null;
+    city?: string | null;
+    state?: string | null;
     pincode: string | null;
   } | null;
   deliveryAddress: string | null;
@@ -147,10 +147,9 @@ export function renderRfqPdfContent(doc: PDFKit.PDFDocument, data: RfqPdfData): 
 
   let y = doc.y + 14;
 
-  // ---- Requested By (Construction Site / Site not specified) ----------
-  // Identity privacy: builder personal name, email, and phone are NEVER
-  // exposed on this document. The requesting party is represented ONLY by
-  // the construction site name (or "Site not specified" fallback).
+  // ---- Requested By (Buildohub) ----------------------------------------
+  // Identity privacy: builder personal name, email, phone, and construction
+  // site name are NEVER exposed to suppliers on this document.
   const colWidth = contentWidth / 2 - 10;
   const colRightX = marginLeft + colWidth + 20;
 
@@ -159,8 +158,7 @@ export function renderRfqPdfContent(doc: PDFKit.PDFDocument, data: RfqPdfData): 
   y = doc.y + 4;
 
   doc.fontSize(10).fillColor(TEXT);
-  const requestedBy = data.site?.name?.trim() || "Site not specified";
-  doc.text(requestedBy, marginLeft, y, { width: colWidth });
+  doc.text("Buildohub", marginLeft, y, { width: colWidth });
   const leftBottom = doc.y;
 
   doc.fontSize(10).fillColor(TEXT);

@@ -23,6 +23,7 @@ import {
   GENERIC_ORDER_CLOSURE_REASON,
   closeCompetingSuppliersForOrder,
   sanitizeOrderTrackingNote,
+  resolveSitePincode,
   getConsolidatedSupplierRating,
   type ConsolidatedSupplierRating,
 } from "@matsrc/db";
@@ -805,12 +806,12 @@ async function transformRawListingsToPublic(
     const pricingTiers = Array.isArray(product.pricingTiers) && product.pricingTiers.length > 0
       ? product.pricingTiers
       : [
-          {
-            minQty: 1,
-            maxQty: fallbackMaxQty,
-            tierPrice: product.basePrice,
-          },
-        ];
+        {
+          minQty: 1,
+          maxQty: fallbackMaxQty,
+          tierPrice: product.basePrice,
+        },
+      ];
 
     // IMPORTANT: markedUpTiers/the display fields derived from it below are
     // ONLY used for PLP/PDP rendering — the separate `pricingTiersRaw`/
@@ -1311,12 +1312,12 @@ export async function getSupplierListingById(id: string, email: string) {
           product.pricingTiers && product.pricingTiers.length > 0
             ? product.pricingTiers
             : [
-                {
-                  minQty: 1,
-                  maxQty: product.stock,
-                  tierPrice: product.basePrice,
-                },
-              ],
+              {
+                minQty: 1,
+                maxQty: product.stock,
+                tierPrice: product.basePrice,
+              },
+            ],
       };
     }
   }
@@ -2078,7 +2079,7 @@ export async function getSupplierOrderDetail(orderId: string, email: string): Pr
         include: {
           user: true,
           tracking: { orderBy: { recordedAt: "asc" } },
-          site: { select: { name: true, addressLine: true, city: true, state: true, pincode: true } },
+          site: { select: { pincode: true } },
         },
       },
       product: { include: { brandRef: true } },
@@ -2104,7 +2105,7 @@ export async function getSupplierOrderDetail(orderId: string, email: string): Pr
           include: {
             user: true,
             tracking: { orderBy: { recordedAt: "asc" } },
-            site: { select: { name: true, addressLine: true, city: true, state: true, pincode: true } },
+            site: { select: { pincode: true } },
           },
         },
         product: { include: { brandRef: true } },
@@ -2150,9 +2151,9 @@ export async function getSupplierOrderDetail(orderId: string, email: string): Pr
   const purchaseOrder = isClosedToSupplier
     ? null
     : await prisma.purchaseOrder.findFirst({
-        where: { orderId, supplierId: supplierProfile.id },
-        orderBy: { createdAt: "desc" },
-      });
+      where: { orderId, supplierId: supplierProfile.id },
+      orderBy: { createdAt: "desc" },
+    });
 
   // Duplicate supplier-action fix: only relevant while the enquiry is still
   // awaiting this supplier's decision — once it has moved past PLACED there
@@ -2183,8 +2184,7 @@ export async function getSupplierOrderDetail(orderId: string, email: string): Pr
 
   const sitePincode = isClosedToSupplier
     ? null
-    : item.order.site?.pincode ??
-      (item.order.deliveryAddress ? item.order.deliveryAddress.match(/\b\d{6}\b/)?.[0] ?? null : null);
+    : resolveSitePincode(item.order.site, item.order.deliveryAddress);
 
   const mappedItems: SupplierOrderItemDetail[] = items.map((it: any) => {
     const rawUnitPrice = (it as any).candidates?.[0]?.unitPrice ?? (it as any).askPrice ?? it.unitPrice;
@@ -2217,10 +2217,9 @@ export async function getSupplierOrderDetail(orderId: string, email: string): Pr
     askPrice: mappedItems.length === 1 ? mappedItems[0].askPrice : "—",
     isReadyForDispatch,
     sitePincode,
-    // Identity privacy: until RFQ is confirmed and order is ready for dispatch,
-    // site name and address are withheld from the supplier (only sitePincode is shown).
-    siteName: isReadyForDispatch ? item.order.site?.name ?? null : null,
-    deliveryAddress: isReadyForDispatch ? (item.order.site?.addressLine ?? item.order.deliveryAddress ?? null) : null,
+    // Site name and street address are never exposed to suppliers — only sitePincode is shown.
+    siteName: null,
+    deliveryAddress: null,
     // S06: see getSupplierOrders's brand resolution comment above — same
     // FK-first, free-text-fallback, null-when-absent rule.
     brand: mappedItems[0].brand,
@@ -2236,42 +2235,42 @@ export async function getSupplierOrderDetail(orderId: string, email: string): Pr
     items: mappedItems,
     tracking: isClosedToSupplier
       ? [
-          {
-            id: `closed-${item.orderId}`,
-            label: `Enquiry Closed: ${closureReason}`,
-            status: "CANCELLED" as OrderStatus,
-            recordedAt: (
-              candidate?.respondedAt ??
-              item.order.updatedAt ??
-              new Date()
-            ).toISOString(),
-          },
-        ]
+        {
+          id: `closed-${item.orderId}`,
+          label: `Enquiry Closed: ${closureReason}`,
+          status: "CANCELLED" as OrderStatus,
+          recordedAt: (
+            candidate?.respondedAt ??
+            item.order.updatedAt ??
+            new Date()
+          ).toISOString(),
+        },
+      ]
       : item.order.tracking.map((entry: any) => ({
-          id: entry.id,
-          label: sanitizeOrderTrackingNote(entry.note) ?? humanizeToken(entry.status),
-          status: entry.status,
-          // S11: OrderTracking.recordedAt is the authoritative timestamp for
-          // this event (set at row-creation time, defaulting to now() —
-          // packages/db/prisma/schema.prisma) — never Order.updatedAt.
-          recordedAt: entry.recordedAt.toISOString(),
-        })),
+        id: entry.id,
+        label: sanitizeOrderTrackingNote(entry.note) ?? humanizeToken(entry.status),
+        status: entry.status,
+        // S11: OrderTracking.recordedAt is the authoritative timestamp for
+        // this event (set at row-creation time, defaulting to now() —
+        // packages/db/prisma/schema.prisma) — never Order.updatedAt.
+        recordedAt: entry.recordedAt.toISOString(),
+      })),
     purchaseOrder: purchaseOrder
       ? {
-          id: purchaseOrder.id,
-          poNumber: purchaseOrder.poNumber,
-          status: purchaseOrder.status,
-          version: purchaseOrder.version,
-          approvedAt: purchaseOrder.approvedAt ? purchaseOrder.approvedAt.toISOString() : null,
-          // Same-origin supplier-portal route (NOT apps/web's builder
-          // route) — a supplier session can never satisfy the builder
-          // app's builderId ownership check, and the two apps are separate
-          // domains, so pointing here at a relative /api/builder/... path
-          // 404'd. See
-          // app/api/supplier/purchase-orders/[id]/export/route.ts's doc
-          // comment.
-          exportUrl: `/api/supplier/purchase-orders/${purchaseOrder.id}/export`,
-        }
+        id: purchaseOrder.id,
+        poNumber: purchaseOrder.poNumber,
+        status: purchaseOrder.status,
+        version: purchaseOrder.version,
+        approvedAt: purchaseOrder.approvedAt ? purchaseOrder.approvedAt.toISOString() : null,
+        // Same-origin supplier-portal route (NOT apps/web's builder
+        // route) — a supplier session can never satisfy the builder
+        // app's builderId ownership check, and the two apps are separate
+        // domains, so pointing here at a relative /api/builder/... path
+        // 404'd. See
+        // app/api/supplier/purchase-orders/[id]/export/route.ts's doc
+        // comment.
+        exportUrl: `/api/supplier/purchase-orders/${purchaseOrder.id}/export`,
+      }
       : null,
   };
 }
@@ -3150,7 +3149,15 @@ export async function getSupplierRfqs(email: string): Promise<SupplierRfqCard[]>
       },
       include: {
         product: true,
-        order: { select: { id: true, enquiryId: true, deliveryAddress: true, deliveryDate: true } },
+        order: {
+          select: {
+            id: true,
+            enquiryId: true,
+            deliveryAddress: true,
+            deliveryDate: true,
+            site: { select: { pincode: true } },
+          },
+        },
         supplierQuotes: {
           where: { supplierId: supplierProfile.id },
           orderBy: { createdAt: "desc" },
@@ -3170,9 +3177,9 @@ export async function getSupplierRfqs(email: string): Promise<SupplierRfqCard[]>
     dueBy: formatDate(new Date(rfq.createdAt.getTime() + 24 * 60 * 60 * 1000)),
     latestQuote: rfq.quotes[0]
       ? {
-          price: rfq.quotes[0].price.toString(),
-          validUntil: rfq.quotes[0].validUntil?.toISOString() ?? null,
-        }
+        price: rfq.quotes[0].price.toString(),
+        validUntil: rfq.quotes[0].validUntil?.toISOString() ?? null,
+      }
       : null,
     source: "RFQ",
   }));
@@ -3197,21 +3204,18 @@ export async function getSupplierRfqs(email: string): Promise<SupplierRfqCard[]>
       enquiryId: item.order.enquiryId ?? orderId,
       material: extraCount > 0 ? `${item.product.name} (+${extraCount} more)` : item.product.name,
       quantity: extraCount > 0 ? `${groupItems.length} materials` : `${item.quantity} ${item.product.unit}`,
-      // OrderItem/Order have no dedicated pincode field (see Order model in
-      // packages/db/prisma/schema.prisma — delivery location is captured via
-      // deliveryLat/deliveryLng/deliveryAddress instead) — fall back to the
-      // formatted delivery address rather than fabricating a pincode value.
-      pincode: item.order.deliveryAddress ?? "See order for delivery details",
+      // Expose only the destination pincode — never full delivery addresses or site names.
+      pincode: resolveSitePincode(item.order.site, item.order.deliveryAddress) ?? "Not specified",
       dueBy: formatDate(item.deliveryDate ?? item.order.deliveryDate),
       latestQuote:
         latestQuote && extraCount === 0
           ? {
-              price: latestQuote.unitPrice.toString(),
-              validUntil:
-                (latestQuote as any).validUntil instanceof Date
-                  ? (latestQuote as any).validUntil.toISOString()
-                  : ((latestQuote as any).validUntil ?? null),
-            }
+            price: latestQuote.unitPrice.toString(),
+            validUntil:
+              (latestQuote as any).validUntil instanceof Date
+                ? (latestQuote as any).validUntil.toISOString()
+                : ((latestQuote as any).validUntil ?? null),
+          }
           : null,
       hasSubmittedQuote: Boolean(latestQuote),
       source: "ENQUIRY",

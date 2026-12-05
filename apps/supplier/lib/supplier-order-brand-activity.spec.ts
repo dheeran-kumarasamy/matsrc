@@ -55,6 +55,7 @@ vi.mock("@matsrc/db", () => {
     // eligible stub is enough. Its own real behaviour is covered separately
     // by packages/db/lib/order-dispatch-eligibility.spec.ts.
     checkOrderDispatchEligibility: vi.fn(async () => ({ eligible: true, finalPayableAmount: 0, settledAmount: 0 })),
+    sanitizeOrderTrackingNote: (note: string | null | undefined) => note ?? null,
     GENERIC_ORDER_CLOSURE_REASON: "This enquiry/order is no longer required for fulfilment. Possible reasons include: requirement fulfilled by another option, project schedule revision, specification adjustment, or quotation window closed.",
     closeCompetingSuppliersForOrder: vi.fn(async () => ({ candidatesClosed: 0, quotesClosed: 0, notifiedSupplierIds: [] })),
   };
@@ -121,10 +122,9 @@ describe("getSupplierOrders — S06 brand resolution", () => {
     const result = await getSupplierOrders("supplier@example.com");
     expect(result[0]).toMatchObject({
       id: "order-4",
-      // Buyer portal name masking (HIDE_BUYER_NAMES) — the supplier portal
-      // no longer surfaces the real buyer name, so this now asserts the
-      // anonymized "Buyer N" label rather than the underlying "Builder Co".
-      buyer: "Buyer 1",
+      // Buyer portal masking (HIDE_BUYER_NAMES) — from supplier perspective,
+      // Buildohub is always displayed as the Buyer rather than Buyer N or Builder Co.
+      buyer: "Buildohub",
       material: "TMT Bar",
       qty: "7 MT",
       status: "DISPATCHED",

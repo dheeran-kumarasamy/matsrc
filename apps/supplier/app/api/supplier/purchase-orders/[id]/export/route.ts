@@ -4,7 +4,7 @@ import { auth } from "@/auth";
 import { prisma, checkOrderDispatchEligibility } from "@matsrc/db";
 import { ensureSupplierContext } from "@/lib/supplier-data";
 import { resolveSupplierOrderReference } from "@/lib/order-display";
-import { getBuyerDisplayName } from "@/lib/buyer-display";
+import { getBuyerDisplayName, resolveSitePincode } from "@/lib/buyer-display";
 import { useRupeeCapableFont } from "@/lib/pdf-fonts";
 import { renderPoPdfContent, type PoDocumentMode } from "@/lib/purchase-order-pdf";
 
@@ -51,7 +51,7 @@ export async function GET(request: Request, { params }: { params: { id: string }
             orderNumber: true,
             deliveryAddress: true,
             site: {
-              select: { name: true, addressLine: true, city: true, state: true, pincode: true, gstin: true },
+              select: { pincode: true },
             },
           },
         },
@@ -128,37 +128,21 @@ function serializeForExport(po: any, isReadyForDispatch = false) {
     lineTotal: toNumber(li.unitPrice) * li.quantity + toNumber(li.tax),
   }));
 
-  const sitePincode =
-    po.order?.site?.pincode ??
-    (po.order?.deliveryAddress ? po.order.deliveryAddress.match(/\b\d{6}\b/)?.[0] ?? null : null);
+  const sitePincode = resolveSitePincode(po.order?.site, po.order?.deliveryAddress);
 
   // The order's delivery/"ship to" destination.
-  // Identity privacy: until RFQ is confirmed and order is ready for dispatch,
-  // site name and street address are masked and withheld from the supplier,
-  // showing only the destination pincode.
-  const deliverTo = isReadyForDispatch
-    ? po.order?.site
-      ? {
-          name: po.order.site.name,
-          addressLine: po.order.site.addressLine ?? null,
-          city: po.order.site.city ?? null,
-          state: po.order.site.state ?? null,
-          pincode: po.order.site.pincode ?? null,
-          gstin: po.order.site.gstin ?? null,
-          masked: false,
-        }
-      : po.order?.deliveryAddress
-        ? { name: null, addressLine: po.order.deliveryAddress, city: null, state: null, pincode: sitePincode, gstin: null, masked: false }
-        : null
-    : {
-        name: null,
-        addressLine: null,
-        city: null,
-        state: null,
-        pincode: sitePincode,
-        gstin: null,
-        masked: true,
-      };
+  // Identity privacy: suppliers must only ever see the destination site
+  // pincode — site name, street address, city, state, and site GSTIN are
+  // always withheld regardless of dispatch readiness.
+  const deliverTo = {
+    name: null,
+    addressLine: null,
+    city: null,
+    state: null,
+    pincode: sitePincode,
+    gstin: null,
+    masked: true,
+  };
 
   return {
     documentType: "PURCHASE_ORDER",
@@ -170,7 +154,7 @@ function serializeForExport(po: any, isReadyForDispatch = false) {
     version: po.version,
     notes: po.notes,
     approvedAt: po.approvedAt,
-    approvedBy: po.approvedBy ? "Customer" : null,
+    approvedBy: po.approvedBy ? "Buildohub" : null,
     createdAt: po.createdAt,
     orderId: po.orderId,
     enquiryId: resolveSupplierOrderReference(po.order ?? {}),

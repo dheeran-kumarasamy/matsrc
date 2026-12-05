@@ -5,6 +5,7 @@ import {
   collectOrderSupplierTargets,
   formatSupplierQuoteDeadlineLabel,
   formatSupplierRfqTemplateFields,
+  resolveSitePincode,
   resolveSupplierQuoteDeadline,
   type SupplierRfqNotificationItem,
 } from "@matsrc/db";
@@ -116,6 +117,7 @@ export class SupplierRfqReceivedNotificationService {
       const order = await (this.prisma as any).order?.findUnique({
         where: { id: orderId },
         include: {
+          site: { select: { pincode: true } },
           items: {
             include: {
               product: true,
@@ -150,7 +152,7 @@ export class SupplierRfqReceivedNotificationService {
         where: { id: orderItemId },
         include: {
           product: true,
-          order: true,
+          order: { include: { site: { select: { pincode: true } } } },
           supplier: { include: { user: true } },
           candidates: { include: { supplier: { include: { user: true } } } },
         },
@@ -192,7 +194,7 @@ export class SupplierRfqReceivedNotificationService {
   }
 
   private async dispatchForOrderRecord(
-    order: { id: string; deliveryAddress?: string | null; createdAt?: Date | null },
+    order: { id: string; deliveryAddress?: string | null; site?: { pincode?: string | null } | null; createdAt?: Date | null },
     items: SupplierRfqNotificationItem[],
     options: NotifySupplierRfqOrderOptions
   ): Promise<void> {
@@ -207,7 +209,8 @@ export class SupplierRfqReceivedNotificationService {
       return;
     }
 
-    const deliveryLocation = order.deliveryAddress?.trim() || NO_DELIVERY_LOCATION_FALLBACK;
+    const deliveryLocation =
+      resolveSitePincode(order.site, order.deliveryAddress) ?? NO_DELIVERY_LOCATION_FALLBACK;
     const quoteDeadline = formatSupplierQuoteDeadlineLabel(
       resolveSupplierQuoteDeadline(order.createdAt ?? new Date())
     );

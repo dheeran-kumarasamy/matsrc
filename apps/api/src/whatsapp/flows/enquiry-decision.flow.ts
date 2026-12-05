@@ -68,7 +68,7 @@ export class EnquiryDecisionFlow {
       productName: item.product.name,
       quantity: item.quantity,
       unit: item.product.unit,
-      builderName: item.order.user.name ?? item.order.user.phone ?? "Builder",
+      builderName: "Buildohub",
       deliveryLocation: item.order.deliveryDate ? "As specified" : "TBD",
       requestedDate: item.order.deliveryDate?.toISOString().slice(0, 10) ?? "Not specified",
     });
@@ -77,7 +77,7 @@ export class EnquiryDecisionFlow {
       kind: "buttons",
       body:
         `Enquiry #${item.order.enquiryId ?? item.orderId}\n` +
-        `Builder: ${item.order.user.name ?? item.order.user.phone ?? "Builder"}\n` +
+        `Builder: Buildohub\n` +
         `Product: ${item.product.name}\n` +
         `Qty: ${item.quantity} ${item.product.unit}\n` +
         `Requested date: ${item.order.deliveryDate?.toISOString().slice(0, 10) ?? "Not specified"}`,
@@ -201,7 +201,7 @@ export class EnquiryDecisionFlow {
 
     const enquiryId = session.context.enquiryId as string;
     const productName = session.context.productName as string;
-    const builderName = (session.context.builderName as string) ?? "Builder";
+    const builderName = (session.context.builderName as string) ?? "Buildohub";
     const idempotencyKey = `enquiry-reject:${enquiryId}:${reason}`;
 
     await this.sessionService.withIdempotency(idempotencyKey, async () => {

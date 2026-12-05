@@ -99,6 +99,8 @@
 // `supplierId` mutation has already committed, never inside the same
 // transaction.
 
+import { resolveSitePincode } from "./supplier-display";
+
 const EVENT_TYPE = "SUPPLIER_RFQ_RECEIVED";
 const CHANNEL = "WHATSAPP";
 
@@ -570,6 +572,7 @@ export async function notifySupplierRfqReceived(
       orderRecord = await prisma.order.findUnique({
         where: { id: params.orderId },
         include: {
+          site: { select: { pincode: true } },
           items: {
             include: {
               product: true,
@@ -603,7 +606,7 @@ export async function notifySupplierRfqReceived(
         where: { id: params.orderItemId },
         include: {
           product: true,
-          order: true,
+          order: { include: { site: { select: { pincode: true } } } },
           supplier: { include: { user: true } },
           candidates: {
             include: {
@@ -622,6 +625,7 @@ export async function notifySupplierRfqReceived(
         const fullOrder = await prisma.order.findUnique({
           where: { id: orderItem.orderId },
           include: {
+            site: { select: { pincode: true } },
             items: {
               include: {
                 product: true,
@@ -667,7 +671,8 @@ export async function notifySupplierRfqReceived(
     }
 
     const orderIdForUrl = orderRecord?.id ?? entityId;
-    const deliveryLocation = orderRecord?.deliveryAddress?.trim() || NO_DELIVERY_LOCATION_FALLBACK;
+    const deliveryLocation =
+      resolveSitePincode(orderRecord?.site, orderRecord?.deliveryAddress) ?? NO_DELIVERY_LOCATION_FALLBACK;
     const quoteDeadline = formatSupplierQuoteDeadlineLabel(
       resolveSupplierQuoteDeadline(orderRecord?.createdAt ?? new Date())
     );

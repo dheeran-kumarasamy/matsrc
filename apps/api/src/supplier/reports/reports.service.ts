@@ -141,7 +141,7 @@ export class SupplierReportsService {
     for (const item of items) {
       const existing = byOrder.get(item.orderId) ?? {
         orderId: item.orderId,
-        buyer: item.order.user.name ?? item.order.user.phone ?? "Builder",
+        buyer: "Buildohub",
         value: 0,
         createdAt: item.order.createdAt,
       };

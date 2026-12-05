@@ -219,7 +219,7 @@ export function renderPoPdfContent(doc: PDFKit.PDFDocument, po: any, mode: PoDoc
   let deliverToBlock: string[];
   if (!deliverTo) {
     deliverToBlock = ["Delivery address not recorded for this order"];
-  } else if (!isBuyerFacing && (deliverTo.masked || (!po.isReadyForDispatch && po.isReadyForDispatch !== undefined))) {
+  } else if (!isBuyerFacing) {
     deliverToBlock = [deliverTo.pincode ? `Site Pincode: ${deliverTo.pincode}` : "Site Pincode: Not specified"];
   } else {
     deliverToBlock = [deliverTo.name, addressLines(deliverTo), deliverTo.gstin ? `GSTIN: ${deliverTo.gstin}` : null].filter(

@@ -177,8 +177,31 @@ describe("notifySupplierRfqReceived — template variables", () => {
     const params = sentBody.template.components[0].parameters.map((p: any) => p.text);
     expect(params[0]).toBe("TMT Bar 12mm");
     expect(params[1]).toBe("50 BAG");
-    expect(params[2]).toBe("123 Site Road, Chennai");
+    expect(params[2]).toBe("See order for delivery details");
     expect(params[3]).toBe("02 Jan");
+  });
+
+  it("extracts and sends only the 6-digit pincode when site/deliveryAddress includes one", async () => {
+    const { prisma } = buildHarness({
+      orderItem: makeOrderItem({
+        order: {
+          id: "order-1",
+          deliveryAddress: "123 Site Road, Chennai",
+          site: { pincode: "600001" },
+          createdAt: new Date("2026-01-01T00:00:00Z"),
+        },
+      }),
+    });
+    process.env.NOTIFICATION_ENGINE_WHATSAPP_MODE = "dry-run";
+    await notifySupplierRfqReceived(prisma, { orderItemId: "item-1" });
+
+    expect(prisma.whatsAppMessageLog.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          parameters: ["TMT Bar 12mm", "50 BAG", "600001", "02 Jan"],
+        }),
+      })
+    );
   });
 
   it("falls back to 'See order for delivery details' when the Order has no deliveryAddress", async () => {
@@ -556,7 +579,7 @@ describe("notifySupplierRfqReceived — consolidated per-order dispatch", () => 
   it("sends exactly one consolidated message per supplier covering all their line items in the order", async () => {
     const order = {
       id: "order-multi-1",
-      deliveryAddress: "42 Site Avenue, Bengaluru",
+      deliveryAddress: "42 Site Avenue, Bengaluru 560001",
       createdAt: new Date("2026-01-01T00:00:00Z"),
       items: [
         {
@@ -606,7 +629,7 @@ describe("notifySupplierRfqReceived — consolidated per-order dispatch", () => 
     expect(sup1Log.parameters).toEqual([
       "Vizag 10mm TMT (5 MT), Vizag 12mm TMT (3 MT) +1 more",
       "3 line items (see order link)",
-      "42 Site Avenue, Bengaluru",
+      "560001",
       "02 Jan",
     ]);
 
@@ -614,7 +637,7 @@ describe("notifySupplierRfqReceived — consolidated per-order dispatch", () => 
     expect(sup2Log.parameters).toEqual([
       "Vizag 10mm TMT (5 MT), OPC 53 Cement (100 BAG)",
       "2 line items (see order link)",
-      "42 Site Avenue, Bengaluru",
+      "560001",
       "02 Jan",
     ]);
   });

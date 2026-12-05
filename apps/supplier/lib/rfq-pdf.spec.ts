@@ -94,7 +94,7 @@ describe("renderRfqPdf", () => {
   });
 
   describe("Site Name & Identity Privacy Verification (Fix 4)", () => {
-    it("1. Displays actual construction site name under Requested By when a site exists", () => {
+    it("1. Displays Buildohub (never site name) under Requested By even when a site exists", () => {
       const doc = new PDFDocument({ size: "A4", margin: 40, bufferPages: true });
       useRupeeCapableFont(doc);
       const textCalls: string[] = [];
@@ -119,10 +119,11 @@ describe("renderRfqPdf", () => {
 
       const requestedByIndex = textCalls.indexOf("Requested By");
       expect(requestedByIndex).toBeGreaterThanOrEqual(0);
-      expect(textCalls).toContain("Skyline Tower Site");
+      expect(textCalls).not.toContain("Skyline Tower Site");
+      expect(textCalls).toContain("Buildohub");
     });
 
-    it("2. Displays 'Site not specified' under Requested By when no site exists", () => {
+    it("2. Displays Buildohub under Requested By when no site exists", () => {
       const doc = new PDFDocument({ size: "A4", margin: 40, bufferPages: true });
       useRupeeCapableFont(doc);
       const textCalls: string[] = [];
@@ -136,7 +137,7 @@ describe("renderRfqPdf", () => {
 
       const requestedByIndex = textCalls.indexOf("Requested By");
       expect(requestedByIndex).toBeGreaterThanOrEqual(0);
-      expect(textCalls).toContain("Site not specified");
+      expect(textCalls[requestedByIndex + 1]).toBe("Buildohub");
     });
 
     it("3. Never renders builder personal name, email, or phone under Requested By", () => {
@@ -156,7 +157,7 @@ describe("renderRfqPdf", () => {
       expect(hasPii).toBe(false);
     });
 
-    it("4. Does not use BuildOhub as fallback under Requested By when site is null", () => {
+    it("4. Uses Buildohub under Requested By when site is null", () => {
       const doc = new PDFDocument({ size: "A4", margin: 40, bufferPages: true });
       useRupeeCapableFont(doc);
       const textCalls: string[] = [];
@@ -169,7 +170,7 @@ describe("renderRfqPdf", () => {
       renderRfqPdfContent(doc, fakeRfq({ site: null }));
 
       const requestedByIndex = textCalls.indexOf("Requested By");
-      expect(textCalls[requestedByIndex + 1]).toBe("Site not specified");
+      expect(textCalls[requestedByIndex + 1]).toBe("Buildohub");
     });
   });
 

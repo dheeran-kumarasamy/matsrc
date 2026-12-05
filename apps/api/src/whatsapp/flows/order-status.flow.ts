@@ -123,7 +123,7 @@ export class OrderStatusFlow {
         rows: purchaseOrders.map((po) => ({
           id: po.orderId,
           title: `PO ${po.poNumber}`,
-          description: `${po.order.user.name ?? po.order.user.phone ?? "Builder"} — ${po.status}`,
+          description: `Buildohub — ${po.status}`,
         })),
       };
     }
@@ -144,7 +144,7 @@ export class OrderStatusFlow {
       rows.push({
         id: item.orderId,
         title: item.product.name,
-        description: `${item.order.user.name ?? item.order.user.phone ?? "Builder"} — ${item.order.status}`,
+        description: `Buildohub — ${item.order.status}`,
       });
       if (rows.length >= 8) break;
     }

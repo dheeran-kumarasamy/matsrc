@@ -264,7 +264,7 @@ export class WhatsAppLifecycleService {
         components: [
           bodyComponent([
             supplierProfile.companyName,
-            order.user.name ?? order.user.phone ?? "A builder",
+            "Buildohub",
             this.lineItemSummary(order.items),
           ]),
         ],

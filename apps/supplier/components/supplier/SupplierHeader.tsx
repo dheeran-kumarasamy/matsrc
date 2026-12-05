@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import { NotificationBell } from "./NotificationBell";
+import { SupplierNavMobileTrigger } from "./SupplierNav";
 
 
 type SupplierHeaderProps = {
@@ -84,15 +85,18 @@ export function SupplierHeader({ kycStatus, displayName }: SupplierHeaderProps) 
     // layers at the root level, which is what actually fixes the overlap
     // (the dropdown's own z-50 is layered correctly once this encloses it).
     <header className="relative z-50 border-b border-slate-200 bg-white/90 backdrop-blur">
-      <div className="mx-auto flex h-20 max-w-[1260px] items-center justify-between px-4 sm:px-6 lg:px-8">
-        <Link href="/dashboard" className="flex items-center gap-3 rounded-lg p-1 hover:bg-slate-100" aria-label="Go to dashboard">
-          <span className="relative h-12 w-48 overflow-hidden rounded-md">
-            <Image src="/icons/logo-full.png" alt="Buildohub" fill className="object-contain" priority />
-          </span>
-          <p className="text-xl leading-none text-slate-800 sm:text-2xl">Supplier Portal</p>
-        </Link>
+      <div className="mx-auto flex h-16 max-w-[1260px] items-center justify-between gap-2 px-4 sm:h-20 sm:px-6 lg:px-8">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <SupplierNavMobileTrigger />
+          <Link href="/dashboard" className="flex min-w-0 items-center gap-2 rounded-lg p-1 hover:bg-slate-100 sm:gap-3" aria-label="Go to dashboard">
+            <span className="relative h-9 w-28 shrink-0 overflow-hidden rounded-md sm:h-12 sm:w-48">
+              <Image src="/icons/logo-full.png" alt="Buildohub" fill className="object-contain" priority />
+            </span>
+            <p className="hidden truncate text-xl leading-none text-slate-800 sm:block sm:text-2xl">Supplier Portal</p>
+          </Link>
+        </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           {/* Alerts: overlay dropdown from the bell icon, mirroring the
               builder portal's NotificationBell (apps/web) — every
               supplier-facing event already writes a Notification row (new

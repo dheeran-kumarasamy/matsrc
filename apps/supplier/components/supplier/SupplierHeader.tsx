@@ -108,13 +108,15 @@ export function SupplierHeader({ kycStatus, displayName }: SupplierHeaderProps) 
           <button
             type="button"
             onClick={() => setOpen((value) => !value)}
-            className="flex items-center gap-2 rounded-full py-1 pl-1 pr-3 hover:bg-slate-100"
+            title={displayName}
+            className="group relative flex items-center gap-2 rounded-full py-1 pl-1 pr-3 hover:bg-slate-100"
             aria-expanded={open}
-            aria-label="Open supplier menu"
+            aria-label={`Open supplier menu (${displayName})`}
           >
-            {/* Profile name requirement: shown alongside the icon, never the
-                bare icon alone. Truncated on narrow viewports so a long
-                company name never pushes the icon off-screen. */}
+            {/* Desktop: inline alongside the profile icon. Mobile (< sm):
+                kept visually compact to fit the icon row, while revealing
+                the supplier name via hover/focus tooltip below and inside the
+                opened menu. */}
             <span className="hidden max-w-[160px] truncate text-sm font-semibold text-slate-700 sm:block">
               {displayName}
             </span>
@@ -127,6 +129,14 @@ export function SupplierHeader({ kycStatus, displayName }: SupplierHeaderProps) 
             <svg viewBox="0 0 20 20" className="h-4 w-4 text-slate-700" fill="currentColor" aria-hidden="true">
               <path d="m5.2 7.5 4.8 5 4.8-5" />
             </svg>
+            {!open ? (
+              <span
+                role="tooltip"
+                className="pointer-events-none invisible absolute right-0 top-full z-50 mt-1.5 max-w-[220px] truncate whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-medium text-white opacity-0 shadow-md transition-opacity group-hover:visible group-hover:opacity-100 group-focus-visible:visible group-focus-visible:opacity-100 sm:hidden"
+              >
+                {displayName}
+              </span>
+            ) : null}
           </button>
 
           {open ? (
@@ -137,6 +147,9 @@ export function SupplierHeader({ kycStatus, displayName }: SupplierHeaderProps) 
             // full stacking-context explanation (backdrop-blur traps a
             // child's z-index inside its own context otherwise).
             <div className="absolute right-0 top-[62px] z-50 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+              <div className="border-b border-slate-200 px-4 py-2.5 sm:hidden">
+                <p className="truncate text-sm font-semibold text-slate-900">{displayName}</p>
+              </div>
               <div className="border-b border-slate-200 bg-teal-50/80 px-4 py-3 text-lg leading-none text-slate-900">
                 KYC Status <span className={statusTone[kycStatus]}>({statusLabel})</span>
               </div>

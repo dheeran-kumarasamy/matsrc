@@ -3,7 +3,13 @@
 // what this module returns — see that file's own doc comment).
 
 import { describe, expect, it } from "vitest";
-import { buildTimelineDisplayEvents, formatRecordedAt, humanizeStatus, STATUS_HEADLINES } from "./order-timeline";
+import {
+  buildTimelineDisplayEvents,
+  buildTimelineDisplayGroups,
+  formatRecordedAt,
+  humanizeStatus,
+  STATUS_HEADLINES,
+} from "./order-timeline";
 import type { OrderTrackingEvent } from "./order-timeline";
 
 function event(overrides: Partial<OrderTrackingEvent> & Pick<OrderTrackingEvent, "id">): OrderTrackingEvent {
@@ -174,5 +180,111 @@ describe("Test 10: Quotation Received timeline step display", () => {
     const result = buildTimelineDisplayEvents(tracking);
     expect(result[0].headline).toBe("Enquiry declined");
     expect(result[0].note).toBe("Cancelled by builder: found better quote elsewhere");
+  });
+});
+
+describe("Test 11: buildTimelineDisplayGroups consolidates consecutive same-status updates", () => {
+  it("consolidates multiple consecutive DISPATCHED updates under a single 'Dispatched' headline", () => {
+    const tracking: OrderTrackingEvent[] = [
+      event({
+        id: "t1",
+        status: "PROCESSING",
+        label: "Supplier confirmed enquiry",
+        note: "Supplier confirmed enquiry",
+        recordedAt: "2026-12-03T04:00:00.000Z",
+      }),
+      event({
+        id: "t2",
+        status: "DISPATCHED",
+        label: "Supplier marked order as DISPATCHED",
+        note: "Supplier marked order as DISPATCHED",
+        recordedAt: "2026-12-03T04:50:00.000Z",
+      }),
+      event({
+        id: "t3",
+        status: "DISPATCHED",
+        label: "Payment screenshot submitted — awaiting admin verification",
+        note: "Payment screenshot submitted — awaiting admin verification",
+        recordedAt: "2026-12-03T04:54:00.000Z",
+      }),
+      event({
+        id: "t4",
+        status: "DISPATCHED",
+        label: "Payment verified by admin (order already DISPATCHED)",
+        note: "Payment verified by admin (order already DISPATCHED)",
+        recordedAt: "2026-12-03T04:55:00.000Z",
+      }),
+    ];
+
+    const groups = buildTimelineDisplayGroups(tracking);
+    expect(groups).toHaveLength(2);
+
+    expect(groups[0]).toEqual({
+      id: "t1",
+      headline: "Confirmed",
+      isLatest: false,
+      updates: [
+        {
+          id: "t1",
+          formattedRecordedAt: formatRecordedAt("2026-12-03T04:00:00.000Z"),
+          note: "Supplier confirmed enquiry",
+        },
+      ],
+    });
+
+    expect(groups[1]).toEqual({
+      id: "t2",
+      headline: "Dispatched",
+      isLatest: true,
+      updates: [
+        {
+          id: "t2",
+          formattedRecordedAt: formatRecordedAt("2026-12-03T04:50:00.000Z"),
+          note: "Supplier marked order as DISPATCHED",
+        },
+        {
+          id: "t3",
+          formattedRecordedAt: formatRecordedAt("2026-12-03T04:54:00.000Z"),
+          note: "Payment screenshot submitted — awaiting admin verification",
+        },
+        {
+          id: "t4",
+          formattedRecordedAt: formatRecordedAt("2026-12-03T04:55:00.000Z"),
+          note: "Payment verified by admin (order already DISPATCHED)",
+        },
+      ],
+    });
+  });
+
+  it("keeps Enquiry sent and Quotation Received separate even when both have PLACED status", () => {
+    const tracking: OrderTrackingEvent[] = [
+      event({
+        id: "t1",
+        status: "PLACED",
+        label: "Pending supplier confirmation",
+        note: "Pending supplier confirmation",
+        recordedAt: "2026-10-07T05:00:00.000Z",
+      }),
+      event({
+        id: "t2",
+        status: "PLACED",
+        label: "Supplier submitted quotation for enquiry",
+        note: "Supplier submitted quotation for enquiry",
+        recordedAt: "2026-10-07T06:00:00.000Z",
+      }),
+    ];
+
+    const groups = buildTimelineDisplayGroups(tracking);
+    expect(groups).toHaveLength(2);
+    expect(groups[0].headline).toBe("Enquiry sent");
+    expect(groups[0].isLatest).toBe(false);
+    expect(groups[1].headline).toBe("Quotation Received");
+    expect(groups[1].isLatest).toBe(true);
+  });
+
+  it("returns empty array for empty or missing input", () => {
+    expect(buildTimelineDisplayGroups([])).toEqual([]);
+    expect(buildTimelineDisplayGroups(undefined)).toEqual([]);
+    expect(buildTimelineDisplayGroups(null)).toEqual([]);
   });
 });

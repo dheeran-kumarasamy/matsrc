@@ -20,7 +20,7 @@
 // used only for the CANCELLED special case and the Group & Save pooling
 // context below — never to invent a tracking history entry that doesn't
 // exist.
-import { buildTimelineDisplayEvents, type OrderTrackingEvent } from "@/lib/order-timeline";
+import { buildTimelineDisplayGroups, type OrderTrackingEvent } from "@/lib/order-timeline";
 
 export type { OrderTrackingEvent };
 
@@ -48,7 +48,7 @@ export default function OrderTimeline({ status, tracking, isAggregated, poolLock
     );
   }
 
-  const events = buildTimelineDisplayEvents(tracking);
+  const groups = buildTimelineDisplayGroups(tracking);
 
   // Group & Save / aggregation context (unrelated to OrderTracking — see
   // AggregationPool/AggregationParticipant) is preserved unchanged; this
@@ -88,27 +88,33 @@ export default function OrderTimeline({ status, tracking, isAggregated, poolLock
         </div>
       ))}
 
-      {events.length === 0 ? (
+      {groups.length === 0 ? (
         <p className="text-sm font-medium text-[color:var(--posh-fg-muted)]">
           Tracking updates will appear here as your order progresses.
         </p>
       ) : (
-        events.map((event, i) => (
-          <div key={event.id} className="flex gap-4 pb-6 last:pb-0 relative">
-            {i < events.length - 1 && (
+        groups.map((group, i) => (
+          <div key={group.id} className="flex gap-4 pb-6 last:pb-0 relative">
+            {i < groups.length - 1 && (
               <div className="absolute left-3.5 top-7 bottom-0 w-0.5 bg-[color:var(--posh-primary)]" />
             )}
             <div
               className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 text-xs font-bold z-10 bg-[color:var(--posh-primary)] text-[color:var(--posh-primary-fg)] ${
-                event.isLatest ? "ring-4 ring-[color:var(--posh-border)]" : ""
+                group.isLatest ? "ring-4 ring-[color:var(--posh-border)]" : ""
               }`}
             >
               ✓
             </div>
             <div className="pt-0.5">
-              <p className="text-sm font-bold text-[color:var(--posh-fg)]">{event.headline}</p>
-              <p className="text-xs font-medium text-[color:var(--posh-fg-muted)]">{event.formattedRecordedAt}</p>
-              {event.note ? <p className="mt-0.5 text-xs font-medium text-[color:var(--posh-fg-muted)]">{event.note}</p> : null}
+              <p className="text-sm font-bold text-[color:var(--posh-fg)]">{group.headline}</p>
+              <div className="mt-1 space-y-2.5">
+                {group.updates.map((update) => (
+                  <div key={update.id}>
+                    <p className="text-xs font-medium text-[color:var(--posh-fg-muted)]">{update.formattedRecordedAt}</p>
+                    {update.note ? <p className="mt-0.5 text-xs font-medium text-[color:var(--posh-fg-muted)]">{update.note}</p> : null}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         ))

@@ -41,6 +41,19 @@ export type OrderTimelineDisplayEvent = {
   isLatest: boolean;
 };
 
+export type OrderTimelineUpdate = {
+  id: string;
+  formattedRecordedAt: string;
+  note: string | null;
+};
+
+export type OrderTimelineGroup = {
+  id: string;
+  headline: string;
+  updates: OrderTimelineUpdate[];
+  isLatest: boolean;
+};
+
 // Mirrors the existing OrderStatusBadge/legacy static-step labels so the
 // wording customers already recognise stays consistent — used as the
 // headline for each real tracking event.
@@ -127,4 +140,38 @@ export function buildTimelineDisplayEvents(tracking: OrderTrackingEvent[] | unde
       isLatest: i === events.length - 1,
     };
   });
+}
+
+/**
+ * Consolidates consecutive tracking events that share the same resolved status
+ * headline into a single timeline step with multiple chronological updates,
+ * so repeated status headings (e.g. multiple updates while DISPATCHED) are not
+ * duplicated above every update.
+ */
+export function buildTimelineDisplayGroups(tracking: OrderTrackingEvent[] | undefined | null): OrderTimelineGroup[] {
+  const flatEvents = buildTimelineDisplayEvents(tracking);
+  const groups: OrderTimelineGroup[] = [];
+
+  for (const event of flatEvents) {
+    const update: OrderTimelineUpdate = {
+      id: event.id,
+      formattedRecordedAt: event.formattedRecordedAt,
+      note: event.note,
+    };
+    const previousGroup = groups[groups.length - 1];
+    if (previousGroup && previousGroup.headline === event.headline) {
+      previousGroup.updates.push(update);
+      previousGroup.isLatest = event.isLatest;
+      continue;
+    }
+
+    groups.push({
+      id: event.id,
+      headline: event.headline,
+      updates: [update],
+      isLatest: event.isLatest,
+    });
+  }
+
+  return groups;
 }

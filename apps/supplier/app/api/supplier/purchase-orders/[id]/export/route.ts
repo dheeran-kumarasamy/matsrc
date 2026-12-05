@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import PDFDocument from "pdfkit";
 import { auth } from "@/auth";
-import { prisma, checkOrderDispatchEligibility } from "@matsrc/db";
+import { prisma, checkOrderDispatchEligibility, resolveSitePincode } from "@matsrc/db";
 import { ensureSupplierContext } from "@/lib/supplier-data";
 import { resolveSupplierOrderReference } from "@/lib/order-display";
-import { getBuyerDisplayName, resolveSitePincode } from "@/lib/buyer-display";
+import { getBuyerDisplayName } from "@/lib/buyer-display";
 import { useRupeeCapableFont } from "@/lib/pdf-fonts";
 import { renderPoPdfContent, type PoDocumentMode } from "@/lib/purchase-order-pdf";
 

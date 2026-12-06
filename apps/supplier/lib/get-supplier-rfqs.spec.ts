@@ -13,8 +13,10 @@ const { quickRequestRows, orderItemRows } = vi.hoisted(() => {
   };
 });
 
-vi.mock("@matsrc/db", () => {
+vi.mock("@matsrc/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@matsrc/db")>();
   return {
+    ...actual,
     prisma: {
       // ensureSupplierContext (called internally by getSupplierRfqs) looks
       // this up first — always resolve to a supplier that already has a

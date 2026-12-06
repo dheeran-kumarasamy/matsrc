@@ -40,8 +40,10 @@ vi.mock("@vercel/functions", () => ({
   waitUntil: vi.fn(),
 }));
 
-vi.mock("@matsrc/db", () => {
+vi.mock("@matsrc/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@matsrc/db")>();
   return {
+    ...actual,
     prisma: {
       user: {
         findUniqueOrThrow: vi.fn(() => Promise.resolve(userRow)),

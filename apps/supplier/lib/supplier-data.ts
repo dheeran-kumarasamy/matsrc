@@ -43,6 +43,13 @@ import { sendWhatsAppMessage } from "./twilio-whatsapp";
 import { isValidOrderStatusTransition } from "./order-status-transitions";
 import { resolveSupplierOrderReference } from "./order-display";
 import { getBuyerDisplayName } from "./buyer-display";
+import {
+  buildMarketScrollItems,
+  type CategoryMarketMetric,
+  type MarketScrollItem,
+} from "./market-scroller";
+
+export type { MarketScrollItem };
 
 
 
@@ -296,15 +303,6 @@ export async function ensureSupplierContext(email: string): Promise<SupplierCont
   return { user, supplierProfile: user.supplierProfile };
 }
 
-export type MarketScrollItem = {
-  category: string;
-  type: "market" | "mine";
-  label: string;
-  primaryValue: string;
-  subValue: string;
-  sharePercent: number | null;
-};
-
 export async function getMarketScrollerData(email: string): Promise<MarketScrollItem[]> {
   const { supplierProfile } = await ensureSupplierContext(email);
 
@@ -322,74 +320,139 @@ export async function getMarketScrollerData(email: string): Promise<MarketScroll
   if (supplierCategories.length === 0) return [];
 
   const categoryIds = supplierCategories.map((category) => category.id);
-  const categoryMap = Object.fromEntries(supplierCategories.map((category) => [category.id, category.name]));
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
   type AggRow = {
     categoryId: string;
-    totalQty: bigint | number | null;
-    totalRevenue: bigint | number | null;
-    myQty: bigint | number | null;
-    myRevenue: bigint | number | null;
+    total30dQty: number | null;
+    total30dValue: number | null;
+    my30dQty: number | null;
+    my30dValue: number | null;
+    totalAllQty: number | null;
+    totalAllValue: number | null;
+    myAllQty: number | null;
+    myAllValue: number | null;
   };
 
-  const rows = await withPoolTimeoutRetry<AggRow[]>(() =>
-    prisma.$queryRaw`
-      SELECT
-        p."categoryId" AS "categoryId",
-        COALESCE(SUM(oi.quantity), 0)::bigint AS "totalQty",
-        COALESCE(SUM(oi.quantity * oi."unitPrice"), 0)::bigint AS "totalRevenue",
-        COALESCE(SUM(CASE WHEN oi."supplierId" = ${supplierProfile.id} THEN oi.quantity ELSE 0 END), 0)::bigint AS "myQty",
-        COALESCE(SUM(CASE WHEN oi."supplierId" = ${supplierProfile.id} THEN oi.quantity * oi."unitPrice" ELSE 0 END), 0)::bigint AS "myRevenue"
-      FROM "OrderItem" oi
-      JOIN "Product" p ON oi."productId" = p.id
-      WHERE p."categoryId" = ANY(${categoryIds}::text[])
-      GROUP BY p."categoryId"
-    `,
+  const [rows, openRfqItems, pendingDispatchItems, deliveredItems] = await withPoolTimeoutRetry(() =>
+    Promise.all([
+      prisma.$queryRaw<AggRow[]>`
+        SELECT
+          p."categoryId" AS "categoryId",
+          COALESCE(SUM(CASE WHEN o."createdAt" >= ${thirtyDaysAgo} THEN oi.quantity ELSE 0 END), 0)::double precision AS "total30dQty",
+          COALESCE(SUM(CASE WHEN o."createdAt" >= ${thirtyDaysAgo} THEN oi.quantity * COALESCE(oi."supplierUnitPrice", oi."unitPrice") ELSE 0 END), 0)::double precision AS "total30dValue",
+          COALESCE(SUM(CASE WHEN o."createdAt" >= ${thirtyDaysAgo} AND oi."supplierId" = ${supplierProfile.id} THEN oi.quantity ELSE 0 END), 0)::double precision AS "my30dQty",
+          COALESCE(SUM(CASE WHEN o."createdAt" >= ${thirtyDaysAgo} AND oi."supplierId" = ${supplierProfile.id} THEN oi.quantity * COALESCE(oi."supplierUnitPrice", oi."unitPrice") ELSE 0 END), 0)::double precision AS "my30dValue",
+          COALESCE(SUM(oi.quantity), 0)::double precision AS "totalAllQty",
+          COALESCE(SUM(oi.quantity * COALESCE(oi."supplierUnitPrice", oi."unitPrice")), 0)::double precision AS "totalAllValue",
+          COALESCE(SUM(CASE WHEN oi."supplierId" = ${supplierProfile.id} THEN oi.quantity ELSE 0 END), 0)::double precision AS "myAllQty",
+          COALESCE(SUM(CASE WHEN oi."supplierId" = ${supplierProfile.id} THEN oi.quantity * COALESCE(oi."supplierUnitPrice", oi."unitPrice") ELSE 0 END), 0)::double precision AS "myAllValue"
+        FROM "OrderItem" oi
+        JOIN "Order" o ON oi."orderId" = o.id
+        JOIN "Product" p ON oi."productId" = p.id
+        WHERE p."categoryId" = ANY(${categoryIds}::text[])
+          AND o.status::text != 'CANCELLED'
+        GROUP BY p."categoryId"
+      `,
+      prisma.orderItem.findMany({
+        where: {
+          order: { status: "PLACED", selectedSupplierId: null },
+          OR: [
+            { supplierId: supplierProfile.id },
+            { candidates: { some: { supplierId: supplierProfile.id, status: "PENDING" } } },
+          ],
+        },
+        select: {
+          orderId: true,
+          quantity: true,
+          unitPrice: true,
+          supplierUnitPrice: true,
+          candidates: {
+            where: { supplierId: supplierProfile.id, status: "PENDING" },
+            select: { unitPrice: true },
+            take: 1,
+          },
+        },
+      }),
+      prisma.orderItem.findMany({
+        where: {
+          supplierId: supplierProfile.id,
+          order: {
+            status: "PROCESSING",
+            OR: [{ selectedSupplierId: null }, { selectedSupplierId: supplierProfile.id }],
+          },
+        },
+        select: {
+          orderId: true,
+          quantity: true,
+          unitPrice: true,
+          supplierUnitPrice: true,
+        },
+      }),
+      prisma.orderItem.findMany({
+        where: {
+          supplierId: supplierProfile.id,
+          order: { status: "DELIVERED" },
+        },
+        select: {
+          orderId: true,
+          quantity: true,
+          unitPrice: true,
+          supplierUnitPrice: true,
+        },
+      }),
+    ]),
   );
 
-  const items: MarketScrollItem[] = [];
+  const rowMap = new Map(rows.map((row) => [row.categoryId, row]));
+  const categoryMetrics: CategoryMarketMetric[] = supplierCategories.map((category) => {
+    const row = rowMap.get(category.id);
+    return {
+      categoryId: category.id,
+      category: category.name,
+      total30dQty: Number(row?.total30dQty ?? 0),
+      total30dValue: Number(row?.total30dValue ?? 0),
+      my30dQty: Number(row?.my30dQty ?? 0),
+      my30dValue: Number(row?.my30dValue ?? 0),
+      totalAllQty: Number(row?.totalAllQty ?? 0),
+      totalAllValue: Number(row?.totalAllValue ?? 0),
+      myAllQty: Number(row?.myAllQty ?? 0),
+      myAllValue: Number(row?.myAllValue ?? 0),
+    };
+  });
 
-  for (const row of rows) {
-    const category = categoryMap[row.categoryId] ?? "Products";
-    const totalQty = Number(row.totalQty ?? 0);
-    const totalRevenue = Number(row.totalRevenue ?? 0);
-    const myQty = Number(row.myQty ?? 0);
-    const myRevenue = Number(row.myRevenue ?? 0);
-    const sharePercent = totalQty > 0 ? Math.round((myQty / totalQty) * 100) : 0;
-
-    items.push({
-      category,
-      type: "market",
-      label: `${category} · Platform Volume`,
-      primaryValue: `${totalQty.toLocaleString("en-IN")} units`,
-      subValue: `${formatCurrency(totalRevenue)} total platform revenue`,
-      sharePercent: null,
-    });
-
-    items.push({
-      category,
-      type: "mine",
-      label: `${category} · Your Delivery`,
-      primaryValue: `${myQty.toLocaleString("en-IN")} units`,
-      subValue: `${formatCurrency(myRevenue)} earned · ${sharePercent}% market share`,
-      sharePercent,
-    });
+  const openRfqOrderIds = new Set<string>();
+  let openRfqValue = 0;
+  for (const item of openRfqItems) {
+    openRfqOrderIds.add(item.orderId);
+    const price = item.candidates[0]?.unitPrice ?? item.supplierUnitPrice ?? item.unitPrice;
+    openRfqValue += Number(price) * item.quantity;
   }
 
-  if (items.length === 0) {
-    for (const category of supplierCategories) {
-      items.push({
-        category: category.name,
-        type: "market",
-        label: `${category.name} · Platform Volume`,
-        primaryValue: "No orders yet",
-        subValue: "Market volume appears once buyers place orders",
-        sharePercent: null,
-      });
-    }
+  const pendingDispatchOrderIds = new Set<string>();
+  let pendingDispatchValue = 0;
+  for (const item of pendingDispatchItems) {
+    pendingDispatchOrderIds.add(item.orderId);
+    const price = item.supplierUnitPrice ?? item.unitPrice;
+    pendingDispatchValue += Number(price) * item.quantity;
   }
 
-  return items;
+  const deliveredOrderIds = new Set<string>();
+  let deliveredOrderValue = 0;
+  for (const item of deliveredItems) {
+    deliveredOrderIds.add(item.orderId);
+    const price = item.supplierUnitPrice ?? item.unitPrice;
+    deliveredOrderValue += Number(price) * item.quantity;
+  }
+
+  return buildMarketScrollItems(categoryMetrics, {
+    openRfqCount: openRfqOrderIds.size,
+    openRfqValue,
+    pendingDispatchCount: pendingDispatchOrderIds.size,
+    pendingDispatchValue,
+    deliveredOrderCount: deliveredOrderIds.size,
+    deliveredOrderValue,
+  });
 }
 
 // ─────────────────────────────────────────────

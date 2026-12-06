@@ -38,7 +38,8 @@ const { userRow, orderItemFindFirstRow, orderItemFindManyRows, orderRows } = vi.
 
 vi.mock("@vercel/functions", () => ({ waitUntil: vi.fn() }));
 
-vi.mock("@matsrc/db", () => {
+vi.mock("@matsrc/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@matsrc/db")>();
   const orderFindUnique = vi.fn((args: any) => {
     const row = orderRows.get(args.where.id);
     if (!row) return Promise.resolve(null);
@@ -91,6 +92,7 @@ vi.mock("@matsrc/db", () => {
   prisma.$transaction = vi.fn((callback: any) => callback(prisma));
 
   return {
+    ...actual,
     prisma,
     notifyCustomerOrderStatusChanged: vi.fn(() => Promise.resolve()),
     notifyPaymentRequired: vi.fn(() => Promise.resolve()),

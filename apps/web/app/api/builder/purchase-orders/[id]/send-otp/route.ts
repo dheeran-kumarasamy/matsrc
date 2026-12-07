@@ -3,6 +3,7 @@ import { PurchaseOrderStatus, OtpPurpose } from "@matsrc/db";
 import { prisma, getOrCreateBuilder, getUserCtx } from "@/lib/builder-db";
 import { normalizePhone } from "@/lib/contact-verification/validation";
 import { issueOtpChallenge, deliverOtp, deliverOtpViaWhatsApp, checkOtpSendRateLimit } from "@/lib/otp-service";
+import { isPoApprovalOtpRequired } from "@/lib/po-approval-config";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +37,13 @@ function resolveWhatsappTarget(builder: {
 // never let another builder trigger an OTP send for someone else's PO.
 export async function POST(request: Request, { params }: { params: { id: string } }) {
   try {
+    if (!isPoApprovalOtpRequired()) {
+      return NextResponse.json(
+        { error: "OTP verification is currently disabled for purchase order approval." },
+        { status: 400 }
+      );
+    }
+
     const ctx = getUserCtx(request);
     const user = await getOrCreateBuilder(ctx.userId, ctx.email, ctx.name);
 

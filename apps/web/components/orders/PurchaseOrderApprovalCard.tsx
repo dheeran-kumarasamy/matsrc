@@ -14,6 +14,7 @@ import {
   type OrderStatus,
 } from "@/lib/order-cancellation";
 import { formatCurrency, formatProductPrice } from "@/lib/currency";
+import { isPoApprovalOtpRequired } from "@/lib/po-approval-config";
 
 type PurchaseOrderLineItem = {
   id: string;
@@ -78,9 +79,15 @@ const STATUS_STYLES: Record<string, string> = {
 };
 
 // UF-04/PO: In-app review, edit, digital approval and issuance of a Purchase Order.
-// Approval requires a 6-digit OTP (e-signature equivalent) — no physical signature,
-// stamp, print, or upload is ever required.
-export default function PurchaseOrderApprovalCard({ po: initialPo }: { po: PurchaseOrderDetail }) {
+// Supports OTP-gated approval (when requireOtp is enabled) or direct name &
+// designation approval when OTP is temporarily disabled via po-approval-config.
+export default function PurchaseOrderApprovalCard({
+  po: initialPo,
+  requireOtp = isPoApprovalOtpRequired(),
+}: {
+  po: PurchaseOrderDetail;
+  requireOtp?: boolean;
+}) {
   const router = useRouter();
   const [po, setPo] = useState(initialPo);
   const [notes, setNotes] = useState(po.notes ?? "");
@@ -199,14 +206,16 @@ export default function PurchaseOrderApprovalCard({ po: initialPo }: { po: Purch
     }
   }
 
+  const hasApproverIdentity = approverName.trim().length > 0 && approverDesignation.trim().length > 0;
+
   async function approve() {
     setApproving(true);
     setError(null);
     try {
       const updated = await builderApiPost<PurchaseOrderDetail>(`/purchase-orders/${po.id}/approve`, {
-        otp,
-        approverName,
-        approverDesignation,
+        ...(requireOtp ? { otp } : {}),
+        approverName: approverName.trim(),
+        approverDesignation: approverDesignation.trim(),
       });
       setPo(updated);
       setShowOtp(false);
@@ -215,7 +224,7 @@ export default function PurchaseOrderApprovalCard({ po: initialPo }: { po: Purch
       setOtpDeliveryMessage(null);
       router.refresh();
     } catch (err: any) {
-      setError(err.message ?? "Approval failed. Check the OTP and try again.");
+      setError(err.message ?? "Approval failed. Please check your details and try again.");
     } finally {
       setApproving(false);
     }
@@ -245,8 +254,10 @@ export default function PurchaseOrderApprovalCard({ po: initialPo }: { po: Purch
               en-IN) — causing "Text content does not match server-rendered
               HTML" (React error #425). Pin the locale explicitly, matching the
               "en-IN" convention already used elsewhere in this file/app. */}
-          {new Date(po.approvedAt).toLocaleString("en-IN")}. This OTP-based approval is the legal e-signature equivalent —
-          no physical signature was required.
+          {new Date(po.approvedAt).toLocaleString("en-IN")}.{" "}
+          {requireOtp
+            ? "This OTP-based approval is the legal e-signature equivalent — no physical signature was required."
+            : "This in-app digital approval was recorded electronically — no physical signature was required."}
         </div>
       ) : null}
 
@@ -487,7 +498,47 @@ export default function PurchaseOrderApprovalCard({ po: initialPo }: { po: Purch
         {isDraft ? (
           showOtp ? (
             <div className="w-full max-w-sm space-y-2 rounded-lg border border-slate-200 p-3">
-              {!otpSent ? (
+              {!requireOtp ? (
+                <>
+                  <p className="text-xs text-slate-500">
+                    Enter the approving person&apos;s name and designation to approve and issue this purchase order.
+                  </p>
+                  <input
+                    type="text"
+                    value={approverName}
+                    onChange={(e) => setApproverName(e.target.value)}
+                    placeholder="Approver name *"
+                    required
+                    className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="text"
+                    value={approverDesignation}
+                    onChange={(e) => setApproverDesignation(e.target.value)}
+                    placeholder="Designation *"
+                    required
+                    className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      onClick={approve}
+                      disabled={approving || !hasApproverIdentity}
+                      className="flex-1 rounded-md bg-[color:var(--posh-primary)] px-3 py-2 text-sm font-semibold text-[color:var(--posh-primary-fg)] disabled:opacity-60"
+                    >
+                      {approving ? "Approving..." : "Confirm & Issue PO"}
+                    </button>
+                    <button
+                      onClick={() => {
+                        setShowOtp(false);
+                        setError(null);
+                      }}
+                      className="rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </>
+              ) : !otpSent ? (
                 // C37 fix: no OTP input is shown until a real OTP has
                 // actually been requested/sent — the previous implementation
                 // let the user type any 6-digit number here with nothing

@@ -3,6 +3,7 @@ import { PurchaseOrderStatus, notifySupplierPoReceived, OtpPurpose } from "@mats
 import { prisma, getOrCreateBuilder, getUserCtx } from "@/lib/builder-db";
 import { serializePurchaseOrder, purchaseOrderInclude } from "@/lib/purchase-order-utils";
 import { verifyOtpChallenge, checkOtpVerifyRateLimit } from "@/lib/otp-service";
+import { isPoApprovalOtpRequired } from "@/lib/po-approval-config";
 
 export const dynamic = "force-dynamic";
 
@@ -23,9 +24,21 @@ export async function POST(request: Request, { params }: { params: { id: string 
     const user = await getOrCreateBuilder(ctx.userId, ctx.email, ctx.name);
     const body = await request.json().catch(() => ({}));
 
-    const otp = typeof body.otp === "string" ? body.otp : "";
-    if (!/^\d{6}$/.test(otp)) {
-      return NextResponse.json({ error: "A valid 6-digit OTP is required to approve this purchase order" }, { status: 400 });
+    const requireOtp = isPoApprovalOtpRequired();
+    const approverName = typeof body.approverName === "string" ? body.approverName.trim() : "";
+    const approverDesignation = typeof body.approverDesignation === "string" ? body.approverDesignation.trim() : "";
+
+    let otp = "";
+    if (requireOtp) {
+      otp = typeof body.otp === "string" ? body.otp : "";
+      if (!/^\d{6}$/.test(otp)) {
+        return NextResponse.json({ error: "A valid 6-digit OTP is required to approve this purchase order" }, { status: 400 });
+      }
+    } else if (!approverName || !approverDesignation) {
+      return NextResponse.json(
+        { error: "Approver name and designation are required to approve and issue this purchase order" },
+        { status: 400 }
+      );
     }
 
     const po = await prisma.purchaseOrder.findFirst({
@@ -46,36 +59,36 @@ export async function POST(request: Request, { params }: { params: { id: string 
       return NextResponse.json({ error: "Only draft purchase orders can be approved" }, { status: 400 });
     }
 
-    if (!po.builder.email) {
-      return NextResponse.json({ error: "No registered email on file for this account" }, { status: 400 });
+    if (requireOtp) {
+      if (!po.builder.email) {
+        return NextResponse.json({ error: "No registered email on file for this account" }, { status: 400 });
+      }
+
+      const verifyRateLimit = checkOtpVerifyRateLimit(`${user.id}:${po.id}`, OtpPurpose.PO_APPROVAL_OTP);
+      if (!verifyRateLimit.allowed) {
+        return NextResponse.json({ error: "Too many attempts. Please try again later." }, { status: 429 });
+      }
+
+      // Digital approval gate: real OTP verification, not a shape check.
+      // Scoped to purpose + identifier (the builder's own registered email —
+      // the same identifier /send-otp issued the challenge against) + this
+      // exact purchaseOrderId.
+      const verified = await verifyOtpChallenge(
+        {
+          purpose: OtpPurpose.PO_APPROVAL_OTP,
+          identifier: po.builder.email,
+          userId: user.id,
+          purchaseOrderId: po.id,
+        },
+        otp
+      );
+
+      if (!verified.ok) {
+        const status = verified.code === "NOT_FOUND" || verified.code === "EXPIRED" ? 400 : 401;
+        return NextResponse.json({ error: verified.message }, { status });
+      }
     }
 
-    const verifyRateLimit = checkOtpVerifyRateLimit(`${user.id}:${po.id}`, OtpPurpose.PO_APPROVAL_OTP);
-    if (!verifyRateLimit.allowed) {
-      return NextResponse.json({ error: "Too many attempts. Please try again later." }, { status: 429 });
-    }
-
-    // Digital approval gate: real OTP verification, not a shape check.
-    // Scoped to purpose + identifier (the builder's own registered email —
-    // the same identifier /send-otp issued the challenge against) + this
-    // exact purchaseOrderId.
-    const verified = await verifyOtpChallenge(
-      {
-        purpose: OtpPurpose.PO_APPROVAL_OTP,
-        identifier: po.builder.email,
-        userId: user.id,
-        purchaseOrderId: po.id,
-      },
-      otp
-    );
-
-    if (!verified.ok) {
-      const status = verified.code === "NOT_FOUND" || verified.code === "EXPIRED" ? 400 : 401;
-      return NextResponse.json({ error: verified.message }, { status });
-    }
-
-    const approverName = typeof body.approverName === "string" ? body.approverName.trim() : "";
-    const approverDesignation = typeof body.approverDesignation === "string" ? body.approverDesignation.trim() : "";
     const approverLabel = [approverName, approverDesignation].filter(Boolean).join(" · ") || user.name || user.email;
 
     const updated = await prisma.purchaseOrder.update({

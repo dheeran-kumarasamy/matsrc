@@ -2,7 +2,7 @@
 // auth context, and the OTP service are mocked; no real database/network
 // calls. Placed under lib/ to match vitest.config.ts's include pattern.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PurchaseOrderStatus } from "@matsrc/db";
 
 const getUserCtx = vi.fn((..._args: unknown[]) => ({ userId: "user-1", email: "builder@example.com", name: "Builder" }));
@@ -72,10 +72,15 @@ function fakePo(overrides: Partial<Record<string, unknown>> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  process.env.NEXT_PUBLIC_REQUIRE_PO_APPROVAL_OTP = "true";
   getUserCtx.mockReturnValue({ userId: "user-1", email: "builder@example.com", name: "Builder" });
   getOrCreateBuilder.mockResolvedValue({ id: "user-1", email: "builder@example.com", name: "Builder" });
   checkOtpSendRateLimit.mockReturnValue({ allowed: true, remaining: 10, retryAfterMs: 0 });
   checkOtpVerifyRateLimit.mockReturnValue({ allowed: true, remaining: 10, retryAfterMs: 0 });
+});
+
+afterEach(() => {
+  delete process.env.NEXT_PUBLIC_REQUIRE_PO_APPROVAL_OTP;
 });
 
 describe("POST /purchase-orders/[id]/send-otp (C37)", () => {
@@ -295,5 +300,65 @@ describe("POST /purchase-orders/[id]/approve (C37)", () => {
 
     expect(res.status).toBe(400);
     expect(verifyOtpChallenge).not.toHaveBeenCalled();
+  });
+});
+
+describe("PO Approval without OTP (default mode — name & designation required)", () => {
+  beforeEach(() => {
+    delete process.env.NEXT_PUBLIC_REQUIRE_PO_APPROVAL_OTP;
+  });
+
+  it("blocks /send-otp with 400 while OTP verification is disabled", async () => {
+    const { POST } = await import("@/app/api/builder/purchase-orders/[id]/send-otp/route");
+    const res = await POST(makeRequest({}), { params: { id: "po-1" } });
+
+    expect(res.status).toBe(400);
+    expect(issueOtpChallenge).not.toHaveBeenCalled();
+  });
+
+  it("rejects /approve when approverName or approverDesignation is missing", async () => {
+    const { POST } = await import("@/app/api/builder/purchase-orders/[id]/approve/route");
+
+    const missingDesignation = await POST(
+      makeRequest({ approverName: "Arun Kumar" }),
+      { params: { id: "po-1" } }
+    );
+    expect(missingDesignation.status).toBe(400);
+
+    const missingName = await POST(
+      makeRequest({ approverDesignation: "Site Manager" }),
+      { params: { id: "po-1" } }
+    );
+    expect(missingName.status).toBe(400);
+    expect(verifyOtpChallenge).not.toHaveBeenCalled();
+    expect(purchaseOrderUpdate).not.toHaveBeenCalled();
+  });
+
+  it("issues the PO using approverName and approverDesignation without calling verifyOtpChallenge", async () => {
+    purchaseOrderFindFirst.mockResolvedValue(
+      fakePo({
+        builder: { id: "user-1", email: null, phone: null, name: "Builder" },
+      })
+    );
+    purchaseOrderUpdate.mockResolvedValue(
+      fakePo({ status: PurchaseOrderStatus.ISSUED, approvedBy: "Arun Kumar · Site Manager" })
+    );
+
+    const { POST } = await import("@/app/api/builder/purchase-orders/[id]/approve/route");
+    const res = await POST(
+      makeRequest({ approverName: "Arun Kumar", approverDesignation: "Site Manager" }),
+      { params: { id: "po-1" } }
+    );
+
+    expect(res.status).toBe(200);
+    expect(verifyOtpChallenge).not.toHaveBeenCalled();
+    expect(purchaseOrderUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: PurchaseOrderStatus.ISSUED,
+          approvedBy: "Arun Kumar · Site Manager",
+        }),
+      })
+    );
   });
 });

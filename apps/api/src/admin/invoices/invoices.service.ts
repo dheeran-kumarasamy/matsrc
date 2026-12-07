@@ -14,9 +14,15 @@ import {
   resolveBuyerBilledLineRate,
   assertFullOrderSnapshotIntegrity,
   InconsistentOrderSnapshotError,
+  createZipArchive,
+  formatZipDownloadDateTag,
+  MAX_BULK_INVOICE_ZIP_COUNT,
+  parseFilterDateEnd,
+  parseFilterDateStart,
 } from "@matsrc/db";
 import { BUILDOHUB_COMPANY } from "src/common/company-info";
 import { PrismaService } from "src/prisma/prisma.service";
+import { renderInvoicePdf } from "./invoice-pdf.util";
 
 // Buyer Invoice / Frozen Order Snapshot Reconciliation (Phase 5B) —
 // tolerance for comparing two already-independently-rounded currency
@@ -1092,6 +1098,174 @@ export class InvoicesService {
       generatedAt: invoice.generatedAt,
       createdAt: invoice.createdAt,
       updatedAt: invoice.updatedAt,
+    };
+  }
+
+  private buildAdminInvoiceExportWhere(filters: {
+    buyerId?: string;
+    supplierId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    paymentStatus?: string;
+  }) {
+    const startDate = parseFilterDateStart(filters.dateFrom);
+    const endDate = parseFilterDateEnd(filters.dateTo);
+    if (startDate && endDate && startDate > endDate) {
+      throw new BadRequestException("Start date must be on or before end date.");
+    }
+
+    const where: any = {
+      status: "GENERATED",
+    };
+
+    if (filters.buyerId && filters.buyerId !== "ALL") {
+      where.builderId = filters.buyerId;
+    }
+
+    if (filters.supplierId && filters.supplierId !== "ALL") {
+      where.supplierId = filters.supplierId;
+    }
+
+    if (startDate || endDate) {
+      where.invoiceDate = {};
+      if (startDate) where.invoiceDate.gte = startDate;
+      if (endDate) where.invoiceDate.lte = endDate;
+    }
+
+    const normalizedPaymentStatus = filters.paymentStatus?.toUpperCase();
+    if (
+      normalizedPaymentStatus &&
+      normalizedPaymentStatus !== "ALL" &&
+      ["PENDING", "PENDING_VERIFICATION", "PAID", "FAILED", "REFUNDED"].includes(normalizedPaymentStatus)
+    ) {
+      where.order = { paymentStatus: normalizedPaymentStatus };
+    }
+
+    return where;
+  }
+
+  async previewAdminBulkExport(filters: {
+    buyerId?: string;
+    supplierId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    paymentStatus?: string;
+  }) {
+    const where = this.buildAdminInvoiceExportWhere(filters);
+
+    const [rows, buyers, suppliers] = await Promise.all([
+      this.prisma.invoice.findMany({
+        where,
+        orderBy: [{ invoiceDate: "desc" }, { createdAt: "desc" }],
+        select: {
+          id: true,
+          invoiceNumber: true,
+          invoiceDate: true,
+          totalAmount: true,
+          paymentStatus: true,
+          enquiryId: true,
+          order: { select: { enquiryId: true, orderNumber: true, paymentStatus: true } },
+          builder: { select: { id: true, name: true, legalName: true, tradeName: true, email: true } },
+          supplier: { select: { id: true, companyName: true } },
+        },
+      }),
+      this.prisma.user.findMany({
+        where: { invoicesAsBuilder: { some: { status: "GENERATED" } } },
+        select: { id: true, name: true, legalName: true, tradeName: true, email: true },
+        orderBy: { name: "asc" },
+      }),
+      this.prisma.supplierProfile.findMany({
+        where: { invoices: { some: { status: "GENERATED" } } },
+        select: { id: true, companyName: true },
+        orderBy: { companyName: "asc" },
+      }),
+    ]);
+
+    const totalAmount = roundCurrency(rows.reduce((sum, row) => sum + Number(row.totalAmount), 0));
+
+    return {
+      count: rows.length,
+      totalAmount,
+      maxLimit: MAX_BULK_INVOICE_ZIP_COUNT,
+      buyers: buyers.map((b) => ({
+        id: b.id,
+        label: b.tradeName || b.legalName || b.name || b.email || b.id,
+      })),
+      suppliers: suppliers.map((s) => ({
+        id: s.id,
+        label: s.companyName,
+      })),
+      invoices: rows.slice(0, 50).map((row) => ({
+        id: row.id,
+        invoiceNumber: row.invoiceNumber,
+        invoiceDate: row.invoiceDate,
+        totalAmount: Math.round(Number(row.totalAmount)),
+        paymentStatus: row.order?.paymentStatus ?? row.paymentStatus,
+        orderRef: row.order?.orderNumber ?? row.order?.enquiryId ?? row.enquiryId ?? null,
+        buyerName: row.builder?.tradeName || row.builder?.legalName || row.builder?.name || row.builder?.email || "Buyer",
+        supplierName: row.supplier?.companyName ?? "Supplier",
+      })),
+    };
+  }
+
+  async exportAdminBulkZip(filters: {
+    buyerId?: string;
+    supplierId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    paymentStatus?: string;
+  }): Promise<{ buffer: Buffer; fileName: string }> {
+    const where = this.buildAdminInvoiceExportWhere(filters);
+
+    const matchedIds = await this.prisma.invoice.findMany({
+      where,
+      orderBy: [{ invoiceDate: "desc" }, { createdAt: "desc" }],
+      select: { id: true },
+      take: MAX_BULK_INVOICE_ZIP_COUNT + 1,
+    });
+
+    if (matchedIds.length === 0) {
+      throw new NotFoundException("No generated buyer invoices found for the selected filters.");
+    }
+
+    if (matchedIds.length > MAX_BULK_INVOICE_ZIP_COUNT) {
+      throw new BadRequestException(
+        `Found more than ${MAX_BULK_INVOICE_ZIP_COUNT} invoices. Please narrow your buyer, supplier, or date range filter.`
+      );
+    }
+
+    const invoices = await this.prisma.invoice.findMany({
+      where: { id: { in: matchedIds.map((r) => r.id) } },
+      orderBy: [{ invoiceDate: "desc" }, { createdAt: "desc" }],
+      include: {
+        ...this.detailInclude(),
+      },
+    });
+
+    const entries = await Promise.all(
+      invoices.map(async (invoice) => {
+        const serialized = this.serialize(invoice, { includeMarkupDetail: true });
+        const pdfBuffer = await renderInvoicePdf(serialized);
+        const buyerTag = (
+          invoice.builder?.tradeName ||
+          invoice.builder?.legalName ||
+          invoice.builder?.name ||
+          ""
+        )
+          .trim()
+          .replace(/[^a-zA-Z0-9_-]+/g, "_")
+          .replace(/^_+|_+$/g, "")
+          .slice(0, 40);
+        const entryName = buyerTag ? `${invoice.invoiceNumber}_${buyerTag}.pdf` : `${invoice.invoiceNumber}.pdf`;
+        return { name: entryName, data: pdfBuffer };
+      })
+    );
+
+    const buffer = createZipArchive(entries);
+    const dateTag = formatZipDownloadDateTag(filters.dateFrom, filters.dateTo);
+    return {
+      buffer,
+      fileName: `buildohub-buyer-invoices-${dateTag}.zip`,
     };
   }
 }

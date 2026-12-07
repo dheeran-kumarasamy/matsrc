@@ -28,6 +28,41 @@ export class SupplierInvoicesController {
     return this.supplierInvoicesService.findAll(status);
   }
 
+  @Get("bulk-export/preview")
+  previewBulkExport(
+    @Query("supplierId") supplierId?: string,
+    @Query("dateFrom") dateFrom?: string,
+    @Query("dateTo") dateTo?: string,
+    @Query("settlementStatus") settlementStatus?: string,
+  ) {
+    return this.supplierInvoicesService.previewBulkExport({
+      supplierId,
+      dateFrom,
+      dateTo,
+      settlementStatus,
+    });
+  }
+
+  @Get("bulk-export")
+  async downloadBulkExport(
+    @Res() res: Response,
+    @Query("supplierId") supplierId?: string,
+    @Query("dateFrom") dateFrom?: string,
+    @Query("dateTo") dateTo?: string,
+    @Query("settlementStatus") settlementStatus?: string,
+  ) {
+    const { buffer, fileName } = await this.supplierInvoicesService.exportBulkZip({
+      supplierId,
+      dateFrom,
+      dateTo,
+      settlementStatus,
+    });
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
+    res.setHeader("Cache-Control", "private, no-store");
+    res.send(buffer);
+  }
+
   @Get(":id")
   findOne(@Param("id") id: string) {
     return this.supplierInvoicesService.findOne(id);

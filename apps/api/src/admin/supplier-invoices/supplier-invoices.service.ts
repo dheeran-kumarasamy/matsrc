@@ -6,6 +6,13 @@ import {
   roundCurrency,
   getStateCode,
   notifyPaymentRequiredOnSupplierInvoiceConfirmed,
+  classifySupplierSettlementStatus,
+  createZipArchive,
+  formatZipDownloadDateTag,
+  MAX_BULK_INVOICE_ZIP_COUNT,
+  parseFilterDateEnd,
+  parseFilterDateStart,
+  type SupplierSettlementStatus,
 } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { ReviewSupplierInvoiceLineItemsDto } from "./dto/review-line-items.dto";
@@ -830,6 +837,180 @@ export class SupplierInvoicesService {
         lineTaxAmount: toNumber(li.lineTaxAmount),
         lineTotal: toNumber(li.lineTotal),
       })),
+    };
+  }
+
+  private async queryFilteredSupplierInvoicesForExport(filters: {
+    supplierId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    settlementStatus?: string;
+  }) {
+    const startDate = parseFilterDateStart(filters.dateFrom);
+    const endDate = parseFilterDateEnd(filters.dateTo);
+    if (startDate && endDate && startDate > endDate) {
+      throw new BadRequestException("Start date must be on or before end date.");
+    }
+
+    const where: any = {};
+    if (filters.supplierId && filters.supplierId !== "ALL") {
+      where.supplierId = filters.supplierId;
+    }
+
+    // Supplier invoice date filter uses `supplierInvoiceDate`, falling back to `uploadedAt` when blank.
+    if (startDate || endDate) {
+      const range: any = {};
+      if (startDate) range.gte = startDate;
+      if (endDate) range.lte = endDate;
+      where.OR = [
+        { supplierInvoiceDate: { not: null, ...range } },
+        { supplierInvoiceDate: null, uploadedAt: range },
+      ];
+    }
+
+    const rows = await this.prisma.supplierInvoice.findMany({
+      where,
+      orderBy: [{ uploadedAt: "desc" }],
+      select: {
+        id: true,
+        orderId: true,
+        status: true,
+        fileName: true,
+        supplierInvoiceNumber: true,
+        supplierInvoiceDate: true,
+        uploadedAt: true,
+        confirmedTotalAmount: true,
+        supplierConfirmedTotalAmount: true,
+        order: { select: { id: true, enquiryId: true, orderNumber: true } },
+        supplier: { select: { id: true, companyName: true } },
+        payments: { select: { amount: true } },
+      },
+    });
+
+    const targetSettlement = filters.settlementStatus?.toUpperCase() ?? "ALL";
+    const enriched = rows
+      .map((row) => {
+        const rawPayable = row.supplierConfirmedTotalAmount ?? row.confirmedTotalAmount;
+        const confirmedTotal = rawPayable !== null && rawPayable !== undefined ? toNumber(rawPayable) : null;
+        const amountPaid = roundCurrency((row.payments ?? []).reduce((sum, p) => sum + toNumber(p.amount), 0));
+        const settlementStatus = classifySupplierSettlementStatus({
+          invoiceStatus: row.status,
+          confirmedTotalAmount: confirmedTotal,
+          amountPaid,
+        });
+        return {
+          ...row,
+          confirmedTotalAmount: confirmedTotal,
+          amountPaid,
+          settlementStatus,
+          effectiveDate: row.supplierInvoiceDate ?? row.uploadedAt,
+        };
+      })
+      .filter((row) => {
+        if (targetSettlement === "ALL") return true;
+        return row.settlementStatus === (targetSettlement as SupplierSettlementStatus);
+      });
+
+    enriched.sort((a, b) => new Date(b.effectiveDate).getTime() - new Date(a.effectiveDate).getTime());
+    return enriched;
+  }
+
+  async previewBulkExport(filters: {
+    supplierId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    settlementStatus?: string;
+  }) {
+    const [filtered, suppliers] = await Promise.all([
+      this.queryFilteredSupplierInvoicesForExport(filters),
+      this.prisma.supplierProfile.findMany({
+        where: { supplierInvoices: { some: {} } },
+        select: { id: true, companyName: true },
+        orderBy: { companyName: "asc" },
+      }),
+    ]);
+
+    const totalPayable = roundCurrency(
+      filtered.reduce((sum, row) => sum + (row.confirmedTotalAmount ?? 0), 0)
+    );
+    const totalPaid = roundCurrency(filtered.reduce((sum, row) => sum + row.amountPaid, 0));
+
+    return {
+      count: filtered.length,
+      totalPayable,
+      totalPaid,
+      maxLimit: MAX_BULK_INVOICE_ZIP_COUNT,
+      suppliers: suppliers.map((s) => ({ id: s.id, label: s.companyName })),
+      invoices: filtered.slice(0, 50).map((row) => ({
+        id: row.id,
+        supplierInvoiceNumber: row.supplierInvoiceNumber,
+        fileName: row.fileName,
+        effectiveDate: row.effectiveDate,
+        invoiceStatus: row.status,
+        settlementStatus: row.settlementStatus,
+        confirmedTotalAmount: row.confirmedTotalAmount,
+        amountPaid: row.amountPaid,
+        orderRef: row.order?.orderNumber ?? row.order?.enquiryId ?? row.orderId,
+        supplierName: row.supplier?.companyName ?? "Supplier",
+      })),
+    };
+  }
+
+  async exportBulkZip(filters: {
+    supplierId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    settlementStatus?: string;
+  }): Promise<{ buffer: Buffer; fileName: string }> {
+    const filtered = await this.queryFilteredSupplierInvoicesForExport(filters);
+
+    if (filtered.length === 0) {
+      throw new NotFoundException("No supplier-uploaded invoices found for the selected filters.");
+    }
+
+    if (filtered.length > MAX_BULK_INVOICE_ZIP_COUNT) {
+      throw new BadRequestException(
+        `Found more than ${MAX_BULK_INVOICE_ZIP_COUNT} supplier invoices. Please narrow your supplier or date range filter.`
+      );
+    }
+
+    const withBytes = await this.prisma.supplierInvoice.findMany({
+      where: { id: { in: filtered.map((r) => r.id) } },
+      select: {
+        id: true,
+        fileData: true,
+        fileName: true,
+        supplierInvoiceNumber: true,
+        order: { select: { enquiryId: true, orderNumber: true } },
+        supplier: { select: { companyName: true } },
+      },
+    });
+
+    const rowOrder = new Map(filtered.map((item, idx) => [item.id, idx]));
+    withBytes.sort((a, b) => (rowOrder.get(a.id) ?? 0) - (rowOrder.get(b.id) ?? 0));
+
+    const entries = withBytes.map((row) => {
+      const supplierTag = (row.supplier?.companyName ?? "Supplier")
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]+/g, "_")
+        .replace(/^_+|_+$/g, "")
+        .slice(0, 40);
+      const refTag = (row.supplierInvoiceNumber || row.order?.orderNumber || row.order?.enquiryId || row.id)
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]+/g, "_")
+        .slice(0, 40);
+      const entryName = `${supplierTag}_${refTag}_${row.fileName}`;
+      return {
+        name: entryName,
+        data: Buffer.from(row.fileData),
+      };
+    });
+
+    const buffer = createZipArchive(entries);
+    const dateTag = formatZipDownloadDateTag(filters.dateFrom, filters.dateTo);
+    return {
+      buffer,
+      fileName: `buildohub-supplier-invoices-${dateTag}.zip`,
     };
   }
 }

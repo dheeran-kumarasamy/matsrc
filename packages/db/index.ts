@@ -186,6 +186,12 @@ export * from "./lib/supplier-display";
 // Admin intentional order cancellation (allowed at any stage, including post-PO).
 export * from "./lib/admin-order-cancellation";
 
+// Zero-dependency PKZIP builder for invoice bulk exports.
+export * from "./lib/zip-archive";
+
+// Shared date-range parsing and settlement filters for bulk invoice ZIP exports.
+export * from "./lib/invoice-export-filters";
+
 import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };

@@ -23,6 +23,7 @@ import { builderApiGet } from "@/lib/api";
 import { REPORT_DEFINITIONS } from "@/lib/reports-definitions";
 import type { ReportDefinition } from "@/lib/reports-types";
 import ReportResult from "@/components/reports/ReportResult";
+import InvoiceZipExportPanel from "@/components/reports/InvoiceZipExportPanel";
 import { recordReportUsage } from "@/lib/report-usage";
 
 // Report ids that have no backing data source / are intentionally not shown.
@@ -51,6 +52,7 @@ const DATA_SOURCE_STYLES: Record<string, string> = {
 export default function ReportsExplorer() {
   const router = useRouter();
   const [openId, setOpenId] = useState<string | null>(null);
+  const [showInvoiceZip, setShowInvoiceZip] = useState(false);
   const [data, setData] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
@@ -59,6 +61,7 @@ export default function ReportsExplorer() {
 
   const close = useCallback(() => {
     setOpenId(null);
+    setShowInvoiceZip(false);
     setData(null);
     setError(false);
     setLoading(false);
@@ -66,13 +69,13 @@ export default function ReportsExplorer() {
 
   // Escape closes the overlay (same behaviour as the posh-web-flair design).
   useEffect(() => {
-    if (!openId) return;
+    if (!openId && !showInvoiceZip) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openId, close]);
+  }, [openId, showInvoiceZip, close]);
 
   // Fetch the report's real data whenever an overlay is opened. Also
   // records this as a real "report opened" event (see lib/report-usage.ts)
@@ -129,6 +132,23 @@ export default function ReportsExplorer() {
           </p>
         </button>
 
+        <button
+          type="button"
+          onClick={() => setShowInvoiceZip(true)}
+          className="flex flex-col gap-3 rounded-3xl border border-[color:var(--posh-border)] bg-[rgba(var(--posh-wash-rgb),0.04)] p-6 text-left shadow-sm transition-all duration-300 hover:-translate-y-0.5 hover:bg-[rgba(var(--posh-wash-rgb),0.08)] hover:shadow-lg"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <h2 className="report-display text-xl text-[color:var(--posh-fg)]">Download Invoices (ZIP)</h2>
+            <span className="shrink-0 rounded-full border border-[color:var(--posh-border)] bg-[color:var(--posh-bg-card)] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-[color:var(--posh-primary)]">
+              Account data
+            </span>
+          </div>
+          <p className="text-xs font-medium leading-relaxed text-[color:var(--posh-primary)]">
+            Download all generated GST tax invoice PDFs bundled in a single ZIP archive, filtered by date range,
+            construction site, or payment status.
+          </p>
+        </button>
+
         {VISIBLE_REPORTS.map((report) => (
           <button
             key={report.id}
@@ -150,6 +170,43 @@ export default function ReportsExplorer() {
           </button>
         ))}
       </div>
+
+      {showInvoiceZip ? (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 backdrop-blur-sm md:p-10"
+          onClick={close}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Download Invoices (ZIP)"
+        >
+          <section
+            onClick={(event) => event.stopPropagation()}
+            className="report-body w-full max-w-4xl rounded-3xl border border-slate-200 bg-[color:var(--posh-bg-card)] p-6 shadow-xl md:p-10"
+          >
+            <div className="flex items-start justify-between gap-6">
+              <div>
+                <h2 className="report-display text-3xl text-slate-900 md:text-4xl">Download Invoices (ZIP)</h2>
+                <p className="mt-2 text-xs font-medium leading-relaxed text-slate-600">
+                  Filter your BuildOHub GST tax invoices by date range, site, or payment status and download them as a
+                  single ZIP of individual PDF files.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close report"
+                onClick={close}
+                className="shrink-0 rounded-full border border-slate-200 p-2 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-6">
+              <InvoiceZipExportPanel />
+            </div>
+          </section>
+        </div>
+      ) : null}
 
       {active ? (
         <div

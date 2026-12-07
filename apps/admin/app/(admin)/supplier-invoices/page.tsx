@@ -39,18 +39,26 @@ export default async function SupplierInvoicesPage({ searchParams }: { searchPar
 
   return (
     <div className="space-y-4">
-      <div className="panel flex flex-wrap gap-2 p-3">
-        {FILTERS.map((option) => (
-          <Link
-            key={option}
-            href={option === "All" ? "/supplier-invoices" : `/supplier-invoices?filter=${encodeURIComponent(option)}`}
-            className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-              filter === option ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
-            }`}
-          >
-            {option}
-          </Link>
-        ))}
+      <div className="panel flex flex-wrap items-center justify-between gap-2 p-3">
+        <div className="flex flex-wrap gap-2">
+          {FILTERS.map((option) => (
+            <Link
+              key={option}
+              href={option === "All" ? "/supplier-invoices" : `/supplier-invoices?filter=${encodeURIComponent(option)}`}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                filter === option ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              {option}
+            </Link>
+          ))}
+        </div>
+        <Link
+          href="/reports"
+          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+        >
+          Bulk Export ZIP →
+        </Link>
       </div>
       <SupplierInvoiceQueue items={items} />
     </div>

@@ -6,7 +6,15 @@ import { adminApiGet } from "@/lib/api";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const access = await requireAdminAccess();
-  const links = MENU_CONFIG.filter((menu) => access.menus.includes(menu.key)).map((menu) => ({
+  const canSeeReports =
+    access.role === "SUPER_ADMIN" ||
+    access.menus.includes("reports") ||
+    access.menus.includes("orders") ||
+    access.menus.includes("payments") ||
+    access.menus.includes("supplier-invoices");
+  const links = MENU_CONFIG.filter((menu) =>
+    menu.key === "reports" ? canSeeReports : access.menus.includes(menu.key)
+  ).map((menu) => ({
     href: menu.href,
     label: menu.label,
     group: menu.group,

@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Post, Res, UseGuards } from "@nestjs/common";
+import { Controller, Get, Param, Post, Query, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
 import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
@@ -69,5 +69,51 @@ export class AdminInvoicesController {
   @Post()
   async generate(@Param("orderId") orderId: string, @CurrentUser() user: any) {
     return this.invoicesService.generate(orderId, user.userId);
+  }
+}
+
+@Controller("admin/invoices")
+@UseGuards(OptionalJwtAuthGuard, RoleGuard)
+@Roles("ADMIN")
+export class AdminInvoicesBulkController {
+  constructor(private readonly invoicesService: InvoicesService) {}
+
+  @Get("bulk-export/preview")
+  previewBulkExport(
+    @Query("buyerId") buyerId?: string,
+    @Query("supplierId") supplierId?: string,
+    @Query("dateFrom") dateFrom?: string,
+    @Query("dateTo") dateTo?: string,
+    @Query("paymentStatus") paymentStatus?: string,
+  ) {
+    return this.invoicesService.previewAdminBulkExport({
+      buyerId,
+      supplierId,
+      dateFrom,
+      dateTo,
+      paymentStatus,
+    });
+  }
+
+  @Get("bulk-export")
+  async downloadBulkExport(
+    @Res() res: Response,
+    @Query("buyerId") buyerId?: string,
+    @Query("supplierId") supplierId?: string,
+    @Query("dateFrom") dateFrom?: string,
+    @Query("dateTo") dateTo?: string,
+    @Query("paymentStatus") paymentStatus?: string,
+  ) {
+    const { buffer, fileName } = await this.invoicesService.exportAdminBulkZip({
+      buyerId,
+      supplierId,
+      dateFrom,
+      dateTo,
+      paymentStatus,
+    });
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
+    res.setHeader("Cache-Control", "private, no-store");
+    res.send(buffer);
   }
 }

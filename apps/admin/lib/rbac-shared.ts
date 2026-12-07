@@ -13,6 +13,7 @@ export const MENU_CONFIG = [
   { key: "payments", href: "/payments", label: "Payment Verification", group: "buyer" },
   { key: "advance-payments", href: "/advance-payments", label: "Advance Payments", group: "buyer" },
   { key: "orders", href: "/orders", label: "Orders & RFQs", group: "admin" },
+  { key: "reports", href: "/reports", label: "Reports & Exports", group: "admin" },
   { key: "disputes", href: "/disputes", label: "Disputes", group: "admin" },
   { key: "aggregation", href: "/aggregation", label: "Aggregation Pools", group: "admin" },
   { key: "catalog", href: "/catalog", label: "Catalog Master Data", group: "admin" },

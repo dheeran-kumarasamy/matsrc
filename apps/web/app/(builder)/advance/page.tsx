@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { builderApiGet } from "@/lib/api";
 import AddAdvanceForm from "@/components/advance/AddAdvanceForm";
@@ -43,9 +44,17 @@ export default function AdvanceBalancePage() {
 
   return (
     <div className="posh-body mx-auto max-w-2xl space-y-5">
-      <header>
-        <p className="posh-eyebrow">Buildohub</p>
-        <h1 className="posh-page-title mt-2">Advance Balance</h1>
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="posh-eyebrow">Buildohub</p>
+          <h1 className="posh-page-title mt-2">Advance Balance</h1>
+        </div>
+        <Link
+          href="/ledger"
+          className="text-xs font-semibold text-[color:var(--posh-primary)] underline-offset-4 hover:underline"
+        >
+          View Full Order & Payment Ledger →
+        </Link>
       </header>
 
       <div className="posh-card space-y-4 p-6">

@@ -36,9 +36,10 @@ describe("isProtectedRoute", () => {
     expect(isProtectedRoute("/newdashboard")).toBe(true);
   });
 
-  it("protects the standalone reports explorer", () => {
+  it("protects the standalone reports explorer and account ledger", () => {
     expect(isProtectedRoute("/reports")).toBe(true);
     expect(isProtectedRoute("/reports/site-wise")).toBe(true);
+    expect(isProtectedRoute("/ledger")).toBe(true);
   });
 
   it("does not protect unrelated public routes", () => {

@@ -8,6 +8,7 @@
 export const PROTECTED_PREFIXES = [
   "/newdashboard",
   "/orders",
+  "/ledger",
   "/reports",
   "/notifications",
   "/watchlist",

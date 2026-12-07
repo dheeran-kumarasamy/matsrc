@@ -30,6 +30,7 @@ const links: { href: string; label: string }[] = [
   { href: "/sourcing", label: "AI Sourcing Assistant" },
   { href: "/orders", label: "My Orders" },
   { href: "/advance", label: "Advance Balance" },
+  { href: "/ledger", label: "Account Ledger" },
 ];
 
 // Shared by BOTH the desktop sidebar (BuilderNav) and the mobile Sheet drawer

@@ -134,6 +134,22 @@ export default function ReportsExplorer() {
 
         <button
           type="button"
+          onClick={() => router.push("/ledger")}
+          className="flex flex-col gap-3 rounded-3xl border border-[color:var(--posh-border)] bg-[rgba(var(--posh-wash-rgb),0.04)] p-6 text-left shadow-sm transition-all duration-300 hover:-translate-y-0.5 hover:bg-[rgba(var(--posh-wash-rgb),0.08)] hover:shadow-lg"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <h2 className="report-display text-xl text-[color:var(--posh-fg)]">Account Ledger</h2>
+            <span className="shrink-0 rounded-full border border-[color:var(--posh-border)] bg-[color:var(--posh-bg-card)] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-[color:var(--posh-primary)]">
+              Account data
+            </span>
+          </div>
+          <p className="text-xs font-medium leading-relaxed text-[color:var(--posh-primary)]">
+            Order-wise purchases, payments made to Buildohub, advance settlements, running balance, and CSV/PDF export.
+          </p>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setShowInvoiceZip(true)}
           className="flex flex-col gap-3 rounded-3xl border border-[color:var(--posh-border)] bg-[rgba(var(--posh-wash-rgb),0.04)] p-6 text-left shadow-sm transition-all duration-300 hover:-translate-y-0.5 hover:bg-[rgba(var(--posh-wash-rgb),0.08)] hover:shadow-lg"
         >

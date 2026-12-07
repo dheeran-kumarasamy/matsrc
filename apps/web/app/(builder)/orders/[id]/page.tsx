@@ -250,6 +250,8 @@ export default async function OrderDetailPage({ params }: { params: { id: string
         >
           {(order.cancellationActor ?? resolveCancellationActorFromTracking(order.tracking)) === "BUILDER"
             ? "You cancelled this enquiry and stopped further processing. You can review the details and place a fresh enquiry if needed."
+            : (order.cancellationActor ?? resolveCancellationActorFromTracking(order.tracking)) === "ADMIN"
+            ? "This order was cancelled by Buildohub Admin. Please review the status details or contact support if you have questions."
             : "Supplier declined this enquiry. You can review the details and place a fresh order if needed."}
         </div>
       ) : null}
@@ -424,6 +426,8 @@ export default async function OrderDetailPage({ params }: { params: { id: string
               {order.status === "CANCELLED"
                 ? (order.cancellationActor ?? resolveCancellationActorFromTracking(order.tracking)) === "BUILDER"
                   ? "This enquiry was cancelled by you, so payment is not available."
+                  : (order.cancellationActor ?? resolveCancellationActorFromTracking(order.tracking)) === "ADMIN"
+                  ? "This order was cancelled by Buildohub Admin, so payment is not available."
                   : "This enquiry was declined, so payment is not available."
                 : order.status === "PLACED"
                 ? "Waiting for supplier confirmation before payment becomes available."

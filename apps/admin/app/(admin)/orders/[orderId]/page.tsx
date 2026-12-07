@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ADMIN_CANCELLATION_REASONS, prisma } from "@matsrc/db";
 import { adminApiGet } from "@/lib/api";
 import { requireAdminAccess } from "@/lib/rbac";
 import { AdminQuotationReview, type AdminQuotationData } from "@/components/admin/AdminQuotationReview";
 import { AdminConfirmDeliveryButton } from "@/components/admin/AdminConfirmDeliveryButton";
+import { AdminCancelOrderButton } from "@/components/admin/AdminCancelOrderButton";
 
 type RfqSummary = {
   id: string;
@@ -25,14 +27,32 @@ export default async function AdminRfqDetailPage({ params }: { params: { orderId
 
   let rfq: RfqSummary | null = null;
   let quotationData: AdminQuotationData | null = null;
+  let orderMeta: {
+    orderNumber: string | null;
+    paymentStatus: string;
+    purchaseOrders: Array<{ poNumber: string; status: string }>;
+    invoice: { invoiceNumber: string; status: string } | null;
+  } | null = null;
 
   try {
-    const [rfqRes, quotesRes] = await Promise.all([
+    const [rfqRes, quotesRes, dbMeta] = await Promise.all([
       adminApiGet<RfqSummary>(`/admin/orders/${params.orderId}/rfq`),
       adminApiGet<AdminQuotationData>(`/admin/orders/${params.orderId}/quotes`).catch(() => null),
+      prisma.order
+        .findUnique({
+          where: { id: params.orderId },
+          select: {
+            orderNumber: true,
+            paymentStatus: true,
+            purchaseOrders: { select: { poNumber: true, status: true }, orderBy: { version: "desc" } },
+            invoice: { select: { invoiceNumber: true, status: true } },
+          },
+        })
+        .catch(() => null),
     ]);
     rfq = rfqRes;
     quotationData = quotesRes;
+    orderMeta = dbMeta;
   } catch {
     notFound();
   }
@@ -41,6 +61,14 @@ export default async function AdminRfqDetailPage({ params }: { params: { orderId
     notFound();
   }
 
+  const poNumbers = orderMeta?.purchaseOrders.map((po) => po.poNumber) ?? [];
+  const activeInvoiceNumber =
+    orderMeta?.invoice?.status === "GENERATED"
+      ? orderMeta.invoice.invoiceNumber
+      : rfq.activeInvoice?.status === "GENERATED"
+      ? rfq.activeInvoice.invoiceNumber
+      : null;
+
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
@@ -48,7 +76,12 @@ export default async function AdminRfqDetailPage({ params }: { params: { orderId
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">RFQ / Enquiry</p>
           <h1 className="mt-1 text-2xl font-extrabold text-slate-950">#{rfq.rfqNumber}</h1>
           <p className="mt-1 text-sm text-slate-600">
-            {new Date(rfq.createdAt).toLocaleDateString("en-IN")} · Status: <span className="font-semibold text-slate-900">{rfq.status}</span>
+            {new Date(rfq.createdAt).toLocaleDateString("en-IN")} · Status:{" "}
+            <span className={`font-semibold ${rfq.status === "CANCELLED" ? "text-rose-700" : "text-slate-900"}`}>
+              {rfq.status}
+            </span>
+            {orderMeta?.orderNumber ? ` · Order: ${orderMeta.orderNumber}` : ""}
+            {poNumbers.length > 0 ? ` · PO: ${poNumbers.join(", ")}` : ""}
           </p>
         </div>
 
@@ -82,8 +115,26 @@ export default async function AdminRfqDetailPage({ params }: { params: { orderId
           {rfq.status === "DISPATCHED" ? (
             <AdminConfirmDeliveryButton orderId={params.orderId} />
           ) : null}
+          {rfq.status !== "CANCELLED" ? (
+            <AdminCancelOrderButton
+              orderId={params.orderId}
+              orderRef={rfq.rfqNumber}
+              status={rfq.status}
+              orderNumber={orderMeta?.orderNumber}
+              paymentStatus={orderMeta?.paymentStatus}
+              poNumbers={poNumbers}
+              activeInvoiceNumber={activeInvoiceNumber}
+              reasons={ADMIN_CANCELLATION_REASONS}
+            />
+          ) : null}
         </div>
       </div>
+
+      {rfq.status === "CANCELLED" ? (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-5 py-3.5 text-sm font-semibold text-rose-800">
+          This order is cancelled. Supplier fulfilment is stopped and any active buyer invoice has been marked CANCELLED.
+        </div>
+      ) : null}
 
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <h2 className="text-base font-bold text-slate-950">Buyer Information</h2>

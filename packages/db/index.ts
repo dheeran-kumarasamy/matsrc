@@ -183,6 +183,9 @@ export * from "./lib/ratings-summary";
 // Shared request/report-scoped supplier anonymizer ("Supplier 1", "Supplier 2", ...).
 export * from "./lib/supplier-display";
 
+// Admin intentional order cancellation (allowed at any stage, including post-PO).
+export * from "./lib/admin-order-cancellation";
+
 import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };

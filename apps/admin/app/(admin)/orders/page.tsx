@@ -82,7 +82,13 @@ export default async function AdminOrdersPage() {
                       </div>
                     </td>
                     <td className="px-6 py-4">
-                      <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-slate-100 text-slate-800">
+                      <span
+                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                          order.status === "CANCELLED"
+                            ? "bg-rose-100 text-rose-800"
+                            : "bg-slate-100 text-slate-800"
+                        }`}
+                      >
                         {order.status}
                       </span>
                     </td>

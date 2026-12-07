@@ -122,6 +122,19 @@ describe("getCancellationActor", () => {
   it("returns UNKNOWN when there is no CANCELLED entry at all", () => {
     expect(getCancellationActor([{ status: "PLACED", note: "Order placed" }])).toBe("UNKNOWN");
   });
+
+  it("attributes admin-cancelled orders to ADMIN even if the reason mentions buyer or supplier", () => {
+    expect(
+      getCancellationActor([
+        { status: "CANCELLED", note: "Cancelled by admin (ops@buildohub.in): Buyer requested cancellation" },
+      ])
+    ).toBe("ADMIN");
+    expect(
+      getReadOnlyStatusLabel("CANCELLED", [
+        { status: "CANCELLED", note: "Cancelled by admin (ops@buildohub.in): Supplier unable to fulfil / stock-out after PO" },
+      ])
+    ).toBe("Cancelled by Admin");
+  });
 });
 
 describe("isValidOrderStatusTransition — backend transition guard", () => {

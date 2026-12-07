@@ -104,11 +104,11 @@ export function builderCancellationRejectionReason(status: OrderStatus): string 
   return "This order can no longer be cancelled — it has already moved past the stage where cancellation is allowed";
 }
 
-export type CancellationActor = "BUILDER" | "SUPPLIER" | "UNKNOWN";
+export type CancellationActor = "BUILDER" | "SUPPLIER" | "ADMIN" | "UNKNOWN";
 
 /**
  * Inspects CANCELLED tracking entries (newest-first) to attribute whether the
- * buyer cancelled the enquiry or the supplier declined it.
+ * buyer, supplier, or Buildohub admin cancelled the order.
  */
 export function resolveCancellationActorFromTracking(
   tracking: Array<{ status?: string | null; note?: string | null; label?: string | null }> | null | undefined
@@ -119,6 +119,7 @@ export function resolveCancellationActorFromTracking(
     if (entry?.status !== "CANCELLED") continue;
     const text = (entry.note ?? entry.label ?? "").toLowerCase();
     if (!text) return "UNKNOWN";
+    if (text.includes("cancelled by admin") || text.includes("admin")) return "ADMIN";
     if (text.includes("builder") || text.includes("buyer")) return "BUILDER";
     if (text.includes("supplier") || text.includes("declined")) return "SUPPLIER";
     return "UNKNOWN";

@@ -63,28 +63,27 @@ export function isValidOrderStatusTransition(current: OrderStatus, next: OrderSt
 // cancels an order.
 export type TrackingEntryLike = { status: OrderStatus; note?: string | null };
 
-export type CancellationActor = "BUILDER" | "SUPPLIER" | "UNKNOWN";
+export type CancellationActor = "BUILDER" | "SUPPLIER" | "ADMIN" | "UNKNOWN";
 
 // Inspects the most recent CANCELLED tracking entry's note to determine who
 // cancelled the order. Every existing cancellation code path already writes
 // a distinguishing note:
+//   - admin-initiated: "Cancelled by admin (...)"
+//     (packages/db/lib/admin-order-cancellation.ts)
 //   - builder-initiated: "Cancelled by builder"
 //     (apps/web/app/api/builder/orders/[id]/cancel/route.ts) or
 //     "Builder opted out of aggregation pool" (aggregation opt-out)
 //   - supplier-initiated: "All eligible suppliers declined this enquiry" or
 //     the legacy fallback "Supplier marked order as cancelled"
 //     (apps/supplier/lib/supplier-data.ts / apps/api's mirrored service)
-// `tracking` is expected ordered ascending by recordedAt (as every existing
-// query already does, e.g. `orderBy: { recordedAt: "asc" }` in
-// getSupplierOrderDetail) so the LAST matching entry is the most recent one.
-// A legacy/unknown record (no matching keyword, or no CANCELLED entry at
-// all) is never guessed — it resolves to "UNKNOWN" rather than being
-// misattributed to either actor.
+// Check "admin" first so an admin reason mentioning "buyer" or "supplier"
+// is never misattributed to them.
 export function getCancellationActor(tracking: TrackingEntryLike[]): CancellationActor {
   for (let i = tracking.length - 1; i >= 0; i--) {
     const entry = tracking[i];
     if (entry.status !== "CANCELLED") continue;
     const note = (entry.note ?? "").toLowerCase();
+    if (note.includes("cancelled by admin") || note.includes("admin")) return "ADMIN";
     if (note.includes("builder")) return "BUILDER";
     if (note.includes("supplier") || note.includes("declined")) return "SUPPLIER";
     return "UNKNOWN";
@@ -107,6 +106,7 @@ export function getReadOnlyStatusLabel(status: OrderStatus, tracking: TrackingEn
   if (status === "OUT_FOR_DELIVERY") return "Out for delivery (Awaiting buyer delivery confirmation)";
   if (status === "CANCELLED") {
     const actor = getCancellationActor(tracking);
+    if (actor === "ADMIN") return "Cancelled by Admin";
     if (actor === "BUILDER") return "Cancelled by Builder";
     if (actor === "SUPPLIER") return "Declined by Supplier";
     // Legacy/unknown-actor cancellation — never guess, use the safe generic.

@@ -109,6 +109,12 @@ describe("resolveCancellationActorFromTracking", () => {
         { status: "CANCELLED", note: "All eligible suppliers declined this enquiry" },
       ])
     ).toBe("SUPPLIER");
+
+    expect(
+      resolveCancellationActorFromTracking([
+        { status: "CANCELLED", note: "Cancelled by admin (ops@buildohub.in): Buyer requested cancellation" },
+      ])
+    ).toBe("ADMIN");
   });
 });
 

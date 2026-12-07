@@ -256,14 +256,26 @@ export async function closeCompetingSuppliersForOrder(
 
 /**
  * Closes out all open supplier candidates and quotes across all suppliers when
- * the buyer cancels an enquiry/order before PO creation or payment completion,
- * and notifies all participating/assigned suppliers so processing stops.
+ * an enquiry/order is cancelled by the buyer or an admin (including post-PO
+ * admin cancellations), and notifies all participating/assigned suppliers so
+ * fulfilment stops.
  */
 export async function closeAllSuppliersForCancelledOrder(
   db: PrismaClient | Prisma.TransactionClient,
-  params: { orderId: string; reason?: string; enquiryId?: string | null }
+  params: {
+    orderId: string;
+    reason?: string;
+    enquiryId?: string | null;
+    keyPrefix?: string;
+    title?: string;
+    body?: string;
+  }
 ): Promise<CloseCompetingSuppliersResult> {
-  const { orderId, reason = BUYER_CANCELLED_ORDER_CLOSURE_REASON } = params;
+  const {
+    orderId,
+    reason = BUYER_CANCELLED_ORDER_CLOSURE_REASON,
+    keyPrefix = "buyer-cancelled-enquiry",
+  } = params;
   const displayRef = await resolveOrderDisplayRef(db, orderId, params.enquiryId);
   const now = new Date();
 
@@ -273,6 +285,22 @@ export async function closeAllSuppliersForCancelledOrder(
       supplierMap.set(s.id, { id: s.id, userId: s.userId, name: s.companyName ?? "" });
     }
   };
+
+  if ((db as any).order?.findUnique) {
+    const orderSuppliers = await (db as any).order.findUnique({
+      where: { id: orderId },
+      select: {
+        selectedSupplier: { select: { id: true, userId: true, companyName: true } },
+        purchaseOrders: {
+          select: { supplier: { select: { id: true, userId: true, companyName: true } } },
+        },
+      },
+    });
+    if (orderSuppliers?.selectedSupplier) addSupplier(orderSuppliers.selectedSupplier);
+    for (const po of orderSuppliers?.purchaseOrders ?? []) {
+      addSupplier(po.supplier);
+    }
+  }
 
   if (db.orderItem?.findMany) {
     const items = await db.orderItem.findMany({
@@ -336,9 +364,9 @@ export async function closeAllSuppliersForCancelledOrder(
     orderId,
     displayRef,
     reason,
-    keyPrefix: "buyer-cancelled-enquiry",
-    title: `Enquiry Cancelled by Buyer: ${displayRef}`,
-    body: `Enquiry ${displayRef} was cancelled by the buyer. ${reason}`,
+    keyPrefix,
+    title: params.title ?? `Enquiry Cancelled by Buyer: ${displayRef}`,
+    body: params.body ?? `Enquiry ${displayRef} was cancelled by the buyer. ${reason}`,
     suppliers: supplierMap,
   });
 

@@ -21,6 +21,7 @@
 // context below — never to invent a tracking history entry that doesn't
 // exist.
 import { buildTimelineDisplayGroups, type OrderTrackingEvent } from "@/lib/order-timeline";
+import { resolveCancellationActorFromTracking } from "@/lib/order-cancellation";
 
 export type { OrderTrackingEvent };
 
@@ -40,10 +41,18 @@ type OrderTimelineProps = {
 
 export default function OrderTimeline({ status, tracking, isAggregated, poolLocked }: OrderTimelineProps) {
   if (status === "CANCELLED") {
+    const actor = resolveCancellationActorFromTracking(tracking);
+    const title = actor === "ADMIN" ? "Order cancelled by Admin" : actor === "BUILDER" ? "Enquiry cancelled" : "Enquiry declined";
+    const description =
+      actor === "ADMIN"
+        ? "This order was cancelled by Buildohub Admin. Contact support if you need assistance."
+        : actor === "BUILDER"
+        ? "You cancelled this enquiry and stopped further processing."
+        : "The supplier declined this enquiry before confirmation. You can place a new request with another supplier.";
     return (
       <div className="rounded-2xl border border-[color:var(--posh-primary)] bg-[color:var(--posh-bg-card)] p-4 text-sm text-[color:var(--posh-fg)]">
-        <p className="font-bold">Enquiry declined</p>
-        <p className="mt-1 font-medium text-[color:var(--posh-fg-muted)]">The supplier declined this enquiry before confirmation. You can place a new request with another supplier.</p>
+        <p className="font-bold">{title}</p>
+        <p className="mt-1 font-medium text-[color:var(--posh-fg-muted)]">{description}</p>
       </div>
     );
   }

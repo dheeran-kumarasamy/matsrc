@@ -281,4 +281,83 @@ describe("RfqsService.createQuote", () => {
     expect(createdRows[0]).toMatchObject({ lineSubtotal: 40000, gstAmount: 7200, lineTotal: 47200 });
     expect(createdRows[1]).toMatchObject({ lineSubtotal: 20000, gstAmount: 1000, lineTotal: 21000 });
   });
+
+  it("syncs only the applicable pricing tier on the supplier listing when quoted price differs", async () => {
+    const pricingTierUpdates: any[] = [];
+    const productUpdates: any[] = [];
+
+    const prisma = {
+      order: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "enq-sync",
+          status: "PLACED",
+          quoteSelectionCompletedAt: null,
+          items: [
+            {
+              id: "line-1",
+              productId: "prod-1",
+              supplierId: "sup-1",
+              quantity: 25,
+              taxRatePercent: 18,
+              product: { id: "prod-1", supplierId: "sup-1", canonicalProductId: "canon-1" },
+              candidates: [{ supplierId: "sup-1", listingId: "prod-1" }],
+            },
+          ],
+        }),
+      },
+      $transaction: vi.fn(async (callback: any) => {
+        const tx = {
+          supplierQuote: {
+            create: vi.fn(async ({ data }: any) => ({ id: "sq-sync", unitPrice: data.unitPrice })),
+          },
+          product: {
+            findFirst: vi.fn().mockResolvedValue({
+              id: "prod-1",
+              supplierId: "sup-1",
+              basePrice: "500.00",
+              unit: "MT",
+              canonicalProductId: "canon-1",
+              pricingTiers: [
+                { id: "tier-1", minQty: 1, maxQty: 10, tierPrice: "500.00" },
+                { id: "tier-2", minQty: 11, maxQty: 50, tierPrice: "480.00" },
+                { id: "tier-3", minQty: 51, maxQty: 200, tierPrice: "460.00" },
+              ],
+            }),
+            update: vi.fn(async (args: any) => {
+              productUpdates.push(args);
+              return args.data;
+            }),
+          },
+          pricingTier: {
+            update: vi.fn(async (args: any) => {
+              pricingTierUpdates.push(args);
+              return args.data;
+            }),
+          },
+        };
+        return callback(tx);
+      }),
+      orderTracking: { create: vi.fn().mockResolvedValue({}) },
+    };
+
+    const service = new RfqsService(
+      prisma as any,
+      { getOrCreateSupplier: vi.fn().mockResolvedValue({ supplierProfile: { id: "sup-1" } }) } as any,
+      { selectAndFinalizeIfEligible: vi.fn().mockResolvedValue({ finalized: false }) } as any,
+      { notifyBuilderBestPriceSelected: vi.fn() } as any,
+      { sendRfqQuoteReceived: vi.fn() } as any,
+      { notify: vi.fn().mockResolvedValue(undefined) } as any
+    );
+
+    await service.createQuote(
+      "enq-sync",
+      { price: "445", lineQuotes: [{ lineItemId: "line-1", unitPrice: "445" }] } as any,
+      USER
+    );
+
+    expect(pricingTierUpdates).toEqual([
+      { where: { id: "tier-2" }, data: { tierPrice: 445 } },
+    ]);
+    expect(productUpdates).toHaveLength(0);
+  });
 });

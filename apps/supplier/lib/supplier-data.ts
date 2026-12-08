@@ -25,7 +25,9 @@ import {
   sanitizeOrderTrackingNote,
   resolveSitePincode,
   getConsolidatedSupplierRating,
+  syncSupplierListingPriceFromQuote,
   type ConsolidatedSupplierRating,
+  type SyncSupplierListingPriceResult,
 } from "@matsrc/db";
 import { formatCurrency, formatProductPrice } from "./currency";
 import { waitUntil } from "@vercel/functions";
@@ -3315,13 +3317,19 @@ export async function createSupplierQuote(
   // caller submits `lineQuotes`, this is a real enquiry (OrderItem-backed)
   // RFQ quotation, not the legacy QuickRequest `Quote` flow below.
   if (Array.isArray(input.lineQuotes) && input.lineQuotes.length > 0) {
-    return createEnquiryLineQuotesForSupplier(rfqId, input.lineQuotes, supplierProfile.id, {
-      freightCharges: input.freightCharges,
-      loadingCharges: input.loadingCharges,
-      unloadingCharges: input.unloadingCharges,
-      otherCharges: input.otherCharges,
-      dispatchDate: input.dispatchDate,
-    });
+    return createEnquiryLineQuotesForSupplier(
+      rfqId,
+      input.lineQuotes,
+      supplierProfile.id,
+      {
+        freightCharges: input.freightCharges,
+        loadingCharges: input.loadingCharges,
+        unloadingCharges: input.unloadingCharges,
+        otherCharges: input.otherCharges,
+        dispatchDate: input.dispatchDate,
+      },
+      supplierProfile.region ?? null
+    );
   }
 
   const rfq = await prisma.quickRequest.findUnique({ where: { id: rfqId } });
@@ -3348,7 +3356,8 @@ async function createEnquiryLineQuotesForSupplier(
   enquiryId: string,
   lineQuotes: RfqQuoteLineInput[],
   supplierId: string,
-  extras?: RfqQuoteExtrasInput
+  extras?: RfqQuoteExtrasInput,
+  supplierRegion?: string | null
 ) {
   const freightCharges = parseOptionalQuoteCharge(extras?.freightCharges, "Freight charges");
   const loadingCharges = parseOptionalQuoteCharge(extras?.loadingCharges, "Loading charges");
@@ -3374,8 +3383,8 @@ async function createEnquiryLineQuotesForSupplier(
       purchaseOrders: { select: { id: true } },
       items: {
         include: {
-          candidates: { select: { supplierId: true } },
-          product: { select: { categoryId: true } },
+          candidates: { select: { supplierId: true, listingId: true } },
+          product: { select: { id: true, supplierId: true, categoryId: true, canonicalProductId: true } },
         },
       },
     },
@@ -3447,8 +3456,9 @@ async function createEnquiryLineQuotesForSupplier(
     })
   );
 
-  const created = await prisma.$transaction(async (tx) => {
+  const { rows: created, syncedListings } = await prisma.$transaction(async (tx) => {
     const rows: Array<{ id: string; unitPrice: any }> = [];
+    const synced: SyncSupplierListingPriceResult[] = [];
     for (const { lineItemId, gst, resolved, item } of resolvedLines) {
       const row = await tx.supplierQuote.create({
         data: {
@@ -3496,6 +3506,18 @@ async function createEnquiryLineQuotesForSupplier(
           },
         });
       }
+
+      if (typeof syncSupplierListingPriceFromQuote === "function") {
+        const syncResult = await syncSupplierListingPriceFromQuote(tx as any, {
+          supplierId,
+          quotedUnitPrice: resolved.supplierUnitPrice,
+          quantity: gst.quantity,
+          item: item as any,
+        });
+        if (syncResult.updated) {
+          synced.push(syncResult);
+        }
+      }
     }
 
     const refreshedItems = await tx.orderItem.findMany({
@@ -3530,8 +3552,38 @@ async function createEnquiryLineQuotesForSupplier(
       data: orderUpdateData,
     });
 
-    return rows;
+    return { rows, syncedListings: synced };
   });
+
+  if (syncedListings.length > 0) {
+    const productIds = Array.from(
+      new Set(
+        syncedListings
+          .map((entry) => entry.productId)
+          .filter((id): id is string => typeof id === "string" && id.length > 0)
+      )
+    );
+
+    if (productIds.length > 0) {
+      void notifyBuyerCatalogueUpdated({
+        tags: ["catalog-listings", ...productIds.map((id) => `product-${id}`)],
+        paths: ["/products", ...productIds.map((id) => `/products/${id}`)],
+      });
+    }
+
+    for (const entry of syncedListings) {
+      if (entry.basePriceUpdated && entry.newBasePrice != null && entry.productId) {
+        void recordPriceSnapshot({
+          productId: entry.productId,
+          supplierId: entry.supplierId ?? supplierId,
+          canonicalProductId: entry.canonicalProductId ?? null,
+          price: entry.newBasePrice,
+          unit: entry.unit,
+          region: supplierRegion ?? null,
+        }).catch(() => {});
+      }
+    }
+  }
 
   const latest = created[created.length - 1];
   return { id: latest?.id ?? enquiryId, rfqId: enquiryId, price: latest?.unitPrice?.toString() ?? "0" };

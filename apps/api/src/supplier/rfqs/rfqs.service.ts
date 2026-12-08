@@ -6,6 +6,8 @@ import {
   parseOptionalQuoteCharge,
   parseQuotedPrice,
   resolveSitePincode,
+  syncSupplierListingPriceFromQuote,
+  type SyncSupplierListingPriceResult,
 } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { SupplierContextService } from "src/supplier/supplier-context.service";
@@ -202,7 +204,8 @@ export class RfqsService {
         purchaseOrders: { select: { id: true } },
         items: {
           include: {
-            candidates: { select: { supplierId: true } },
+            candidates: { select: { supplierId: true, listingId: true } },
+            product: { select: { id: true, supplierId: true, canonicalProductId: true } },
           },
         },
       },
@@ -272,10 +275,11 @@ export class RfqsService {
       return { lineQuote, item, gst };
     });
 
-    const created = await this.prisma.$transaction(async (tx) => {
+    const { rows: created, syncedListings } = await this.prisma.$transaction(async (tx) => {
       const rows = [] as Array<{ id: string; unitPrice: string }>;
+      const synced: SyncSupplierListingPriceResult[] = [];
 
-      for (const { lineQuote, gst } of resolvedLines) {
+      for (const { lineQuote, item, gst } of resolvedLines) {
         const quote = await tx.supplierQuote.create({
           data: {
             enquiryId,
@@ -302,10 +306,42 @@ export class RfqsService {
           id: quote.id,
           unitPrice: quote.unitPrice.toString(),
         });
+
+        if (typeof syncSupplierListingPriceFromQuote === "function") {
+          const syncResult = await syncSupplierListingPriceFromQuote(tx as any, {
+            supplierId: supplierProfile.id,
+            quotedUnitPrice: gst.unitPrice,
+            quantity: gst.quantity,
+            item: item as any,
+          });
+          if (syncResult.updated) {
+            synced.push(syncResult);
+          }
+        }
       }
 
-      return rows;
+      return { rows, syncedListings: synced };
     });
+
+    if (syncedListings.length > 0 && typeof (this.prisma as any).priceSnapshot?.create === "function") {
+      for (const entry of syncedListings) {
+        if (entry.basePriceUpdated && entry.newBasePrice != null && entry.productId) {
+          void (this.prisma as any).priceSnapshot
+            .create({
+              data: {
+                productId: entry.productId,
+                supplierId: entry.supplierId ?? supplierProfile.id,
+                canonicalProductId: entry.canonicalProductId ?? undefined,
+                price: entry.newBasePrice,
+                unit: entry.unit ?? undefined,
+                region: supplierProfile.region ?? undefined,
+                source: "LISTING",
+              },
+            })
+            .catch(() => {});
+        }
+      }
+    }
 
     // Record OrderTracking that supplier submitted quotation
     if (this.prisma.orderTracking) {

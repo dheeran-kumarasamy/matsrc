@@ -12,6 +12,9 @@ const {
   supplierQuoteRows,
   orderItemUpdateCalls,
   orderUpdateCalls,
+  productRows,
+  productUpdateCalls,
+  pricingTierUpdateCalls,
   markupByProductId,
   notifyQuoteReceivedMock,
   finalizeEnquiryMock,
@@ -21,6 +24,9 @@ const {
   supplierQuoteRows: [] as any[],
   orderItemUpdateCalls: [] as any[],
   orderUpdateCalls: [] as any[],
+  productRows: new Map<string, any>(),
+  productUpdateCalls: [] as any[],
+  pricingTierUpdateCalls: [] as any[],
   // Admin-Configurable Product Markup: productId -> markup result the test
   // wants resolveMarkupForProduct to return for that line. Defaults to null
   // (no config -> 0% fail-safe fallback) unless a test explicitly seeds one.
@@ -32,6 +38,7 @@ const {
 
 vi.mock("@matsrc/db", async () => {
   const gstHelpers = await import("../../../packages/db/lib/gst-calculation");
+  const syncHelpers = await import("../../../packages/db/lib/supplier-quote-listing-sync");
   return {
     prisma: {
       user: {
@@ -93,10 +100,29 @@ vi.mock("@matsrc/db", async () => {
               return {};
             }),
           },
+          product: {
+            findFirst: vi.fn(async (args: any) => {
+              const p = args?.where?.id ? productRows.get(args.where.id) : null;
+              if (!p) return null;
+              if (args?.where?.supplierId && p.supplierId !== args.where.supplierId) return null;
+              return p;
+            }),
+            update: vi.fn(async (args: any) => {
+              productUpdateCalls.push(args);
+              return args.data;
+            }),
+          },
+          pricingTier: {
+            update: vi.fn(async (args: any) => {
+              pricingTierUpdateCalls.push(args);
+              return args.data;
+            }),
+          },
         };
         return callback(tx);
       }),
     },
+    syncSupplierListingPriceFromQuote: syncHelpers.syncSupplierListingPriceFromQuote,
     notifyCustomerOrderStatusChanged: vi.fn(() => Promise.resolve()),
     notifyPaymentRequired: vi.fn(() => Promise.resolve()),
     notifyQuoteReceived: notifyQuoteReceivedMock,
@@ -158,6 +184,9 @@ beforeEach(() => {
   supplierQuoteRows.length = 0;
   orderItemUpdateCalls.length = 0;
   orderUpdateCalls.length = 0;
+  productRows.clear();
+  productUpdateCalls.length = 0;
+  pricingTierUpdateCalls.length = 0;
   markupByProductId.clear();
   notifyQuoteReceivedMock.mockClear();
   finalizeEnquiryMock.mockClear();
@@ -487,5 +516,84 @@ describe("createSupplierQuote — RFQ line-item quotation (lineQuotes path)", ()
         "supplier@example.com"
       )
     ).rejects.toThrow(/DD\/MM\/YYYY/);
+  });
+
+  it("updates only the applicable tier on the supplier listing when quoted price differs", async () => {
+    productRows.set("prod-1", {
+      id: "prod-1",
+      supplierId: "sup-1",
+      basePrice: "500.00",
+      unit: "MT",
+      canonicalProductId: "canon-1",
+      pricingTiers: [
+        { id: "tier-1", minQty: 1, maxQty: 10, tierPrice: "500.00" },
+        { id: "tier-2", minQty: 11, maxQty: 50, tierPrice: "480.00" },
+        { id: "tier-3", minQty: 51, maxQty: 200, tierPrice: "460.00" },
+      ],
+    });
+    seedOrder("enq-tier-sync", {
+      items: [
+        {
+          id: "line-1",
+          productId: "prod-1",
+          supplierId: "sup-1",
+          quantity: 20,
+          taxRatePercent: 18,
+          product: { id: "prod-1", supplierId: "sup-1", categoryId: "cat-1", canonicalProductId: "canon-1" },
+          candidates: [{ supplierId: "sup-1", listingId: "prod-1" }],
+        },
+      ],
+    });
+
+    await createSupplierQuote(
+      "enq-tier-sync",
+      { price: "450", lineQuotes: [{ lineItemId: "line-1", unitPrice: "450" }] },
+      "supplier@example.com"
+    );
+
+    expect(pricingTierUpdateCalls).toEqual([
+      { where: { id: "tier-2" }, data: { tierPrice: 450 } },
+    ]);
+    expect(productUpdateCalls).toHaveLength(0);
+  });
+
+  it("updates both tier 1 and basePrice when quote applies to the first tier", async () => {
+    productRows.set("prod-1", {
+      id: "prod-1",
+      supplierId: "sup-1",
+      basePrice: "500.00",
+      unit: "MT",
+      canonicalProductId: "canon-1",
+      pricingTiers: [
+        { id: "tier-1", minQty: 1, maxQty: 10, tierPrice: "500.00" },
+        { id: "tier-2", minQty: 11, maxQty: 50, tierPrice: "480.00" },
+      ],
+    });
+    seedOrder("enq-base-sync", {
+      items: [
+        {
+          id: "line-1",
+          productId: "prod-1",
+          supplierId: "sup-1",
+          quantity: 5,
+          taxRatePercent: 18,
+          product: { id: "prod-1", supplierId: "sup-1", categoryId: "cat-1", canonicalProductId: "canon-1" },
+          candidates: [{ supplierId: "sup-1", listingId: "prod-1" }],
+        },
+      ],
+    });
+
+    await createSupplierQuote(
+      "enq-base-sync",
+      { price: "470", lineQuotes: [{ lineItemId: "line-1", unitPrice: "470" }] },
+      "supplier@example.com"
+    );
+
+    expect(pricingTierUpdateCalls).toEqual([
+      { where: { id: "tier-1" }, data: { tierPrice: 470 } },
+    ]);
+    expect(productUpdateCalls).toEqual([
+      { where: { id: "prod-1" }, data: { basePrice: 470 } },
+    ]);
   });
 });

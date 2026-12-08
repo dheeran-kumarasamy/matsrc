@@ -192,6 +192,9 @@ export * from "./lib/zip-archive";
 // Shared date-range parsing and settlement filters for bulk invoice ZIP exports.
 export * from "./lib/invoice-export-filters";
 
+// Supplier quotation -> product listing & applicable tier price synchronization.
+export * from "./lib/supplier-quote-listing-sync";
+
 import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };

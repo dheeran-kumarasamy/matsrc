@@ -309,13 +309,13 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
         [quoteId]: existing
           ? { ...existing, adminNotes: notes }
           : {
-              markupType: "PERCENT",
-              markupPercent: 0,
-              markupAmount: 0,
-              buyerUnitPrice: 0,
-              priceSource: "PERCENT",
-              adminNotes: notes,
-            },
+            markupType: "PERCENT",
+            markupPercent: 0,
+            markupAmount: 0,
+            buyerUnitPrice: 0,
+            priceSource: "PERCENT",
+            adminNotes: notes,
+          },
       };
     });
   };
@@ -606,11 +606,10 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
     <div className="space-y-6">
       {message && (
         <div
-          className={`rounded-lg p-4 text-sm font-medium ${
-            message.type === "success"
-              ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-              : "bg-rose-50 text-rose-800 border border-rose-200"
-          }`}
+          className={`rounded-lg p-4 text-sm font-medium ${message.type === "success"
+            ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+            : "bg-rose-50 text-rose-800 border border-rose-200"
+            }`}
         >
           {message.text}
         </div>
@@ -638,8 +637,8 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
           {data.quotes.length === 0
             ? "0 Quotes Received"
             : sentSuppliersCount > 0
-            ? `${sentSuppliersCount} of ${distinctSuppliersCount} Supplier(s) Released (${data.quotes.length} latest line quotes)`
-            : `${distinctSuppliersCount} Supplier Quote(s) Received (${data.quotes.length} latest line quotes)`}
+              ? `${sentSuppliersCount} of ${distinctSuppliersCount} Supplier(s) Released (${data.quotes.length} latest line quotes)`
+              : `${distinctSuppliersCount} Supplier Quote(s) Received (${data.quotes.length} latest line quotes)`}
         </span>
       </div>
 
@@ -678,13 +677,12 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
                 return (
                   <div
                     key={sup.supplierId}
-                    className={`flex flex-col justify-between rounded-xl border p-4 transition-all ${
-                      sup.isCurrentlySelected
-                        ? "border-emerald-500 bg-emerald-50/20 ring-1 ring-emerald-500"
-                        : isFiltered
+                    className={`flex flex-col justify-between rounded-xl border p-4 transition-all ${sup.isCurrentlySelected
+                      ? "border-emerald-500 bg-emerald-50/20 ring-1 ring-emerald-500"
+                      : isFiltered
                         ? "border-blue-500 bg-blue-50/10 ring-1 ring-blue-500"
                         : "border-slate-200 bg-white shadow-sm"
-                    }`}
+                      }`}
                   >
                     <div>
                       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
@@ -702,11 +700,10 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
                               </span>
                             )}
                             <span
-                              className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
-                                isPartial
-                                  ? "bg-amber-100 text-amber-800"
-                                  : "bg-slate-100 text-slate-700"
-                              }`}
+                              className={`rounded px-2 py-0.5 text-[11px] font-semibold ${isPartial
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-slate-100 text-slate-700"
+                                }`}
                             >
                               {sup.quotedItemCount}/{sup.totalOrderItemCount} Items
                               {isPartial ? " (Partial)" : ""}
@@ -791,11 +788,10 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
                                 type="button"
                                 disabled={loadingKey !== null}
                                 onClick={() => handleBulkMarkupChange(sup.supplierId, { markupType: "PERCENT" })}
-                                className={`px-2 py-1 ${
-                                  bulk.markupType === "PERCENT"
-                                    ? "bg-slate-900 text-white"
-                                    : "text-slate-600 hover:bg-slate-100"
-                                }`}
+                                className={`px-2 py-1 ${bulk.markupType === "PERCENT"
+                                  ? "bg-slate-900 text-white"
+                                  : "text-slate-600 hover:bg-slate-100"
+                                  }`}
                               >
                                 %
                               </button>
@@ -803,11 +799,10 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
                                 type="button"
                                 disabled={loadingKey !== null}
                                 onClick={() => handleBulkMarkupChange(sup.supplierId, { markupType: "FLAT" })}
-                                className={`px-2 py-1 ${
-                                  bulk.markupType === "FLAT"
-                                    ? "bg-slate-900 text-white"
-                                    : "text-slate-600 hover:bg-slate-100"
-                                }`}
+                                className={`px-2 py-1 ${bulk.markupType === "FLAT"
+                                  ? "bg-slate-900 text-white"
+                                  : "text-slate-600 hover:bg-slate-100"
+                                  }`}
                               >
                                 ₹/unit
                               </button>
@@ -839,11 +834,10 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
                       <button
                         type="button"
                         onClick={() => setSelectedSupplierFilter(isFiltered ? null : sup.supplierId)}
-                        className={`rounded-md border px-2.5 py-1 text-xs font-semibold ${
-                          isFiltered
-                            ? "border-blue-600 bg-blue-50 text-blue-700"
-                            : "border-slate-300 text-slate-700 hover:bg-slate-50"
-                        }`}
+                        className={`rounded-md border px-2.5 py-1 text-xs font-semibold ${isFiltered
+                          ? "border-blue-600 bg-blue-50 text-blue-700"
+                          : "border-slate-300 text-slate-700 hover:bg-slate-50"
+                          }`}
                       >
                         {isFiltered ? "Showing Only This Supplier" : "Filter Lines"}
                       </button>
@@ -869,8 +863,8 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
                             {batchSending
                               ? "Sending..."
                               : sup.sentToBuyerCount === sup.quotes.length && sup.quotes.length > 0
-                              ? "Update & Re-send All"
-                              : `Approve & Send All (${sup.quotes.length})`}
+                                ? "Update & Re-send All"
+                                : `Approve & Send All (${sup.quotes.length})`}
                           </button>
                         </div>
                       )}
@@ -936,13 +930,12 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
                         return (
                           <div
                             key={quote.id}
-                            className={`p-4 transition-colors ${
-                              quote.isCurrentlySelected
-                                ? "bg-emerald-50/20"
-                                : quote.status === "REJECTED"
+                            className={`p-4 transition-colors ${quote.isCurrentlySelected
+                              ? "bg-emerald-50/20"
+                              : quote.status === "REJECTED"
                                 ? "bg-slate-50/80 opacity-65"
                                 : "bg-white"
-                            }`}
+                              }`}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-3">
                               <div className="flex flex-wrap items-center gap-2">
@@ -1003,11 +996,10 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
                                       type="button"
                                       disabled={data.isLocked || loadingKey !== null}
                                       onClick={() => handleMarkupModeChange(quote, "PERCENT")}
-                                      className={`px-1.5 py-0.5 ${
-                                        edit.markupType === "PERCENT"
-                                          ? "bg-slate-900 text-white"
-                                          : "text-slate-600 hover:bg-slate-100"
-                                      }`}
+                                      className={`px-1.5 py-0.5 ${edit.markupType === "PERCENT"
+                                        ? "bg-slate-900 text-white"
+                                        : "text-slate-600 hover:bg-slate-100"
+                                        }`}
                                     >
                                       %
                                     </button>
@@ -1015,11 +1007,10 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
                                       type="button"
                                       disabled={data.isLocked || loadingKey !== null}
                                       onClick={() => handleMarkupModeChange(quote, "FLAT")}
-                                      className={`px-1.5 py-0.5 ${
-                                        edit.markupType === "FLAT"
-                                          ? "bg-slate-900 text-white"
-                                          : "text-slate-600 hover:bg-slate-100"
-                                      }`}
+                                      className={`px-1.5 py-0.5 ${edit.markupType === "FLAT"
+                                        ? "bg-slate-900 text-white"
+                                        : "text-slate-600 hover:bg-slate-100"
+                                        }`}
                                     >
                                       ₹/{quote.unit}
                                     </button>
@@ -1109,8 +1100,8 @@ export function AdminQuotationReview({ initialData }: { initialData: AdminQuotat
                                       {loadingKey === quote.id
                                         ? "Saving..."
                                         : quote.status === "SENT_TO_BUYER"
-                                        ? "Update & Re-send"
-                                        : "Approve & Send"}
+                                          ? "Update & Re-send"
+                                          : "Approve & Send"}
                                     </button>
                                   </div>
                                 )}

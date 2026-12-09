@@ -89,9 +89,35 @@ describe("GET /api/supplier/orders/[id]/rfq-pdf", () => {
     expect(res.status).toBe(404);
     expect(orderFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "order-1", items: { some: { supplierId: "supplier-profile-1" } } },
+        where: {
+          id: "order-1",
+          items: {
+            some: {
+              OR: [
+                { supplierId: "supplier-profile-1" },
+                { candidates: { some: { supplierId: "supplier-profile-1" } } },
+              ],
+            },
+          },
+        },
       })
     );
+  });
+
+  it("allows candidate suppliers on multi-supplier RFQs to download their RFQ PDF", async () => {
+    orderFindFirst.mockResolvedValue(fakeOrder());
+
+    const { GET } = await import("@/app/api/supplier/orders/[id]/rfq-pdf/route");
+    const res = await GET(makeRequest("https://supplier.example.com/api/supplier/orders/order-1/rfq-pdf"), {
+      params: { id: "order-1" },
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/pdf");
+    const callArgs = orderFindFirst.mock.calls[0][0];
+    expect(callArgs.where.items.some.OR).toContainEqual({
+      candidates: { some: { supplierId: "supplier-profile-1" } },
+    });
   });
 
   it("returns a real application/pdf attachment for an order this supplier is assigned to", async () => {
@@ -123,7 +149,14 @@ describe("GET /api/supplier/orders/[id]/rfq-pdf", () => {
     expect(orderFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         select: expect.objectContaining({
-          items: expect.objectContaining({ where: { supplierId: "supplier-profile-1" } }),
+          items: expect.objectContaining({
+            where: {
+              OR: [
+                { supplierId: "supplier-profile-1" },
+                { candidates: { some: { supplierId: "supplier-profile-1" } } },
+              ],
+            },
+          }),
         }),
       })
     );

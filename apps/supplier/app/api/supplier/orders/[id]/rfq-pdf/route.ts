@@ -32,8 +32,18 @@ export async function GET(request: Request, { params }: { params: { id: string }
 
     const { supplierProfile } = await ensureSupplierContext(email);
 
+    const supplierItemFilter = {
+      OR: [
+        { supplierId: supplierProfile.id },
+        { candidates: { some: { supplierId: supplierProfile.id } } },
+      ],
+    };
+
     const order = await prisma.order.findFirst({
-      where: { id: params.id, items: { some: { supplierId: supplierProfile.id } } },
+      where: {
+        id: params.id,
+        items: { some: supplierItemFilter },
+      },
       select: {
         id: true,
         enquiryId: true,
@@ -45,11 +55,10 @@ export async function GET(request: Request, { params }: { params: { id: string }
         site: {
           select: { pincode: true },
         },
-        // Only THIS supplier's own line items are ever rendered — a
-        // multi-supplier-candidate RFQ never leaks a competing supplier's
-        // assigned line items to this supplier's download.
+        // Only line items assigned to or inviting THIS supplier as a candidate
+        // are rendered — competing suppliers' separate items are excluded.
         items: {
-          where: { supplierId: supplierProfile.id },
+          where: supplierItemFilter,
           select: {
             quantity: true,
             product: { select: { name: true, description: true, unit: true } },
@@ -58,7 +67,7 @@ export async function GET(request: Request, { params }: { params: { id: string }
       },
     });
 
-    if (!order) {
+    if (!order || order.items.length === 0) {
       return NextResponse.json({ error: "RFQ not found" }, { status: 404 });
     }
 

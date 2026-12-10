@@ -709,6 +709,7 @@ export async function getSupplierListings(email: string): Promise<SupplierListin
       select: {
         id: true,
         name: true,
+        description: true,
         category: { select: { name: true } },
         grade: true,
         unit: true,
@@ -728,6 +729,7 @@ export async function getSupplierListings(email: string): Promise<SupplierListin
         select: {
           id: true,
           name: true,
+          description: true,
           category: { select: { name: true } },
           grade: true,
           unit: true,
@@ -745,6 +747,7 @@ export async function getSupplierListings(email: string): Promise<SupplierListin
         select: {
           id: true,
           name: true,
+          description: true,
           category: { select: { name: true } },
           grade: true,
           unit: true,
@@ -759,6 +762,7 @@ export async function getSupplierListings(email: string): Promise<SupplierListin
   return listings.map((product: any) => ({
     id: product.id,
     name: product.name,
+    description: product.description ?? null,
     category: product.category.name,
     grade: product.grade ?? "NA",
     unit: product.unit,
@@ -898,6 +902,7 @@ async function transformRawListingsToPublic(
       supplierId: product.supplierId,
       canonicalProductId: product.canonicalProductId ?? null,
       name: product.name,
+      description: product.description ?? null,
       category: product.category?.name ?? "",
       // BUG-01 fix: expose a real brand value on public listings (previously
       // absent, forcing the builder-side brand filter to hack-match against
@@ -1336,6 +1341,7 @@ export async function notifyBuyerCatalogueUpdated(
 export type SupplierListingRow = {
   id: string;
   name: string;
+  description?: string | null;
   category: string;
   grade: string;
   unit: string;

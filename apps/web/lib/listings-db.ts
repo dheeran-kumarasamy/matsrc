@@ -73,6 +73,7 @@ async function transformDbProductsToListings(products: any[]): Promise<SupplierL
       supplierId: product.supplierId,
       canonicalProductId: product.canonicalProductId ?? null,
       name: product.name,
+      description: product.description ?? null,
       category: product.category?.name ?? "",
       brand: product.brandRef?.name ?? product.brand ?? "",
       grade: product.grade ?? "NA",

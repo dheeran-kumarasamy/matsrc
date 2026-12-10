@@ -35,7 +35,7 @@ export default async function SupplierListingsPage() {
             </tr>
           </thead>
           <tbody>
-            {listings.map((row: { id: string; name: string; category: string; grade: string; price: string; stock: string; active: boolean }) => (
+            {listings.map((row: { id: string; name: string; description?: string | null; category: string; grade: string; price: string; stock: string; active: boolean }) => (
               <tr key={row.id} className="border-t border-slate-100">
                 <td className="px-4 py-3 font-semibold text-slate-800">
                   <Link
@@ -44,6 +44,11 @@ export default async function SupplierListingsPage() {
                   >
                     {row.name}
                   </Link>
+                  {row.description ? (
+                    <p className="mt-0.5 max-w-xs truncate text-xs font-normal text-slate-500">
+                      {row.description}
+                    </p>
+                  ) : null}
                 </td>
                 <td className="px-4 py-3 text-slate-700">{row.category}</td>
                 <td className="px-4 py-3 text-slate-700">{row.grade}</td>

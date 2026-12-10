@@ -25,6 +25,7 @@ export type SupplierListing = {
   id: string;
   supplierId: string;
   name: string;
+  description?: string | null;
   category: string;
   // BUG-01 fix: real brand value (Brand master-data name, falling back to
   // legacy free-text brand column) sourced from
@@ -352,8 +353,14 @@ export function dedupeByCanonicalGroup(listings: SupplierListing[]): SupplierLis
 
     const uniqueSuppliers = new Set(group.map((l) => l.supplierId));
 
+    const description =
+      representative.description && representative.description.trim().length > 0
+        ? representative.description
+        : group.find((l) => l.description && l.description.trim().length > 0)?.description ?? null;
+
     result.push({
       ...representative,
+      description,
       price: headlinePrice,
       startingPrice: minStartingPrice ?? representative.startingPrice,
       minPrice: minPrice ?? representative.minPrice,

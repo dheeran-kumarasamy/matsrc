@@ -116,6 +116,9 @@ export default async function ProductDetailPage({ params }: { params: { slug: st
                   <p className="posh-subtitle mt-2">
                     {product.category} · {product.grade} · {product.unit}
                   </p>
+                  {product.description ? (
+                    <p className="posh-muted mt-2 text-sm leading-relaxed">{product.description}</p>
+                  ) : null}
                 </div>
                 <span className="posh-status">Live enquiry pricing</span>
               </div>

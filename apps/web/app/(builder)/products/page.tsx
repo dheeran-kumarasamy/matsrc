@@ -200,6 +200,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Sea
     return {
       slug: listing.id,
       name: listing.name,
+      description: listing.description ?? undefined,
       price: parseListingPrice(listing.price),
       minPrice: listing.minPrice ?? undefined,
       maxPrice: listing.maxPrice ?? undefined,

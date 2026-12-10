@@ -72,6 +72,9 @@ export default function ProductQuickView({ product }: Props) {
                   <p className="text-sm text-slate-500">
                     {product.category} · {product.grade} · {product.unit}
                   </p>
+                  {product.description ? (
+                    <p className="pt-1 text-xs leading-relaxed text-slate-600">{product.description}</p>
+                  ) : null}
                 </div>
                 <div className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
                   Live enquiry pricing

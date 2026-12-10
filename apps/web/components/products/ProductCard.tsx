@@ -9,6 +9,7 @@ interface Props {
   skeleton?: boolean;
   product?: {
     name: string;
+    description?: string | null;
     price: number;
     // Min–max price range across the canonical product's cross-supplier
     // listings (REQ-02). Kept for backward compatibility / other consumers,
@@ -85,10 +86,15 @@ export default function ProductCard({ skeleton, product }: Props) {
         )}
       </div>
 
-      {/* Name */}
+      {/* Name & Description */}
       <h3 className="font-semibold text-sm leading-snug line-clamp-2" style={{ color: "var(--posh-fg)" }}>
         {product.name}
       </h3>
+      {product.description ? (
+        <p className="mt-1 text-xs leading-snug line-clamp-2" style={{ color: "var(--posh-fg-muted)" }}>
+          {product.description}
+        </p>
+      ) : null}
 
       {/* Price row — "Starting from ₹Xxx" (the minimum valid price across
           ALL suppliers and ALL price tiers), high-contrast charcoal price,

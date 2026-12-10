@@ -42,14 +42,14 @@ const WHY_CHOOSE_US = {
     {
       icon: Building2,
       title: "Multi-brand / multi-city",
-      body: "Source cement, steel, aggregates and finishes from multiple brands, delivered to any site across India.",
+      body: "Source steel from multiple brands, delivered to any site across Tamilnadu.",
     },
   ],
   supplier: [
     {
       icon: Users,
       title: "Verified buyers",
-      body: "Access a curated network of contractors and developers actively buying construction materials.",
+      body: "Access a curated network of contractors and developers actively buying steel.",
     },
     {
       icon: Wallet,
@@ -58,13 +58,13 @@ const WHY_CHOOSE_US = {
     },
     {
       icon: MapPin,
-      title: "Pan-India reach",
-      body: "Expand beyond your local market with logistics and fulfilment support across India.",
+      title: "Tamilnadu reach",
+      body: "Expand beyond your local market with logistics and fulfilment support across Tamilnadu.",
     },
     {
       icon: Layers,
       title: "List your full catalogue",
-      body: "List TMT, cement, blocks, sand, plywood and more — all in one integrated marketplace.",
+      body: "List TMT bars, steel grades, and sizes — all in one integrated marketplace.",
     },
   ],
 } as const;

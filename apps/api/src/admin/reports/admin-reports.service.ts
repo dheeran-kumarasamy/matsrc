@@ -4,6 +4,7 @@ import {
   parseFilterDateEnd,
   parseFilterDateStart,
   parseSelectedOrderIdsParam,
+  parseSelectedReportFieldsParam,
   type SupplierRatesReportResult,
 } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
@@ -13,6 +14,7 @@ export type SupplierRatesReportQueryParams = {
   dateTo?: string;
   status?: string;
   orderIds?: string;
+  fields?: string;
   maskSupplier?: string;
   maskBuyer?: string;
   includeCandidateRates?: string;
@@ -108,12 +110,14 @@ export class AdminReportsService {
     const maskBuyer = parseBoolParam(params.maskBuyer);
     const includeCandidateRates = parseBoolParam(params.includeCandidateRates);
     const selectedOrderIds = parseSelectedOrderIdsParam(params.orderIds);
+    const fields = parseSelectedReportFieldsParam(params.fields);
 
     const report = buildSupplierRatesReportData(orders as any[], {
       maskSupplier,
       maskBuyer,
       includeCandidateRates,
       selectedOrderIds,
+      fields,
     });
 
     return {
@@ -124,4 +128,3 @@ export class AdminReportsService {
     };
   }
 }
-

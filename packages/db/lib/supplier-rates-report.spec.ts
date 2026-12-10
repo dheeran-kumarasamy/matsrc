@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   buildSupplierRatesReportData,
   createReportEntityLabelResolver,
+  DEFAULT_SUPPLIER_RATES_FIELDS,
   formatSupplierRatesCsv,
   parseSelectedOrderIdsParam,
+  parseSelectedReportFieldsParam,
   type SupplierRatesOrderSource,
 } from "./supplier-rates-report";
 
@@ -73,12 +75,22 @@ function makeOrder(overrides: Partial<SupplierRatesOrderSource> = {}): SupplierR
   };
 }
 
-describe("parseSelectedOrderIdsParam", () => {
-  it("returns null when param is absent, empty array when blank, and deduplicated ids otherwise", () => {
+describe("parseSelectedOrderIdsParam & parseSelectedReportFieldsParam", () => {
+  it("parses orderIds accurately", () => {
     expect(parseSelectedOrderIdsParam(undefined)).toBeNull();
     expect(parseSelectedOrderIdsParam(null)).toBeNull();
     expect(parseSelectedOrderIdsParam("  ")).toEqual([]);
     expect(parseSelectedOrderIdsParam("ord-1, ord-2, ord-1")).toEqual(["ord-1", "ord-2"]);
+  });
+
+  it("parses custom report fields preserving canonical order and falling back to defaults", () => {
+    expect(parseSelectedReportFieldsParam(undefined)).toEqual(DEFAULT_SUPPLIER_RATES_FIELDS);
+    expect(parseSelectedReportFieldsParam("")).toEqual(DEFAULT_SUPPLIER_RATES_FIELDS);
+    expect(parseSelectedReportFieldsParam("lowestRate,orderRef,supplierColumns,unknownKey")).toEqual([
+      "orderRef",
+      "supplierColumns",
+      "lowestRate",
+    ]);
   });
 });
 
@@ -94,32 +106,36 @@ describe("createReportEntityLabelResolver", () => {
   });
 });
 
-describe("buildSupplierRatesReportData", () => {
-  it("deduplicates quote revisions per supplier, sorts lowest rate first, and marks selected supplier", () => {
+describe("buildSupplierRatesReportData (side-by-side comparable matrix)", () => {
+  it("produces one comparable matrix row per (order x product) with lowest, highest, spread, and winning supplier", () => {
     const result = buildSupplierRatesReportData([makeOrder()]);
 
-    expect(result.rows).toHaveLength(2);
+    expect(result.rows).toHaveLength(1);
+    expect(result.suppliers).toHaveLength(2);
     expect(result.rows[0]).toMatchObject({
       orderRef: "EQ/2609/00009",
       buyerName: "Plumeria Infra",
-      supplierName: "Pioneer Steel",
-      supplierUnitPrice: 62500,
-      buyerUnitPrice: 63500,
-      extraCharges: 500,
-      supplierLineTotal: 125000,
-      isSelected: true,
-      rateSource: "QUOTED",
-      leadTimeDays: 2,
+      productName: "Vizag Steel 12mm TMT Bar Fe 500/550D",
+      lowestRate: 62500,
+      highestRate: 62900,
+      rateSpread: 400,
+      quotedCount: 2,
+      winningSupplier: "Pioneer Steel",
+      winningRate: 62500,
     });
-    expect(result.rows[1]).toMatchObject({
-      supplierName: "Ramesh Iron and Steel",
+    expect(result.rows[0].ratesBySupplier["sup-1"]).toMatchObject({
+      supplierUnitPrice: 62500,
+      isLowest: true,
+      isSelected: true,
+    });
+    expect(result.rows[0].ratesBySupplier["sup-2"]).toMatchObject({
       supplierUnitPrice: 62900,
+      isLowest: false,
       isSelected: false,
-      rateSource: "QUOTED",
     });
   });
 
-  it("masks supplier names and/or buyer names independently while preserving order selection", () => {
+  it("masks supplier names and/or buyer names consistently across columns and selected orders", () => {
     const orders = [
       makeOrder({ id: "ord-1", orderNumber: "OD/2608/00001" }),
       makeOrder({
@@ -139,10 +155,10 @@ describe("buildSupplierRatesReportData", () => {
     expect(maskedBoth.orders).toHaveLength(2);
     expect(maskedBoth.orders[0].buyerName).toBe("Buyer 1");
     expect(maskedBoth.orders[1].buyerName).toBe("Buyer 2");
-    expect(maskedBoth.summary.selectedOrdersCount).toBe(1);
-    expect(maskedBoth.rows.every((r) => r.orderId === "ord-2")).toBe(true);
-    expect(maskedBoth.rows.every((r) => r.buyerName === "Buyer 2")).toBe(true);
-    expect(maskedBoth.rows.map((r) => r.supplierName)).toEqual(["Supplier 1", "Supplier 2"]);
+    expect(maskedBoth.rows).toHaveLength(1);
+    expect(maskedBoth.rows[0].buyerName).toBe("Buyer 2");
+    expect(maskedBoth.rows[0].winningSupplier).toBe("Supplier 1");
+    expect(maskedBoth.suppliers.map((s) => s.supplierName)).toEqual(["Supplier 1", "Supplier 2"]);
   });
 
   it("includes non-quoting candidate catalog rates only when includeCandidateRates is enabled", () => {
@@ -150,12 +166,12 @@ describe("buildSupplierRatesReportData", () => {
       includeCandidateRates: true,
     });
 
-    expect(withCandidates.rows).toHaveLength(3);
-    expect(withCandidates.rows[2]).toMatchObject({
-      supplierName: "Dheeran Steel",
-      supplierUnitPrice: 66000,
-      rateSource: "CATALOG",
-      isSelected: false,
+    expect(withCandidates.suppliers).toHaveLength(3);
+    expect(withCandidates.rows[0]).toMatchObject({
+      lowestRate: 62500,
+      highestRate: 66000,
+      rateSpread: 3500,
+      quotedCount: 3,
     });
   });
 
@@ -180,11 +196,11 @@ describe("buildSupplierRatesReportData", () => {
     const result = buildSupplierRatesReportData([directOrder]);
     expect(result.rows).toHaveLength(1);
     expect(result.rows[0]).toMatchObject({
-      rateSource: "CONFIRMED",
-      supplierUnitPrice: 64000,
-      buyerUnitPrice: 65000,
-      supplierLineTotal: 192000,
-      isSelected: true,
+      lowestRate: 64000,
+      highestRate: 64000,
+      rateSpread: 0,
+      winningRate: 64000,
+      buyerRate: 65000,
     });
   });
 
@@ -196,19 +212,24 @@ describe("buildSupplierRatesReportData", () => {
   });
 });
 
-describe("formatSupplierRatesCsv", () => {
-  it("produces UTF-8 BOM CSV with masked or unmasked columns cleanly escaped", () => {
+describe("formatSupplierRatesCsv (customizable columns + comparison matrix)", () => {
+  it("exports only selected custom fields plus side-by-side masked supplier columns", () => {
+    const fields = parseSelectedReportFieldsParam("orderRef,productName,supplierColumns,lowestRate,rateSpread");
     const report = buildSupplierRatesReportData([makeOrder()], {
       maskSupplier: true,
-      maskBuyer: false,
+      maskBuyer: true,
+      fields,
     });
-    const csv = formatSupplierRatesCsv(report.rows);
+    const csv = formatSupplierRatesCsv(report);
+    const [headerLine, dataLine] = csv.split("\r\n");
 
-    expect(csv.startsWith("\uFEFFOrder Ref,Order Date,Order Status,Buyer Name")).toBe(true);
-    expect(csv).toContain("Plumeria Infra");
-    expect(csv).toContain("Supplier 1");
+    expect(headerLine).toBe(
+      "\uFEFFOrder Ref,Product,Supplier 1 Rate (INR),Supplier 2 Rate (INR),Lowest Rate,Rate Spread"
+    );
+    expect(dataLine).toContain("62500.00 (Lowest, Selected)");
+    expect(dataLine).toContain("62900.00");
+    expect(dataLine).toContain("400.00");
+    expect(csv).not.toContain("Buyer");
     expect(csv).not.toContain("Pioneer Steel");
-    expect(csv).toContain("62500.00");
   });
 });
-

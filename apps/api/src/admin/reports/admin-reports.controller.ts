@@ -19,6 +19,7 @@ export class AdminReportsController {
     @Query("dateTo") dateTo?: string,
     @Query("status") status?: string,
     @Query("orderIds") orderIds?: string,
+    @Query("fields") fields?: string,
     @Query("maskSupplier") maskSupplier?: string,
     @Query("maskBuyer") maskBuyer?: string,
     @Query("includeCandidateRates") includeCandidateRates?: string
@@ -28,6 +29,7 @@ export class AdminReportsController {
       dateTo,
       status,
       orderIds,
+      fields,
       maskSupplier,
       maskBuyer,
       includeCandidateRates,
@@ -43,6 +45,7 @@ export class AdminReportsController {
     @Query("dateTo") dateTo?: string,
     @Query("status") status?: string,
     @Query("orderIds") orderIds?: string,
+    @Query("fields") fields?: string,
     @Query("maskSupplier") maskSupplier?: string,
     @Query("maskBuyer") maskBuyer?: string,
     @Query("includeCandidateRates") includeCandidateRates?: string
@@ -58,6 +61,7 @@ export class AdminReportsController {
         dateTo,
         status,
         orderIds,
+        fields,
         maskSupplier,
         maskBuyer,
         includeCandidateRates,
@@ -67,7 +71,7 @@ export class AdminReportsController {
     const filenameBase = `supplier-rates-report_${dateTag}`;
 
     if (normalizedFormat === "csv") {
-      const csv = formatSupplierRatesCsv(report.rows);
+      const csv = formatSupplierRatesCsv(report);
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader("Content-Disposition", `attachment; filename="${filenameBase}.csv"`);
       res.setHeader("Cache-Control", "private, no-store");
@@ -89,4 +93,3 @@ export class AdminReportsController {
     res.send(pdf);
   }
 }
-

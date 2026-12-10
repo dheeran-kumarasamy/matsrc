@@ -1,15 +1,36 @@
-// Shared builder & CSV serializer for the Admin Product-Wise Supplier Rates Report.
-//
-// Framework-agnostic so both NestJS (apps/api) and Vitest unit tests can reuse
-// identical grouping, quote-revision deduplication, buyer/supplier masking,
-// and CSV formatting logic.
+// Shared comparable product-wise supplier rates report builder, field
+// customization definitions, buyer/supplier masking, and CSV serializer.
 
 export type ReportMaskOptions = {
   maskSupplier?: boolean;
   maskBuyer?: boolean;
   includeCandidateRates?: boolean;
   selectedOrderIds?: string[] | null;
+  fields?: SupplierRatesReportFieldKey[] | null;
 };
+
+export const SUPPLIER_RATES_REPORT_FIELDS = [
+  { key: "orderRef", label: "Order Ref", defaultEnabled: true },
+  { key: "orderDate", label: "Order Date", defaultEnabled: true },
+  { key: "orderStatus", label: "Order Status", defaultEnabled: false },
+  { key: "buyerName", label: "Buyer Name", defaultEnabled: true },
+  { key: "productName", label: "Product", defaultEnabled: true },
+  { key: "quantity", label: "Qty & Unit", defaultEnabled: true },
+  { key: "supplierColumns", label: "Supplier Rates (Side-by-Side)", defaultEnabled: true },
+  { key: "lowestRate", label: "Lowest Rate", defaultEnabled: true },
+  { key: "highestRate", label: "Highest Rate", defaultEnabled: true },
+  { key: "rateSpread", label: "Rate Spread", defaultEnabled: true },
+  { key: "quotedCount", label: "Suppliers Count", defaultEnabled: false },
+  { key: "winningSupplier", label: "Selected Supplier", defaultEnabled: true },
+  { key: "winningRate", label: "Selected Rate", defaultEnabled: false },
+  { key: "buyerRate", label: "Buyer Rate", defaultEnabled: false },
+] as const;
+
+export type SupplierRatesReportFieldKey = (typeof SUPPLIER_RATES_REPORT_FIELDS)[number]["key"];
+
+export const DEFAULT_SUPPLIER_RATES_FIELDS: SupplierRatesReportFieldKey[] = SUPPLIER_RATES_REPORT_FIELDS
+  .filter((f) => f.defaultEnabled)
+  .map((f) => f.key);
 
 export type SupplierRatesOrderSource = {
   id: string;
@@ -87,7 +108,29 @@ export type SupplierRatesOrderSummary = {
   totalRateEntries: number;
 };
 
-export type SupplierRateReportRow = {
+export type SupplierColumnSummary = {
+  supplierId: string;
+  supplierName: string;
+  quotedLinesCount: number;
+  lowestLinesCount: number;
+};
+
+export type SupplierCellRate = {
+  supplierId: string;
+  supplierName: string;
+  supplierUnitPrice: number;
+  buyerUnitPrice: number | null;
+  extraCharges: number;
+  rateSource: SupplierRateSourceType;
+  rateSourceLabel: string;
+  rateStatus: string;
+  isSelected: boolean;
+  isLowest: boolean;
+  leadTimeDays: number | null;
+  quotedAt: string | null;
+};
+
+export type SupplierRateComparisonRow = {
   orderId: string;
   orderRef: string;
   orderDate: string;
@@ -97,23 +140,21 @@ export type SupplierRateReportRow = {
   productName: string;
   quantity: number;
   unit: string;
-  supplierId: string;
-  supplierName: string;
-  rateSource: SupplierRateSourceType;
-  rateSourceLabel: string;
-  supplierUnitPrice: number;
-  buyerUnitPrice: number | null;
-  extraCharges: number;
-  supplierLineTotal: number;
-  rateStatus: string;
-  isSelected: boolean;
-  leadTimeDays: number | null;
-  quotedAt: string | null;
+  ratesBySupplier: Record<string, SupplierCellRate>;
+  lowestRate: number | null;
+  highestRate: number | null;
+  rateSpread: number | null;
+  quotedCount: number;
+  winningSupplier: string | null;
+  winningRate: number | null;
+  buyerRate: number | null;
 };
 
 export type SupplierRatesReportResult = {
   orders: SupplierRatesOrderSummary[];
-  rows: SupplierRateReportRow[];
+  suppliers: SupplierColumnSummary[];
+  rows: SupplierRateComparisonRow[];
+  selectedFields: SupplierRatesReportFieldKey[];
   summary: {
     totalOrdersCount: number;
     selectedOrdersCount: number;
@@ -170,6 +211,28 @@ export function parseSelectedOrderIdsParam(raw?: string | null): string[] | null
 }
 
 /**
+ * Parses a comma-separated list of custom report field keys, keeping canonical
+ * column ordering and falling back to defaults when absent or invalid.
+ */
+export function parseSelectedReportFieldsParam(
+  raw?: string | null
+): SupplierRatesReportFieldKey[] {
+  if (raw === undefined || raw === null) {
+    return [...DEFAULT_SUPPLIER_RATES_FIELDS];
+  }
+  const tokens = new Set(
+    raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+  const valid = SUPPLIER_RATES_REPORT_FIELDS
+    .map((f) => f.key)
+    .filter((key) => tokens.has(key));
+  return valid.length > 0 ? valid : [...DEFAULT_SUPPLIER_RATES_FIELDS];
+}
+
+/**
  * Deterministic report-scoped anonymizer: maps each unique entity ID/name
  * consistently to `"Supplier 1"`, `"Supplier 2"`, ... or `"Buyer 1"`, `"Buyer 2"`, ...
  * when `enabled === true`, or returns the real name when `enabled === false`.
@@ -214,9 +277,9 @@ function dedupeLatestQuotesPerSupplier<
 }
 
 const RATE_SOURCE_LABELS: Record<SupplierRateSourceType, string> = {
-  QUOTED: "Quoted Rate",
+  QUOTED: "Quoted",
   CONFIRMED: "Order Rate",
-  CATALOG: "Initial Catalog Rate",
+  CATALOG: "Catalog Rate",
 };
 
 function formatDateDisplay(iso: string): string {
@@ -234,9 +297,18 @@ function escapeCsvCell(value: string | number | boolean | null | undefined): str
   return raw;
 }
 
+function compareSupplierColumnLabels(a: SupplierColumnSummary, b: SupplierColumnSummary, masked: boolean): number {
+  if (masked) {
+    const numA = Number(a.supplierName.replace(/\D+/g, "")) || 0;
+    const numB = Number(b.supplierName.replace(/\D+/g, "")) || 0;
+    if (numA !== numB) return numA - numB;
+  }
+  return a.supplierName.localeCompare(b.supplierName);
+}
+
 /**
- * Builds the product-wise supplier rates report across orders placed, supporting
- * selectable order IDs and independent buyer/supplier masking.
+ * Builds a side-by-side comparable product-wise supplier rates matrix across
+ * selected orders, with deterministic masking and customizable fields.
  */
 export function buildSupplierRatesReportData(
   sourceOrders: SupplierRatesOrderSource[],
@@ -247,16 +319,19 @@ export function buildSupplierRatesReportData(
   const includeCandidateRates = Boolean(options.includeCandidateRates);
   const hasExplicitSelection = options.selectedOrderIds !== undefined && options.selectedOrderIds !== null;
   const selectedIdSet = hasExplicitSelection ? new Set(options.selectedOrderIds) : null;
+  const selectedFields =
+    Array.isArray(options.fields) && options.fields.length > 0
+      ? options.fields
+      : [...DEFAULT_SUPPLIER_RATES_FIELDS];
 
   const resolveBuyerName = createReportEntityLabelResolver("Buyer", maskBuyer);
   const resolveSupplierName = createReportEntityLabelResolver("Supplier", maskSupplier);
 
   const orders: SupplierRatesOrderSummary[] = [];
-  const rows: SupplierRateReportRow[] = [];
-
-  const distinctSuppliers = new Set<string>();
+  const rows: SupplierRateComparisonRow[] = [];
+  const supplierMap = new Map<string, SupplierColumnSummary>();
   const distinctBuyers = new Set<string>();
-  let totalLineItemsCount = 0;
+  let totalRateRowsCount = 0;
 
   for (const order of sourceOrders) {
     const orderRef = order.orderNumber || order.enquiryId || order.id;
@@ -278,12 +353,12 @@ export function buildSupplierRatesReportData(
       const quantity = toNumber(item.quantity, 0);
 
       const latestQuotes = dedupeLatestQuotesPerSupplier(item.supplierQuotes ?? []);
-      const quotedSupplierIdsForItem = new Set<string>();
-      const itemRows: SupplierRateReportRow[] = [];
+      const seenSuppliersForItem = new Set<string>();
+      const cellEntries: SupplierCellRate[] = [];
 
       for (const quote of latestQuotes) {
         quotedSupplierIdsForOrder.add(quote.supplierId);
-        quotedSupplierIdsForItem.add(quote.supplierId);
+        seenSuppliersForItem.add(quote.supplierId);
 
         const supplierUnitPrice = round2(toNumber(quote.unitPrice, 0));
         const buyerUnitPrice = toNullableNumber(quote.buyerUnitPrice);
@@ -293,78 +368,50 @@ export function buildSupplierRatesReportData(
             toNumber(quote.unloadingCharges, 0) +
             toNumber(quote.otherCharges, 0)
         );
-        const supplierLineTotal = round2(supplierUnitPrice * quantity);
-
         const isSelected =
           order.selectedQuoteId === quote.id ||
           (order.selectedSupplierId === quote.supplierId &&
             (quote.status === "SENT_TO_BUYER" || quote.status === "ACCEPTED"));
-
         const supplierName = resolveSupplierName(quote.supplier?.companyName, quote.supplierId);
         totalRateEntriesForOrder += 1;
 
         if (isOrderSelected) {
-          distinctSuppliers.add(quote.supplierId);
-          itemRows.push({
-            orderId: order.id,
-            orderRef,
-            orderDate: orderDateIso,
-            orderStatus: order.status,
-            buyerName: buyerDisplayName,
-            lineItemId: item.id,
-            productName,
-            quantity,
-            unit,
+          cellEntries.push({
             supplierId: quote.supplierId,
             supplierName,
-            rateSource: "QUOTED",
-            rateSourceLabel: RATE_SOURCE_LABELS.QUOTED,
             supplierUnitPrice,
             buyerUnitPrice: buyerUnitPrice !== null ? round2(buyerUnitPrice) : null,
             extraCharges,
-            supplierLineTotal,
+            rateSource: "QUOTED",
+            rateSourceLabel: RATE_SOURCE_LABELS.QUOTED,
             rateStatus: quote.status,
             isSelected,
+            isLowest: false,
             leadTimeDays: quote.leadTimeDays ?? null,
             quotedAt: toIsoString(quote.createdAt) || null,
           });
         }
       }
 
-      // If no SupplierQuote was submitted for this OrderItem, include the
-      // assigned supplier's order rate so confirmed/placed orders still appear.
       if (latestQuotes.length === 0 && item.supplierId) {
-        quotedSupplierIdsForItem.add(item.supplierId);
-        const supplierUnitPrice = round2(
-          toNumber(item.supplierUnitPrice ?? item.unitPrice, 0)
-        );
+        seenSuppliersForItem.add(item.supplierId);
+        const supplierUnitPrice = round2(toNumber(item.supplierUnitPrice ?? item.unitPrice, 0));
         const buyerUnitPrice = round2(toNumber(item.unitPrice, 0));
-        const supplierLineTotal = round2(supplierUnitPrice * quantity);
         const supplierName = resolveSupplierName(item.supplier?.companyName, item.supplierId);
         totalRateEntriesForOrder += 1;
 
         if (isOrderSelected) {
-          distinctSuppliers.add(item.supplierId);
-          itemRows.push({
-            orderId: order.id,
-            orderRef,
-            orderDate: orderDateIso,
-            orderStatus: order.status,
-            buyerName: buyerDisplayName,
-            lineItemId: item.id,
-            productName,
-            quantity,
-            unit,
+          cellEntries.push({
             supplierId: item.supplierId,
             supplierName,
-            rateSource: "CONFIRMED",
-            rateSourceLabel: RATE_SOURCE_LABELS.CONFIRMED,
             supplierUnitPrice,
             buyerUnitPrice,
             extraCharges: 0,
-            supplierLineTotal,
+            rateSource: "CONFIRMED",
+            rateSourceLabel: RATE_SOURCE_LABELS.CONFIRMED,
             rateStatus: order.status,
             isSelected: order.selectedSupplierId === item.supplierId || order.status !== "PLACED",
+            isLowest: false,
             leadTimeDays: null,
             quotedAt: null,
           });
@@ -373,36 +420,25 @@ export function buildSupplierRatesReportData(
 
       if (includeCandidateRates) {
         for (const candidate of item.candidates ?? []) {
-          if (quotedSupplierIdsForItem.has(candidate.supplierId)) continue;
-          quotedSupplierIdsForItem.add(candidate.supplierId);
+          if (seenSuppliersForItem.has(candidate.supplierId)) continue;
+          seenSuppliersForItem.add(candidate.supplierId);
 
           const supplierUnitPrice = round2(toNumber(candidate.unitPrice, 0));
-          const supplierLineTotal = round2(supplierUnitPrice * quantity);
           const supplierName = resolveSupplierName(candidate.supplier?.companyName, candidate.supplierId);
           totalRateEntriesForOrder += 1;
 
           if (isOrderSelected) {
-            distinctSuppliers.add(candidate.supplierId);
-            itemRows.push({
-              orderId: order.id,
-              orderRef,
-              orderDate: orderDateIso,
-              orderStatus: order.status,
-              buyerName: buyerDisplayName,
-              lineItemId: item.id,
-              productName,
-              quantity,
-              unit,
+            cellEntries.push({
               supplierId: candidate.supplierId,
               supplierName,
-              rateSource: "CATALOG",
-              rateSourceLabel: RATE_SOURCE_LABELS.CATALOG,
               supplierUnitPrice,
               buyerUnitPrice: null,
               extraCharges: 0,
-              supplierLineTotal,
+              rateSource: "CATALOG",
+              rateSourceLabel: RATE_SOURCE_LABELS.CATALOG,
               rateStatus: candidate.status || "PENDING",
               isSelected: false,
+              isLowest: false,
               leadTimeDays: null,
               quotedAt: null,
             });
@@ -410,27 +446,62 @@ export function buildSupplierRatesReportData(
         }
       }
 
-      if (isOrderSelected) {
-        if (itemRows.length > 0) {
-          totalLineItemsCount += 1;
-        }
-        // Sort product rates lowest supplier rate first, prioritizing QUOTED > CONFIRMED > CATALOG
-        const sourcePriority: Record<SupplierRateSourceType, number> = {
-          QUOTED: 0,
-          CONFIRMED: 1,
-          CATALOG: 2,
-        };
-        itemRows.sort((a, b) => {
-          if (sourcePriority[a.rateSource] !== sourcePriority[b.rateSource]) {
-            return sourcePriority[a.rateSource] - sourcePriority[b.rateSource];
-          }
-          if (a.supplierUnitPrice !== b.supplierUnitPrice) {
-            return a.supplierUnitPrice - b.supplierUnitPrice;
-          }
-          return a.supplierName.localeCompare(b.supplierName);
-        });
-        rows.push(...itemRows);
+      if (!isOrderSelected || cellEntries.length === 0) {
+        continue;
       }
+
+      const prices = cellEntries.map((c) => c.supplierUnitPrice);
+      const lowestRate = prices.length > 0 ? Math.min(...prices) : null;
+      const highestRate = prices.length > 0 ? Math.max(...prices) : null;
+      const rateSpread =
+        lowestRate !== null && highestRate !== null ? round2(highestRate - lowestRate) : null;
+
+      const ratesBySupplier: Record<string, SupplierCellRate> = {};
+      let selectedEntry: SupplierCellRate | null = null;
+
+      for (const entry of cellEntries) {
+        const isLowest = lowestRate !== null && entry.supplierUnitPrice === lowestRate;
+        const enriched: SupplierCellRate = { ...entry, isLowest };
+        ratesBySupplier[entry.supplierId] = enriched;
+        if (entry.isSelected && !selectedEntry) {
+          selectedEntry = enriched;
+        }
+
+        const existingSup = supplierMap.get(entry.supplierId);
+        if (existingSup) {
+          existingSup.quotedLinesCount += 1;
+          if (isLowest) existingSup.lowestLinesCount += 1;
+        } else {
+          supplierMap.set(entry.supplierId, {
+            supplierId: entry.supplierId,
+            supplierName: entry.supplierName,
+            quotedLinesCount: 1,
+            lowestLinesCount: isLowest ? 1 : 0,
+          });
+        }
+      }
+
+      totalRateRowsCount += cellEntries.length;
+
+      rows.push({
+        orderId: order.id,
+        orderRef,
+        orderDate: orderDateIso,
+        orderStatus: order.status,
+        buyerName: buyerDisplayName,
+        lineItemId: item.id,
+        productName,
+        quantity,
+        unit,
+        ratesBySupplier,
+        lowestRate,
+        highestRate,
+        rateSpread,
+        quotedCount: cellEntries.length,
+        winningSupplier: selectedEntry?.supplierName ?? null,
+        winningRate: selectedEntry?.supplierUnitPrice ?? null,
+        buyerRate: round2(toNumber(item.unitPrice, 0)),
+      });
     }
 
     orders.push({
@@ -447,72 +518,119 @@ export function buildSupplierRatesReportData(
     });
   }
 
+  const suppliers = Array.from(supplierMap.values()).sort((a, b) =>
+    compareSupplierColumnLabels(a, b, maskSupplier)
+  );
+
   return {
     orders,
+    suppliers,
     rows,
+    selectedFields,
     summary: {
       totalOrdersCount: orders.length,
       selectedOrdersCount: orders.filter((o) => selectedIdSet === null || selectedIdSet.has(o.id)).length,
-      totalLineItemsCount,
-      totalRateRowsCount: rows.length,
-      distinctSuppliersCount: distinctSuppliers.size,
+      totalLineItemsCount: rows.length,
+      totalRateRowsCount,
+      distinctSuppliersCount: suppliers.length,
       distinctBuyersCount: distinctBuyers.size,
     },
   };
 }
 
 /**
- * Formats the product-wise supplier rates report as UTF-8 BOM CSV.
+ * Formats the comparable product-wise supplier rates matrix as UTF-8 BOM CSV
+ * honoring the customized field selection.
  */
-export function formatSupplierRatesCsv(rows: SupplierRateReportRow[]): string {
-  const headers = [
-    "Order Ref",
-    "Order Date",
-    "Order Status",
-    "Buyer Name",
-    "Product Name",
-    "Quantity",
-    "Unit",
-    "Supplier Name",
-    "Rate Source",
-    "Supplier Rate (INR)",
-    "Buyer Rate (INR)",
-    "Extra Charges (INR)",
-    "Supplier Line Value (INR)",
-    "Rate Status",
-    "Selected",
-    "Lead Time (Days)",
-    "Quoted At",
-  ];
+export function formatSupplierRatesCsv(
+  report: SupplierRatesReportResult,
+  fieldsOverride?: SupplierRatesReportFieldKey[]
+): string {
+  const fields =
+    Array.isArray(fieldsOverride) && fieldsOverride.length > 0
+      ? fieldsOverride
+      : report.selectedFields;
+
+  const headers: string[] = [];
+  for (const field of fields) {
+    if (field === "supplierColumns") {
+      for (const sup of report.suppliers) {
+        headers.push(`${sup.supplierName} Rate (INR)`);
+      }
+      continue;
+    }
+    const meta = SUPPLIER_RATES_REPORT_FIELDS.find((f) => f.key === field);
+    if (field === "quantity") {
+      headers.push("Quantity", "Unit");
+    } else if (meta) {
+      headers.push(meta.label);
+    }
+  }
 
   const lines = [headers.map(escapeCsvCell).join(",")];
 
-  for (const row of rows) {
-    lines.push(
-      [
-        row.orderRef,
-        formatDateDisplay(row.orderDate),
-        row.orderStatus,
-        row.buyerName,
-        row.productName,
-        row.quantity,
-        row.unit,
-        row.supplierName,
-        row.rateSourceLabel,
-        row.supplierUnitPrice.toFixed(2),
-        row.buyerUnitPrice !== null ? row.buyerUnitPrice.toFixed(2) : "",
-        row.extraCharges.toFixed(2),
-        row.supplierLineTotal.toFixed(2),
-        row.rateStatus,
-        row.isSelected ? "Yes" : "No",
-        row.leadTimeDays ?? "",
-        row.quotedAt ? formatDateDisplay(row.quotedAt) : "",
-      ]
-        .map(escapeCsvCell)
-        .join(",")
-    );
+  for (const row of report.rows) {
+    const cells: Array<string | number | null | undefined> = [];
+    for (const field of fields) {
+      switch (field) {
+        case "orderRef":
+          cells.push(row.orderRef);
+          break;
+        case "orderDate":
+          cells.push(formatDateDisplay(row.orderDate));
+          break;
+        case "orderStatus":
+          cells.push(row.orderStatus);
+          break;
+        case "buyerName":
+          cells.push(row.buyerName);
+          break;
+        case "productName":
+          cells.push(row.productName);
+          break;
+        case "quantity":
+          cells.push(row.quantity, row.unit);
+          break;
+        case "supplierColumns":
+          for (const sup of report.suppliers) {
+            const cell = row.ratesBySupplier[sup.supplierId];
+            if (!cell) {
+              cells.push("—");
+            } else {
+              const tags: string[] = [];
+              if (cell.isLowest) tags.push("Lowest");
+              if (cell.isSelected) tags.push("Selected");
+              if (cell.rateSource === "CATALOG") tags.push("Catalog");
+              const tagSuffix = tags.length > 0 ? ` (${tags.join(", ")})` : "";
+              cells.push(`${cell.supplierUnitPrice.toFixed(2)}${tagSuffix}`);
+            }
+          }
+          break;
+        case "lowestRate":
+          cells.push(row.lowestRate !== null ? row.lowestRate.toFixed(2) : "");
+          break;
+        case "highestRate":
+          cells.push(row.highestRate !== null ? row.highestRate.toFixed(2) : "");
+          break;
+        case "rateSpread":
+          cells.push(row.rateSpread !== null ? row.rateSpread.toFixed(2) : "");
+          break;
+        case "quotedCount":
+          cells.push(row.quotedCount);
+          break;
+        case "winningSupplier":
+          cells.push(row.winningSupplier ?? "—");
+          break;
+        case "winningRate":
+          cells.push(row.winningRate !== null ? row.winningRate.toFixed(2) : "");
+          break;
+        case "buyerRate":
+          cells.push(row.buyerRate !== null ? row.buyerRate.toFixed(2) : "");
+          break;
+      }
+    }
+    lines.push(cells.map(escapeCsvCell).join(","));
   }
 
   return `\uFEFF${lines.join("\r\n")}\r\n`;
 }
-

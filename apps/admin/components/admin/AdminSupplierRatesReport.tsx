@@ -3,6 +3,61 @@
 import { useEffect, useRef, useState } from "react";
 import { formatCurrency } from "@/lib/currency";
 
+type ReportFieldKey =
+  | "orderRef"
+  | "orderDate"
+  | "orderStatus"
+  | "buyerName"
+  | "productName"
+  | "quantity"
+  | "supplierColumns"
+  | "lowestRate"
+  | "highestRate"
+  | "rateSpread"
+  | "quotedCount"
+  | "winningSupplier"
+  | "winningRate"
+  | "buyerRate";
+
+const REPORT_FIELD_OPTIONS: Array<{
+  key: ReportFieldKey;
+  label: string;
+  defaultEnabled: boolean;
+}> = [
+    { key: "orderRef", label: "Order Ref", defaultEnabled: true },
+    { key: "orderDate", label: "Order Date", defaultEnabled: true },
+    { key: "orderStatus", label: "Order Status", defaultEnabled: false },
+    { key: "buyerName", label: "Buyer Name", defaultEnabled: true },
+    { key: "productName", label: "Product", defaultEnabled: true },
+    { key: "quantity", label: "Qty & Unit", defaultEnabled: true },
+    { key: "supplierColumns", label: "Supplier Rates (Side-by-Side)", defaultEnabled: true },
+    { key: "lowestRate", label: "Lowest Rate", defaultEnabled: true },
+    { key: "highestRate", label: "Highest Rate", defaultEnabled: true },
+    { key: "rateSpread", label: "Rate Spread", defaultEnabled: true },
+    { key: "quotedCount", label: "Suppliers Count", defaultEnabled: false },
+    { key: "winningSupplier", label: "Selected Supplier", defaultEnabled: true },
+    { key: "winningRate", label: "Selected Rate", defaultEnabled: false },
+    { key: "buyerRate", label: "Buyer Rate", defaultEnabled: false },
+  ];
+
+const DEFAULT_REPORT_FIELDS: ReportFieldKey[] = REPORT_FIELD_OPTIONS.filter((f) => f.defaultEnabled).map(
+  (f) => f.key
+);
+
+const SUPPLIER_SHAREABLE_FIELDS: ReportFieldKey[] = [
+  "orderRef",
+  "orderDate",
+  "productName",
+  "quantity",
+  "supplierColumns",
+  "lowestRate",
+  "highestRate",
+  "rateSpread",
+  "winningSupplier",
+];
+
+const ALL_REPORT_FIELDS: ReportFieldKey[] = REPORT_FIELD_OPTIONS.map((f) => f.key);
+
 type OrderSummary = {
   id: string;
   orderRef: string;
@@ -16,7 +71,29 @@ type OrderSummary = {
   totalRateEntries: number;
 };
 
-type RateRow = {
+type SupplierColumnSummary = {
+  supplierId: string;
+  supplierName: string;
+  quotedLinesCount: number;
+  lowestLinesCount: number;
+};
+
+type SupplierCellRate = {
+  supplierId: string;
+  supplierName: string;
+  supplierUnitPrice: number;
+  buyerUnitPrice: number | null;
+  extraCharges: number;
+  rateSource: "QUOTED" | "CONFIRMED" | "CATALOG";
+  rateSourceLabel: string;
+  rateStatus: string;
+  isSelected: boolean;
+  isLowest: boolean;
+  leadTimeDays: number | null;
+  quotedAt: string | null;
+};
+
+type SupplierRateComparisonRow = {
   orderId: string;
   orderRef: string;
   orderDate: string;
@@ -26,23 +103,21 @@ type RateRow = {
   productName: string;
   quantity: number;
   unit: string;
-  supplierId: string;
-  supplierName: string;
-  rateSource: "QUOTED" | "CONFIRMED" | "CATALOG";
-  rateSourceLabel: string;
-  supplierUnitPrice: number;
-  buyerUnitPrice: number | null;
-  extraCharges: number;
-  supplierLineTotal: number;
-  rateStatus: string;
-  isSelected: boolean;
-  leadTimeDays: number | null;
-  quotedAt: string | null;
+  ratesBySupplier: Record<string, SupplierCellRate>;
+  lowestRate: number | null;
+  highestRate: number | null;
+  rateSpread: number | null;
+  quotedCount: number;
+  winningSupplier: string | null;
+  winningRate: number | null;
+  buyerRate: number | null;
 };
 
 type ReportPreviewResponse = {
   orders: OrderSummary[];
-  rows: RateRow[];
+  suppliers: SupplierColumnSummary[];
+  rows: SupplierRateComparisonRow[];
+  selectedFields: ReportFieldKey[];
   summary: {
     totalOrdersCount: number;
     selectedOrdersCount: number;
@@ -111,6 +186,7 @@ export function AdminSupplierRatesReport() {
   const [maskSupplier, setMaskSupplier] = useState(false);
   const [maskBuyer, setMaskBuyer] = useState(false);
   const [includeCandidateRates, setIncludeCandidateRates] = useState(false);
+  const [selectedFields, setSelectedFields] = useState<ReportFieldKey[]>(DEFAULT_REPORT_FIELDS);
 
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[] | null>(null);
   const lastFilterKeyRef = useRef<string>("");
@@ -121,6 +197,9 @@ export function AdminSupplierRatesReport() {
   const [error, setError] = useState<string | null>(null);
 
   const filterKey = `${dateFrom}|${dateTo}|${statusFilter}`;
+  const orderedSelectedFields = REPORT_FIELD_OPTIONS.map((f) => f.key).filter((k) =>
+    selectedFields.includes(k)
+  );
 
   function buildQuery(options: { includePreview: boolean; format?: "csv" | "pdf"; orderIdsOverride?: string[] | null }): string {
     const params = new URLSearchParams();
@@ -132,6 +211,9 @@ export function AdminSupplierRatesReport() {
     if (maskSupplier) params.set("maskSupplier", "1");
     if (maskBuyer) params.set("maskBuyer", "1");
     if (includeCandidateRates) params.set("includeCandidateRates", "1");
+    if (orderedSelectedFields.length > 0) {
+      params.set("fields", orderedSelectedFields.join(","));
+    }
 
     const idsToSend = options.orderIdsOverride !== undefined ? options.orderIdsOverride : selectedOrderIds;
     if (idsToSend !== null) {
@@ -164,8 +246,11 @@ export function AdminSupplierRatesReport() {
           setSelectedOrderIds(data.orders.map((o) => o.id));
         }
       })
-      .catch((err: any) => {
-        if (!cancelled) setError(err?.message || "Failed to load supplier rates report.");
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          const message = err instanceof Error ? err.message : "Failed to load supplier rates report.";
+          setError(message);
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -175,11 +260,13 @@ export function AdminSupplierRatesReport() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dateFrom, dateTo, statusFilter, maskSupplier, maskBuyer, includeCandidateRates, selectedOrderIds]);
+  }, [dateFrom, dateTo, statusFilter, maskSupplier, maskBuyer, includeCandidateRates, selectedOrderIds, selectedFields]);
 
   const orders = preview?.orders ?? [];
+  const suppliers = preview?.suppliers ?? [];
   const rows = preview?.rows ?? [];
   const selectedSet = new Set(selectedOrderIds ?? orders.map((o) => o.id));
+  const selectedFieldSet = new Set(orderedSelectedFields);
 
   function toggleOrder(orderId: string) {
     const current = selectedOrderIds ?? orders.map((o) => o.id);
@@ -198,6 +285,20 @@ export function AdminSupplierRatesReport() {
     setSelectedOrderIds([]);
   }
 
+  function toggleField(fieldKey: ReportFieldKey) {
+    if (selectedFields.includes(fieldKey)) {
+      setSelectedFields(selectedFields.filter((f) => f !== fieldKey));
+    } else {
+      setSelectedFields([...selectedFields, fieldKey]);
+    }
+  }
+
+  function applySupplierShareablePreset() {
+    setSelectedFields(SUPPLIER_SHAREABLE_FIELDS);
+    setMaskSupplier(true);
+    setMaskBuyer(true);
+  }
+
   async function handleDownload(format: "csv" | "pdf") {
     setDownloadingFormat(format);
     setError(null);
@@ -206,14 +307,22 @@ export function AdminSupplierRatesReport() {
         `/api/admin/reports/supplier-rates?${buildQuery({ includePreview: false, format })}`,
         `supplier-rates-report.${format}`
       );
-    } catch (err: any) {
-      setError(err?.message || `Failed to export ${format.toUpperCase()} report.`);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : `Failed to export ${format.toUpperCase()} report.`;
+      setError(message);
     } finally {
       setDownloadingFormat(null);
     }
   }
 
-  const canDownload = !loading && downloadingFormat === null && rows.length > 0;
+  const canDownload =
+    !loading && downloadingFormat === null && rows.length > 0 && orderedSelectedFields.length > 0;
+
+  // Compute table column count for empty/loading state spanning
+  const tableColCount = orderedSelectedFields.reduce((sum, key) => {
+    if (key === "supplierColumns") return sum + Math.max(suppliers.length, 1);
+    return sum + 1;
+  }, 0);
 
   return (
     <section className="panel space-y-5 p-6">
@@ -221,7 +330,7 @@ export function AdminSupplierRatesReport() {
         <div>
           <h2 className="text-lg font-extrabold text-slate-950">Product-Wise Supplier Rates Report</h2>
           <p className="text-xs text-slate-500">
-            Compare all supplier-quoted rates per product across placed orders, select specific orders by date range, and optionally mask supplier or buyer names.
+            Side-by-side comparison of supplier rates per product across placed orders, with customisable fields and supplier/buyer masking for sharing rate benchmarks.
           </p>
         </div>
 
@@ -245,7 +354,7 @@ export function AdminSupplierRatesReport() {
         </div>
       </div>
 
-      {/* Filters & Masking Controls */}
+      {/* Filters & Date Presets */}
       <div className="grid gap-3 md:grid-cols-4">
         <div>
           <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">From Date</label>
@@ -339,6 +448,72 @@ export function AdminSupplierRatesReport() {
           />
           Include Initial Catalog Rates (non-quoting candidates)
         </label>
+      </div>
+
+      {/* Customisable Report Fields */}
+      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+              Customise Report Fields ({orderedSelectedFields.length} of {REPORT_FIELD_OPTIONS.length} selected)
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Selected columns apply to both the side-by-side preview below and the downloaded CSV / PDF.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={applySupplierShareablePreset}
+              className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+            >
+              Supplier Comparison View (Masked)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedFields(DEFAULT_REPORT_FIELDS)}
+              className="rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Default Fields
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedFields(ALL_REPORT_FIELDS)}
+              className="rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Select All
+            </button>
+          </div>
+        </div>
+
+        <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-5">
+          {REPORT_FIELD_OPTIONS.map((field) => {
+            const checked = selectedFieldSet.has(field.key);
+            return (
+              <label
+                key={field.key}
+                className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs transition ${checked
+                    ? "border-slate-900 bg-slate-50 font-semibold text-slate-900"
+                    : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleField(field.key)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-slate-900"
+                />
+                <span className="truncate">{field.label}</span>
+              </label>
+            );
+          })}
+        </div>
+
+        {orderedSelectedFields.length === 0 ? (
+          <p className="text-xs font-medium text-amber-700">
+            Select at least one field to preview and export the report.
+          </p>
+        ) : null}
       </div>
 
       {error ? (
@@ -442,11 +617,11 @@ export function AdminSupplierRatesReport() {
           <p className="mt-1 text-xl font-extrabold text-slate-950">{preview?.summary.selectedOrdersCount ?? 0}</p>
         </div>
         <div>
-          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Products / Line Items</p>
+          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Comparable Product Lines</p>
           <p className="mt-1 text-xl font-extrabold text-slate-950">{preview?.summary.totalLineItemsCount ?? 0}</p>
         </div>
         <div>
-          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Supplier Rates</p>
+          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Supplier Quotes</p>
           <p className="mt-1 text-xl font-extrabold text-slate-950">{preview?.summary.totalRateRowsCount ?? 0}</p>
         </div>
         <div>
@@ -455,85 +630,226 @@ export function AdminSupplierRatesReport() {
         </div>
       </div>
 
-      {/* Product-Wise Supplier Rates Preview Table */}
-      <div className="overflow-x-auto rounded-xl border border-slate-200">
-        <table className="min-w-full text-xs">
-          <thead className="bg-slate-50 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            <tr>
-              <th className="px-3 py-3">Order Ref</th>
-              <th className="px-3 py-3">Date</th>
-              <th className="px-3 py-3">Buyer</th>
-              <th className="px-3 py-3">Product</th>
-              <th className="px-3 py-3 text-right">Qty</th>
-              <th className="px-3 py-3">Supplier</th>
-              <th className="px-3 py-3 text-right">Supplier Rate</th>
-              <th className="px-3 py-3 text-right">Buyer Rate</th>
-              <th className="px-3 py-3 text-right">Extra Charges</th>
-              <th className="px-3 py-3 text-right">Sup. Value</th>
-              <th className="px-3 py-3">Source / Status</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {loading ? (
+      {/* Side-by-Side Comparable Product-Wise Supplier Rates Preview Table */}
+      {orderedSelectedFields.length > 0 ? (
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <table className="min-w-full text-xs">
+            <thead className="bg-slate-50 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">
               <tr>
-                <td colSpan={11} className="px-4 py-8 text-center text-slate-500">
-                  Loading product-wise supplier rates…
-                </td>
+                {orderedSelectedFields.map((fieldKey) => {
+                  if (fieldKey === "supplierColumns") {
+                    if (suppliers.length === 0) {
+                      return (
+                        <th key="supplier-empty" className="px-3 py-3 text-right">
+                          Supplier Rates
+                        </th>
+                      );
+                    }
+                    return suppliers.map((sup) => (
+                      <th
+                        key={`sup-hdr-${sup.supplierId}`}
+                        className="border-l border-slate-200/80 bg-slate-100/70 px-3 py-3 text-right"
+                      >
+                        <div className="font-bold text-slate-800">{sup.supplierName}</div>
+                        <div className="mt-0.5 text-[10px] font-medium normal-case text-slate-500">
+                          {sup.quotedLinesCount} quoted · {sup.lowestLinesCount} lowest
+                        </div>
+                      </th>
+                    ));
+                  }
+
+                  const alignRight =
+                    fieldKey === "quantity" ||
+                    fieldKey === "lowestRate" ||
+                    fieldKey === "highestRate" ||
+                    fieldKey === "rateSpread" ||
+                    fieldKey === "quotedCount" ||
+                    fieldKey === "winningRate" ||
+                    fieldKey === "buyerRate";
+
+                  const label = REPORT_FIELD_OPTIONS.find((f) => f.key === fieldKey)?.label ?? fieldKey;
+                  return (
+                    <th key={fieldKey} className={`px-3 py-3 ${alignRight ? "text-right" : ""}`}>
+                      {label}
+                    </th>
+                  );
+                })}
               </tr>
-            ) : rows.length === 0 ? (
-              <tr>
-                <td colSpan={11} className="px-4 py-8 text-center text-slate-500">
-                  {selectedSet.size === 0
-                    ? "Select at least one order above to preview and download supplier rates."
-                    : "No supplier rates recorded for the selected orders."}
-                </td>
-              </tr>
-            ) : (
-              rows.map((row, idx) => (
-                <tr
-                  key={`${row.lineItemId}-${row.supplierId}-${idx}`}
-                  className={row.isSelected ? "bg-emerald-50/40" : "hover:bg-slate-50"}
-                >
-                  <td className="px-3 py-2.5 font-mono font-bold text-slate-900">{row.orderRef}</td>
-                  <td className="px-3 py-2.5 text-slate-600">{formatDateDisplay(row.orderDate)}</td>
-                  <td className="px-3 py-2.5 text-slate-800">{row.buyerName}</td>
-                  <td className="px-3 py-2.5 font-medium text-slate-900">{row.productName}</td>
-                  <td className="px-3 py-2.5 text-right text-slate-700">
-                    {row.quantity} {row.unit}
-                  </td>
-                  <td className="px-3 py-2.5 font-semibold text-slate-900">{row.supplierName}</td>
-                  <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-950">
-                    {formatCurrency(row.supplierUnitPrice)}
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-mono text-slate-700">
-                    {row.buyerUnitPrice !== null ? formatCurrency(row.buyerUnitPrice) : "—"}
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-mono text-slate-600">
-                    {row.extraCharges > 0 ? formatCurrency(row.extraCharges) : "—"}
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-mono font-semibold text-slate-800">
-                    {formatCurrency(row.supplierLineTotal)}
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <span
-                      className={`inline-flex rounded px-2 py-0.5 text-[10px] font-semibold ${
-                        row.isSelected
-                          ? "bg-emerald-100 text-emerald-800"
-                          : row.rateSource === "CATALOG"
-                            ? "bg-amber-100 text-amber-800"
-                            : "bg-slate-100 text-slate-700"
-                      }`}
-                    >
-                      {row.isSelected ? `${row.rateSourceLabel} · Selected` : row.rateSourceLabel}
-                    </span>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading ? (
+                <tr>
+                  <td colSpan={Math.max(tableColCount, 1)} className="px-4 py-8 text-center text-slate-500">
+                    Loading comparable product-wise supplier rates…
                   </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+              ) : rows.length === 0 ? (
+                <tr>
+                  <td colSpan={Math.max(tableColCount, 1)} className="px-4 py-8 text-center text-slate-500">
+                    {selectedSet.size === 0
+                      ? "Select at least one order above to preview and download supplier rates."
+                      : "No supplier rates recorded for the selected orders."}
+                  </td>
+                </tr>
+              ) : (
+                rows.map((row) => (
+                  <tr key={row.lineItemId} className="hover:bg-slate-50/70">
+                    {orderedSelectedFields.map((fieldKey) => {
+                      if (fieldKey === "orderRef") {
+                        return (
+                          <td key="orderRef" className="whitespace-nowrap px-3 py-2.5 font-mono font-bold text-slate-900">
+                            {row.orderRef}
+                          </td>
+                        );
+                      }
+                      if (fieldKey === "orderDate") {
+                        return (
+                          <td key="orderDate" className="whitespace-nowrap px-3 py-2.5 text-slate-600">
+                            {formatDateDisplay(row.orderDate)}
+                          </td>
+                        );
+                      }
+                      if (fieldKey === "orderStatus") {
+                        return (
+                          <td key="orderStatus" className="whitespace-nowrap px-3 py-2.5">
+                            <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                              {row.orderStatus}
+                            </span>
+                          </td>
+                        );
+                      }
+                      if (fieldKey === "buyerName") {
+                        return (
+                          <td key="buyerName" className="whitespace-nowrap px-3 py-2.5 text-slate-800">
+                            {row.buyerName}
+                          </td>
+                        );
+                      }
+                      if (fieldKey === "productName") {
+                        return (
+                          <td key="productName" className="min-w-[180px] px-3 py-2.5 font-medium text-slate-900">
+                            {row.productName}
+                          </td>
+                        );
+                      }
+                      if (fieldKey === "quantity") {
+                        return (
+                          <td key="quantity" className="whitespace-nowrap px-3 py-2.5 text-right text-slate-700">
+                            {row.quantity} {row.unit}
+                          </td>
+                        );
+                      }
+                      if (fieldKey === "supplierColumns") {
+                        if (suppliers.length === 0) {
+                          return (
+                            <td key="sup-empty-cell" className="px-3 py-2.5 text-right text-slate-400">
+                              —
+                            </td>
+                          );
+                        }
+                        return suppliers.map((sup) => {
+                          const cell = row.ratesBySupplier[sup.supplierId];
+                          if (!cell) {
+                            return (
+                              <td
+                                key={`cell-${sup.supplierId}`}
+                                className="border-l border-slate-100 px-3 py-2.5 text-right text-slate-300"
+                              >
+                                —
+                              </td>
+                            );
+                          }
+                          return (
+                            <td
+                              key={`cell-${sup.supplierId}`}
+                              className={`border-l border-slate-100 px-3 py-2.5 text-right align-top ${cell.isLowest ? "bg-emerald-50/70" : ""
+                                }`}
+                            >
+                              <div className="font-mono font-bold text-slate-950">
+                                {formatCurrency(cell.supplierUnitPrice)}
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap justify-end gap-1">
+                                {cell.isLowest ? (
+                                  <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                    Lowest
+                                  </span>
+                                ) : null}
+                                {cell.isSelected ? (
+                                  <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                    Selected
+                                  </span>
+                                ) : null}
+                                {cell.rateSource === "CATALOG" ? (
+                                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                    Catalog
+                                  </span>
+                                ) : null}
+                              </div>
+                            </td>
+                          );
+                        });
+                      }
+                      if (fieldKey === "lowestRate") {
+                        return (
+                          <td
+                            key="lowestRate"
+                            className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-bold text-emerald-800"
+                          >
+                            {row.lowestRate !== null ? formatCurrency(row.lowestRate) : "—"}
+                          </td>
+                        );
+                      }
+                      if (fieldKey === "highestRate") {
+                        return (
+                          <td key="highestRate" className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-700">
+                            {row.highestRate !== null ? formatCurrency(row.highestRate) : "—"}
+                          </td>
+                        );
+                      }
+                      if (fieldKey === "rateSpread") {
+                        return (
+                          <td key="rateSpread" className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-700">
+                            {row.rateSpread !== null ? formatCurrency(row.rateSpread) : "—"}
+                          </td>
+                        );
+                      }
+                      if (fieldKey === "quotedCount") {
+                        return (
+                          <td key="quotedCount" className="whitespace-nowrap px-3 py-2.5 text-right text-slate-700">
+                            {row.quotedCount}
+                          </td>
+                        );
+                      }
+                      if (fieldKey === "winningSupplier") {
+                        return (
+                          <td key="winningSupplier" className="whitespace-nowrap px-3 py-2.5 font-semibold text-slate-900">
+                            {row.winningSupplier ?? "—"}
+                          </td>
+                        );
+                      }
+                      if (fieldKey === "winningRate") {
+                        return (
+                          <td key="winningRate" className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold text-slate-800">
+                            {row.winningRate !== null ? formatCurrency(row.winningRate) : "—"}
+                          </td>
+                        );
+                      }
+                      if (fieldKey === "buyerRate") {
+                        return (
+                          <td key="buyerRate" className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-700">
+                            {row.buyerRate !== null ? formatCurrency(row.buyerRate) : "—"}
+                          </td>
+                        );
+                      }
+                      return null;
+                    })}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
     </section>
   );
 }
-

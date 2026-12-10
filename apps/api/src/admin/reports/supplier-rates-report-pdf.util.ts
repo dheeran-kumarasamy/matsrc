@@ -1,7 +1,11 @@
 import PDFDocument from "pdfkit";
 import { useRupeeCapableFont, PDF_BASE_FONT } from "src/common/pdf-fonts";
 import { BUILDOHUB_COMPANY } from "src/common/company-info";
-import type { SupplierRatesReportResult } from "@matsrc/db";
+import {
+  SUPPLIER_RATES_REPORT_FIELDS,
+  type SupplierRateComparisonRow,
+  type SupplierRatesReportResult,
+} from "@matsrc/db";
 
 export type SupplierRatesPdfMetadata = {
   dateFrom?: string | null;
@@ -12,11 +16,21 @@ export type SupplierRatesPdfMetadata = {
   includeCandidateRates: boolean;
 };
 
+type PdfColumn = {
+  id: string;
+  label: string;
+  w: number;
+  align: "left" | "right";
+  supplierId?: string;
+  getText: (row: SupplierRateComparisonRow) => string;
+  isHighlighted?: (row: SupplierRateComparisonRow) => boolean;
+};
+
 const TEXT = "#0f172a";
 const MUTED = "#64748b";
 const BORDER = "#e2e8f0";
 const HEADER_BG = "#1e293b";
-const SELECTED_BG = "#ecfdf5";
+const LOWEST_CELL_BG = "#ecfdf5";
 const ALT_BG = "#f8fafc";
 
 function formatDateDisplay(iso: string | null | undefined): string {
@@ -31,6 +45,139 @@ function formatMoneyInr(value: number | null | undefined): string {
   return `₹${value.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+function buildColumns(report: SupplierRatesReportResult, contentWidth: number): PdfColumn[] {
+  const rawCols: Array<Omit<PdfColumn, "w"> & { weight: number }> = [];
+
+  for (const field of report.selectedFields) {
+    if (field === "supplierColumns") {
+      for (const sup of report.suppliers) {
+        rawCols.push({
+          id: `sup:${sup.supplierId}`,
+          label: sup.supplierName,
+          weight: 74,
+          align: "right",
+          supplierId: sup.supplierId,
+          getText: (row) => {
+            const cell = row.ratesBySupplier[sup.supplierId];
+            if (!cell) return "—";
+            const tags: string[] = [];
+            if (cell.isLowest) tags.push("Lowest");
+            if (cell.isSelected) tags.push("Selected");
+            return tags.length > 0
+              ? `${formatMoneyInr(cell.supplierUnitPrice)}\n(${tags.join(" · ")})`
+              : formatMoneyInr(cell.supplierUnitPrice);
+          },
+          isHighlighted: (row) => Boolean(row.ratesBySupplier[sup.supplierId]?.isLowest),
+        });
+      }
+      continue;
+    }
+
+    const fieldLabel = SUPPLIER_RATES_REPORT_FIELDS.find((f) => f.key === field)?.label ?? field;
+    switch (field) {
+      case "orderRef":
+        rawCols.push({ id: field, label: fieldLabel, weight: 74, align: "left", getText: (r) => r.orderRef });
+        break;
+      case "orderDate":
+        rawCols.push({
+          id: field,
+          label: fieldLabel,
+          weight: 56,
+          align: "left",
+          getText: (r) => formatDateDisplay(r.orderDate),
+        });
+        break;
+      case "orderStatus":
+        rawCols.push({ id: field, label: fieldLabel, weight: 58, align: "left", getText: (r) => r.orderStatus });
+        break;
+      case "buyerName":
+        rawCols.push({ id: field, label: fieldLabel, weight: 74, align: "left", getText: (r) => r.buyerName });
+        break;
+      case "productName":
+        rawCols.push({ id: field, label: fieldLabel, weight: 140, align: "left", getText: (r) => r.productName });
+        break;
+      case "quantity":
+        rawCols.push({
+          id: field,
+          label: "Qty",
+          weight: 52,
+          align: "right",
+          getText: (r) => `${r.quantity} ${r.unit}`,
+        });
+        break;
+      case "lowestRate":
+        rawCols.push({
+          id: field,
+          label: fieldLabel,
+          weight: 62,
+          align: "right",
+          getText: (r) => formatMoneyInr(r.lowestRate),
+        });
+        break;
+      case "highestRate":
+        rawCols.push({
+          id: field,
+          label: fieldLabel,
+          weight: 62,
+          align: "right",
+          getText: (r) => formatMoneyInr(r.highestRate),
+        });
+        break;
+      case "rateSpread":
+        rawCols.push({
+          id: field,
+          label: "Spread",
+          weight: 56,
+          align: "right",
+          getText: (r) => formatMoneyInr(r.rateSpread),
+        });
+        break;
+      case "quotedCount":
+        rawCols.push({
+          id: field,
+          label: "Quotes",
+          weight: 42,
+          align: "right",
+          getText: (r) => String(r.quotedCount),
+        });
+        break;
+      case "winningSupplier":
+        rawCols.push({
+          id: field,
+          label: fieldLabel,
+          weight: 76,
+          align: "left",
+          getText: (r) => r.winningSupplier ?? "—",
+        });
+        break;
+      case "winningRate":
+        rawCols.push({
+          id: field,
+          label: fieldLabel,
+          weight: 62,
+          align: "right",
+          getText: (r) => formatMoneyInr(r.winningRate),
+        });
+        break;
+      case "buyerRate":
+        rawCols.push({
+          id: field,
+          label: fieldLabel,
+          weight: 62,
+          align: "right",
+          getText: (r) => formatMoneyInr(r.buyerRate),
+        });
+        break;
+    }
+  }
+
+  const totalWeight = rawCols.reduce((sum, col) => sum + col.weight, 0) || 1;
+  return rawCols.map(({ weight, ...rest }) => ({
+    ...rest,
+    w: (weight / totalWeight) * contentWidth,
+  }));
+}
+
 export function renderSupplierRatesReportPdf(
   report: SupplierRatesReportResult,
   meta: SupplierRatesPdfMetadata
@@ -39,7 +186,7 @@ export function renderSupplierRatesReportPdf(
     const doc = new PDFDocument({
       size: "A4",
       layout: "landscape",
-      margin: 32,
+      margin: 28,
       bufferPages: true,
     });
     const chunks: Buffer[] = [];
@@ -49,15 +196,14 @@ export function renderSupplierRatesReportPdf(
 
     useRupeeCapableFont(doc);
 
-    const marginLeft = 32;
-    const contentWidth = doc.page.width - marginLeft * 2; // ~777.89 pt
-    const pageBottom = doc.page.height - 40;
+    const marginLeft = 28;
+    const contentWidth = doc.page.width - marginLeft * 2;
+    const pageBottom = doc.page.height - 38;
 
-    // Header
-    doc.font(PDF_BASE_FONT).fontSize(15).fillColor(TEXT).text(
-      `${BUILDOHUB_COMPANY.name} — Product-Wise Supplier Rates Report`,
+    doc.font(PDF_BASE_FONT).fontSize(14).fillColor(TEXT).text(
+      `${BUILDOHUB_COMPANY.name} — Comparable Supplier Rates Report`,
       marginLeft,
-      28,
+      26,
       { width: contentWidth }
     );
 
@@ -77,41 +223,37 @@ export function renderSupplierRatesReportPdf(
       `Mask Buyer: ${meta.maskBuyer ? "Yes" : "No"}`,
       `Generated: ${formatDateDisplay(new Date().toISOString())}`,
     ];
-    doc.fontSize(8.5).fillColor(MUTED).text(subtitleParts.join("   |   "), marginLeft, 48, {
+    doc.fontSize(8).fillColor(MUTED).text(subtitleParts.join("   |   "), marginLeft, 45, {
       width: contentWidth,
     });
 
-    const summaryLine = `Selected Orders: ${report.summary.selectedOrdersCount} of ${report.summary.totalOrdersCount}   ·   Line Items: ${report.summary.totalLineItemsCount}   ·   Rate Entries: ${report.summary.totalRateRowsCount}   ·   Suppliers: ${report.summary.distinctSuppliersCount}   ·   Buyers: ${report.summary.distinctBuyersCount}`;
-    doc.fontSize(8.5).fillColor(TEXT).text(summaryLine, marginLeft, 63, { width: contentWidth });
+    const summaryLine = `Selected Orders: ${report.summary.selectedOrdersCount} of ${report.summary.totalOrdersCount}   ·   Comparable Product Rows: ${report.summary.totalLineItemsCount}   ·   Rate Entries: ${report.summary.totalRateRowsCount}   ·   Suppliers Compared: ${report.summary.distinctSuppliersCount}`;
+    doc.fontSize(8).fillColor(TEXT).text(summaryLine, marginLeft, 59, { width: contentWidth });
 
-    let y = 82;
-
-    const cols = [
-      { key: "orderRef", label: "Order Ref", x: marginLeft, w: 80, align: "left" as const },
-      { key: "orderDate", label: "Date", x: marginLeft + 80, w: 58, align: "left" as const },
-      { key: "buyer", label: "Buyer", x: marginLeft + 138, w: 84, align: "left" as const },
-      { key: "product", label: "Product", x: marginLeft + 222, w: 162, align: "left" as const },
-      { key: "qty", label: "Qty", x: marginLeft + 384, w: 54, align: "right" as const },
-      { key: "supplier", label: "Supplier", x: marginLeft + 438, w: 94, align: "left" as const },
-      { key: "supRate", label: "Sup. Rate", x: marginLeft + 532, w: 68, align: "right" as const },
-      { key: "buyerRate", label: "Buyer Rate", x: marginLeft + 600, w: 68, align: "right" as const },
-      { key: "charges", label: "Charges", x: marginLeft + 668, w: 54, align: "right" as const },
-      { key: "status", label: "Status", x: marginLeft + 722, w: 55, align: "left" as const },
-    ];
+    const cols = buildColumns(report, contentWidth);
+    const fontSize = cols.length > 12 ? 6.5 : 7.2;
 
     const drawHeader = (startY: number): number => {
-      doc.rect(marginLeft, startY, contentWidth, 20).fill(HEADER_BG);
-      doc.font(PDF_BASE_FONT).fontSize(7.5).fillColor("#ffffff");
+      doc.font(PDF_BASE_FONT).fontSize(fontSize);
+      const headerHeight = Math.max(
+        20,
+        Math.max(...cols.map((col) => doc.heightOfString(col.label, { width: Math.max(20, col.w - 6) }))) + 8
+      );
+      doc.rect(marginLeft, startY, contentWidth, headerHeight).fill(HEADER_BG);
+      doc.fillColor("#ffffff");
+
+      let curX = marginLeft;
       for (const col of cols) {
-        doc.text(col.label, col.x + 3, startY + 6, {
-          width: col.w - 6,
+        doc.text(col.label, curX + 3, startY + 4, {
+          width: Math.max(20, col.w - 6),
           align: col.align,
         });
+        curX += col.w;
       }
-      return startY + 22;
+      return startY + headerHeight + 2;
     };
 
-    y = drawHeader(y);
+    let y = drawHeader(76);
 
     if (report.rows.length === 0) {
       doc.fontSize(9.5).fillColor(MUTED).text(
@@ -123,48 +265,36 @@ export function renderSupplierRatesReportPdf(
     } else {
       for (let i = 0; i < report.rows.length; i += 1) {
         const row = report.rows[i];
-        const qtyText = `${row.quantity} ${row.unit}`;
-        const supRateText = formatMoneyInr(row.supplierUnitPrice);
-        const buyerRateText = formatMoneyInr(row.buyerUnitPrice);
-        const chargesText = row.extraCharges > 0 ? formatMoneyInr(row.extraCharges) : "—";
-        const statusText = row.isSelected
-          ? `${row.rateSourceLabel}\n(Selected)`
-          : row.rateSource === "QUOTED"
-            ? row.rateStatus.replace(/_/g, " ")
-            : row.rateSourceLabel;
+        doc.font(PDF_BASE_FONT).fontSize(fontSize);
 
-        doc.font(PDF_BASE_FONT).fontSize(7.5);
-        const heights = [
-          doc.heightOfString(row.orderRef, { width: cols[0].w - 6 }),
-          doc.heightOfString(row.buyerName, { width: cols[2].w - 6 }),
-          doc.heightOfString(row.productName, { width: cols[3].w - 6 }),
-          doc.heightOfString(row.supplierName, { width: cols[5].w - 6 }),
-          doc.heightOfString(statusText, { width: cols[9].w - 6 }),
-        ];
+        const cellTexts = cols.map((col) => col.getText(row));
+        const heights = cols.map((col, idx) =>
+          doc.heightOfString(cellTexts[idx], { width: Math.max(20, col.w - 6) })
+        );
         const rowHeight = Math.max(18, Math.max(...heights) + 8);
 
         if (y + rowHeight > pageBottom) {
           doc.addPage();
-          y = drawHeader(32);
+          y = drawHeader(28);
         }
 
-        if (row.isSelected) {
-          doc.rect(marginLeft, y, contentWidth, rowHeight).fill(SELECTED_BG);
-        } else if (i % 2 === 1) {
+        if (i % 2 === 1) {
           doc.rect(marginLeft, y, contentWidth, rowHeight).fill(ALT_BG);
         }
 
-        doc.font(PDF_BASE_FONT).fontSize(7.5).fillColor(TEXT);
-        doc.text(row.orderRef, cols[0].x + 3, y + 4, { width: cols[0].w - 6 });
-        doc.text(formatDateDisplay(row.orderDate), cols[1].x + 3, y + 4, { width: cols[1].w - 6 });
-        doc.text(row.buyerName, cols[2].x + 3, y + 4, { width: cols[2].w - 6 });
-        doc.text(row.productName, cols[3].x + 3, y + 4, { width: cols[3].w - 6 });
-        doc.text(qtyText, cols[4].x + 3, y + 4, { width: cols[4].w - 6, align: "right" });
-        doc.text(row.supplierName, cols[5].x + 3, y + 4, { width: cols[5].w - 6 });
-        doc.text(supRateText, cols[6].x + 3, y + 4, { width: cols[6].w - 6, align: "right" });
-        doc.text(buyerRateText, cols[7].x + 3, y + 4, { width: cols[7].w - 6, align: "right" });
-        doc.text(chargesText, cols[8].x + 3, y + 4, { width: cols[8].w - 6, align: "right" });
-        doc.text(statusText, cols[9].x + 3, y + 4, { width: cols[9].w - 6 });
+        let curX = marginLeft;
+        for (let c = 0; c < cols.length; c += 1) {
+          const col = cols[c];
+          if (col.isHighlighted?.(row)) {
+            doc.rect(curX, y, col.w, rowHeight).fill(LOWEST_CELL_BG);
+          }
+          doc.font(PDF_BASE_FONT).fontSize(fontSize).fillColor(TEXT);
+          doc.text(cellTexts[c], curX + 3, y + 4, {
+            width: Math.max(20, col.w - 6),
+            align: col.align,
+          });
+          curX += col.w;
+        }
 
         doc
           .moveTo(marginLeft, y + rowHeight)
@@ -183,7 +313,7 @@ export function renderSupplierRatesReportPdf(
       doc.font(PDF_BASE_FONT).fontSize(7.5).fillColor(MUTED).text(
         `Page ${i + 1} of ${range.count}`,
         marginLeft,
-        doc.page.height - 24,
+        doc.page.height - 22,
         { width: contentWidth, align: "right" }
       );
     }
@@ -191,4 +321,3 @@ export function renderSupplierRatesReportPdf(
     doc.end();
   });
 }
-

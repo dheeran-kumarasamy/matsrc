@@ -77,7 +77,7 @@ export default function HeroSection() {
           style={{ color: "var(--posh-fg)" }}
         >
           Live prices, verified suppliers, and tracked deliveries — one place
-          to procure cement, steel, and aggregates across India.
+          to procure steel across Tamilnadu.
         </p>
 
         {/* Search bar */}
@@ -85,7 +85,7 @@ export default function HeroSection() {
           action="/products"
           method="GET"
           role="search"
-          className="mt-8 flex w-full max-w-2xl items-center gap-2 rounded-2xl border bg-white p-2"
+          className="mt-8 flex w-full max-w-2xl items-center gap-2 overflow-hidden rounded-2xl border bg-white p-2"
           style={{ borderColor: "var(--posh-border)", boxShadow: "var(--posh-shadow-elevated)" }}
         >
           <input
@@ -93,12 +93,12 @@ export default function HeroSection() {
             name="q"
             aria-label="Search materials, suppliers or grades"
             placeholder="Search cement, TMT bars, aggregates…"
-            className="min-h-[48px] flex-1 rounded-xl border-0 bg-transparent px-4 text-sm outline-none"
+            className="min-h-[48px] w-full min-w-0 flex-1 rounded-xl border-0 bg-transparent px-3 text-sm outline-none sm:px-4"
             style={{ color: "var(--posh-fg)" }}
           />
           <button
             type="submit"
-            className="posh-btn-olive flex min-h-[48px] shrink-0 items-center justify-center rounded-xl px-6 text-sm font-bold"
+            className="posh-btn-olive flex min-h-[48px] shrink-0 items-center justify-center rounded-xl px-4 text-sm font-bold sm:px-6"
           >
             Search
           </button>

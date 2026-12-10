@@ -1,0 +1,41 @@
+"use client";
+
+import { useState } from "react";
+import { AdminInvoiceExportConsole } from "@/components/admin/AdminInvoiceExportConsole";
+import { AdminSupplierRatesReport } from "@/components/admin/AdminSupplierRatesReport";
+
+export function AdminReportsPortal() {
+  const [section, setSection] = useState<"rates" | "invoices">("rates");
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setSection("rates")}
+          className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
+            section === "rates"
+              ? "bg-slate-900 text-white"
+              : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          Supplier Rates Report (CSV &amp; PDF)
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection("invoices")}
+          className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
+            section === "invoices"
+              ? "bg-slate-900 text-white"
+              : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          Bulk Invoice Exports (ZIP)
+        </button>
+      </div>
+
+      {section === "rates" ? <AdminSupplierRatesReport /> : <AdminInvoiceExportConsole />}
+    </div>
+  );
+}
+

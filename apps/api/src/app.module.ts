@@ -31,6 +31,7 @@ import { PaymentsModule } from "./admin/payments/payments.module";
 import { AdvancePaymentsModule } from "./admin/advance-payments/advance-payments.module";
 import { InvoicesModule } from "./admin/invoices/invoices.module";
 import { AdminRfqPdfModule } from "./admin/orders/rfq-pdf.module";
+import { AdminReportsModule } from "./admin/reports/admin-reports.module";
 import { SupplierInvoicesModule } from "./admin/supplier-invoices/supplier-invoices.module";
 import { AdminRatingsModule } from "./admin/ratings/ratings.module";
 
@@ -90,6 +91,7 @@ import { AdminNotificationEngineModule } from "./notification-engine/admin/admin
     AdvancePaymentsModule,
     InvoicesModule,
     AdminRfqPdfModule,
+    AdminReportsModule,
     SupplierInvoicesModule,
     AdminRatingsModule,
 

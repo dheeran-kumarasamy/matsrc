@@ -195,6 +195,9 @@ export * from "./lib/invoice-export-filters";
 // Supplier quotation -> product listing & applicable tier price synchronization.
 export * from "./lib/supplier-quote-listing-sync";
 
+// Admin product-wise supplier rates report builder, masking, and CSV serializer.
+export * from "./lib/supplier-rates-report";
+
 import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };

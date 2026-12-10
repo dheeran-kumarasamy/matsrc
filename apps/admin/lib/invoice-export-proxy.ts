@@ -3,14 +3,15 @@ import { auth } from "@/auth";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
 
-/**
- * Shared ADMIN/SUPER_ADMIN session-authenticated proxy for NestJS bulk invoice
- * export preview (JSON) and `.zip` download endpoints.
- */
-export async function proxyAdminBulkExport(
+export async function proxyAdminReportRequest(
   request: Request,
-  nestBasePath: string,
-  fallbackZipName: string
+  options: {
+    previewPath: string;
+    exportPath: string;
+    defaultContentType: string;
+    fallbackFilename: string;
+    errorLabel: string;
+  }
 ): Promise<NextResponse> {
   const session = await auth();
   const user = session?.user as { id?: string; email?: string | null; name?: string | null; role?: string } | undefined;
@@ -25,8 +26,8 @@ export async function proxyAdminBulkExport(
   const upstreamParams = new URLSearchParams(url.searchParams);
   upstreamParams.delete("preview");
   const queryString = upstreamParams.toString();
-  const suffix = isPreview ? "/preview" : "";
-  const upstreamUrl = `${API_BASE_URL}${nestBasePath}${suffix}${queryString ? `?${queryString}` : ""}`;
+  const basePath = isPreview ? options.previewPath : options.exportPath;
+  const upstreamUrl = `${API_BASE_URL}${basePath}${queryString ? `?${queryString}` : ""}`;
 
   const response = await fetch(upstreamUrl, {
     cache: "no-store",
@@ -39,9 +40,9 @@ export async function proxyAdminBulkExport(
   });
 
   if (!response.ok) {
-    const errorPayload = await response.json().catch(() => ({ error: "Failed to export invoices" }));
+    const errorPayload = await response.json().catch(() => ({ error: options.errorLabel }));
     return NextResponse.json(
-      { error: errorPayload?.message || errorPayload?.error || "Failed to export invoices" },
+      { error: errorPayload?.message || errorPayload?.error || options.errorLabel },
       { status: response.status }
     );
   }
@@ -52,13 +53,32 @@ export async function proxyAdminBulkExport(
   }
 
   const body = await response.arrayBuffer();
-  const disposition = response.headers.get("content-disposition") || `attachment; filename="${fallbackZipName}"`;
+  const contentType = response.headers.get("content-type") || options.defaultContentType;
+  const disposition = response.headers.get("content-disposition") || `attachment; filename="${options.fallbackFilename}"`;
 
   return new NextResponse(body, {
     headers: {
-      "Content-Type": "application/zip",
+      "Content-Type": contentType,
       "Content-Disposition": disposition,
       "Cache-Control": "private, no-store",
     },
+  });
+}
+
+/**
+ * Shared ADMIN/SUPER_ADMIN session-authenticated proxy for NestJS bulk invoice
+ * export preview (JSON) and `.zip` download endpoints.
+ */
+export async function proxyAdminBulkExport(
+  request: Request,
+  nestBasePath: string,
+  fallbackZipName: string
+): Promise<NextResponse> {
+  return proxyAdminReportRequest(request, {
+    previewPath: `${nestBasePath}/preview`,
+    exportPath: nestBasePath,
+    defaultContentType: "application/zip",
+    fallbackFilename: fallbackZipName,
+    errorLabel: "Failed to export invoices",
   });
 }

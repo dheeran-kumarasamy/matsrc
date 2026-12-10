@@ -1,51 +1,31 @@
 import { prisma } from "@matsrc/db";
 import { NextRequest, NextResponse } from "next/server";
+import { auth } from "@/auth";
 import { hashPassword } from "@/lib/password";
-import { allMenus, DEFAULT_ADMIN_MENUS } from "@/lib/rbac";
+import { registerAdminUser } from "@/lib/admin-register";
 
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json()) as {
+    const session = await auth();
+    const body = (await request.json().catch(() => ({}))) as {
       name?: string;
       email?: string;
       password?: string;
+      menus?: string[];
     };
 
-    const name = (body.name || "").trim();
-    const email = (body.email || "").trim().toLowerCase();
-    const password = body.password || "";
+    const result = await registerAdminUser(
+      { prisma, hashPassword },
+      {
+        sessionEmail: session?.user?.email ?? null,
+        name: body.name,
+        email: body.email,
+        password: body.password,
+        menus: body.menus,
+      }
+    );
 
-    if (!name || !email || password.length < 8) {
-      return NextResponse.json(
-        { message: "Name, valid email, and password (min 8 chars) are required" },
-        { status: 400 }
-      );
-    }
-
-    const exists = await prisma.user.findUnique({ where: { email } });
-    if (exists) {
-      return NextResponse.json({ message: "Account already exists" }, { status: 409 });
-    }
-
-    const superAdminCount = await prisma.user.count({ where: { role: "SUPER_ADMIN" } });
-    const role = superAdminCount === 0 ? "SUPER_ADMIN" : "ADMIN";
-    const menus = role === "SUPER_ADMIN" ? allMenus() : DEFAULT_ADMIN_MENUS;
-
-    const passwordHash = await hashPassword(password);
-
-    await prisma.user.create({
-      data: {
-        email,
-        name,
-        role,
-        adminCredential: { create: { passwordHash } },
-        adminMenuPermissions: {
-          create: menus.map((menu) => ({ menu })),
-        },
-      },
-    });
-
-    return NextResponse.json({ ok: true, role });
+    return NextResponse.json(result.body, { status: result.status });
   } catch {
     return NextResponse.json({ message: "Registration failed" }, { status: 500 });
   }

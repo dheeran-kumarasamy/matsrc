@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { FormEvent, useState } from "react";
 import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -79,13 +78,6 @@ export default function SignInPage() {
             {loading ? "Signing in..." : "Sign In"}
           </button>
         </form>
-
-        <p className="mt-4 text-sm text-slate-600">
-          New admin?{" "}
-          <Link href="/register" className="font-semibold text-blue-700 hover:underline">
-            Create account
-          </Link>
-        </p>
       </div>
     </div>
   );

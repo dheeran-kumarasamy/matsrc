@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { FormEvent, useState } from "react";
 import { menuLabel, type AdminMenu } from "@/lib/rbac-shared";
 
 type AdminUser = {
@@ -15,6 +15,47 @@ export function AdminAccessManager({ users, allMenus }: { users: AdminUser[]; al
   const [local, setLocal] = useState<AdminUser[]>(users);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string>("");
+
+  const [newName, setNewName] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState("");
+  const [createSuccess, setCreateSuccess] = useState("");
+
+  async function createAdmin(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setCreating(true);
+    setCreateError("");
+    setCreateSuccess("");
+
+    const response = await fetch("/api/admin/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: newName,
+        email: newEmail,
+        password: newPassword,
+      }),
+    });
+
+    const data = (await response.json().catch(() => null)) as
+      | { ok?: boolean; message?: string; user?: AdminUser }
+      | null;
+
+    setCreating(false);
+
+    if (!response.ok || !data?.user) {
+      setCreateError(data?.message || "Failed to create admin user");
+      return;
+    }
+
+    setLocal((prev) => [...prev, data.user!]);
+    setNewName("");
+    setNewEmail("");
+    setNewPassword("");
+    setCreateSuccess(`Created admin account for ${data.user.email || data.user.name}.`);
+  }
 
   function toggle(userId: string, menu: AdminMenu) {
     setLocal((prev) =>
@@ -60,8 +101,53 @@ export function AdminAccessManager({ users, allMenus }: { users: AdminUser[]; al
     <section className="panel p-5">
       <h3 className="text-xl font-extrabold text-slate-950">Admin Access Control</h3>
       <p className="mt-1 text-sm text-slate-600">
-        Super Admin can assign menu-level permissions to Admin users.
+        Super Admin can create Admin users and assign menu-level permissions.
       </p>
+
+      <form onSubmit={createAdmin} className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+        <h4 className="text-sm font-bold text-slate-900">Create Admin User</h4>
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          <input
+            type="text"
+            required
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="Full Name"
+            aria-label="New admin full name"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+          <input
+            type="email"
+            required
+            value={newEmail}
+            onChange={(e) => setNewEmail(e.target.value)}
+            placeholder="admin@buildohub.in"
+            aria-label="New admin email"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+          <input
+            type="password"
+            required
+            minLength={8}
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="Password (min 8 chars)"
+            aria-label="New admin password"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+        </div>
+        {createError && <p className="mt-2 text-xs font-semibold text-red-600">{createError}</p>}
+        {createSuccess && <p className="mt-2 text-xs font-semibold text-emerald-700">{createSuccess}</p>}
+        <div className="mt-3 flex justify-end">
+          <button
+            type="submit"
+            disabled={creating}
+            className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+          >
+            {creating ? "Creating..." : "Create Admin User"}
+          </button>
+        </div>
+      </form>
 
       {feedback && <p className="mt-3 text-sm font-semibold text-blue-700">{feedback}</p>}
 

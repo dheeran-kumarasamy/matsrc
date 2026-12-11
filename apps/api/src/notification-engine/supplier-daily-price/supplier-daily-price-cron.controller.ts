@@ -10,9 +10,9 @@ import { SupplierDailyPriceReminderService } from "./supplier-daily-price-remind
  * Reuses the existing `CronSecretGuard` (CRON_SECRET-backed) rather than
  * introducing a second cron-auth mechanism.
  *
- * To actually run on a schedule in production, add an entry to
- * apps/api/vercel.json's `crons` array, e.g.:
- *   { "path": "/api/notification-engine/cron/supplier-daily-price", "schedule": "0 10 * * *" }
+ * Wired in apps/api/vercel.json's `crons` array as:
+ *   { "path": "/api/notification-engine/cron/supplier-daily-price", "schedule": "30 3 * * 1" }
+ * (once a week on Monday at 03:30 UTC / 09:00 AM IST).
  */
 @Controller("notification-engine/cron")
 @UseGuards(CronSecretGuard)

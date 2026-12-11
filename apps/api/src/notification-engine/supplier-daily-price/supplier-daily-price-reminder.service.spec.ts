@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { SupplierDailyPriceReminderService } from "./supplier-daily-price-reminder.service";
+import { SupplierDailyPriceSchedulerService } from "./supplier-daily-price-scheduler.service";
 
 function makeCompleteness(results: any[]) {
   return { evaluateAllActiveSuppliers: vi.fn().mockResolvedValue(results), evaluateSupplier: vi.fn() };
@@ -264,6 +267,51 @@ describe("SupplierDailyPriceReminderService", () => {
 
       expect(result.notified).toBe(1);
       expect(result.evaluated).toBe(1);
+    });
+  });
+
+  describe("Weekly Monday-morning schedule", () => {
+    it("configures both Vercel cron and NestJS @Cron for Monday 03:30 UTC (09:00 AM IST) only", () => {
+      const vercelConfig = JSON.parse(readFileSync(resolve(process.cwd(), "vercel.json"), "utf8"));
+      const entry = vercelConfig.crons.find(
+        (c: { path: string; schedule: string }) => c.path === "/api/notification-engine/cron/supplier-daily-price"
+      );
+      expect(entry).toEqual({
+        path: "/api/notification-engine/cron/supplier-daily-price",
+        schedule: "30 3 * * 1",
+      });
+
+      const cronMetaKey = Reflect.getMetadataKeys(SupplierDailyPriceSchedulerService.prototype.run).find((k) =>
+        String(k).includes("SCHEDULE_CRON_OPTIONS")
+      );
+      expect(cronMetaKey).toBeDefined();
+      const cronOptions = Reflect.getMetadata(cronMetaKey!, SupplierDailyPriceSchedulerService.prototype.run);
+      expect(cronOptions).toMatchObject({
+        cronTime: "30 3 * * 1",
+        name: "supplier-daily-price-reminder",
+        timeZone: "UTC",
+      });
+    });
+
+    it("uses Weekly Price Update title on dispatched reminders", async () => {
+      const completeness = makeCompleteness([
+        { supplierId: "s1", businessDate: "2026-12-14", missingProducts: [{ id: "p1", name: "TMT 10mm" }], totalRequired: 1, totalUpdatedToday: 0 },
+      ]);
+      const prisma = makePrisma(makeSupplierProfile());
+      const engine = {
+        dispatch: vi.fn().mockResolvedValue({ eventId: "e1", channel: "WHATSAPP", allowed: true, sendResult: { success: true, externalId: "wamid.1" } }),
+        resolve: vi.fn(),
+      };
+
+      const service = new SupplierDailyPriceReminderService(prisma as any, completeness as any, engine as any);
+      await service.evaluateAndNotify();
+
+      expect(engine.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Weekly Price Update",
+        }),
+        "WHATSAPP"
+      );
     });
   });
 });

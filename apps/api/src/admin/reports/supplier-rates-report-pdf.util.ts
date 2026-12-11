@@ -310,12 +310,15 @@ export function renderSupplierRatesReportPdf(
     const range = doc.bufferedPageRange();
     for (let i = range.start; i < range.start + range.count; i += 1) {
       doc.switchToPage(i);
+      const savedBottomMargin = doc.page.margins.bottom;
+      doc.page.margins.bottom = 0;
       doc.font(PDF_BASE_FONT).fontSize(7.5).fillColor(MUTED).text(
         `Page ${i + 1} of ${range.count}`,
         marginLeft,
         doc.page.height - 22,
-        { width: contentWidth, align: "right" }
+        { width: contentWidth, align: "right", lineBreak: false }
       );
+      doc.page.margins.bottom = savedBottomMargin;
     }
 
     doc.end();

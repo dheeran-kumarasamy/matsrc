@@ -111,6 +111,36 @@ describe("AdminReportsService & AdminReportsController", () => {
 
     expect(Buffer.isBuffer(buf)).toBe(true);
     expect(buf.subarray(0, 5).toString("ascii")).toBe("%PDF-");
+    const singlePageMatches = buf.toString("latin1").match(/\/Type \/Page\b/g) ?? [];
+    expect(singlePageMatches).toHaveLength(1);
+  });
+
+  it("does not generate trailing blank footer-only pages on multi-page reports", async () => {
+    const baseOrder = makeOrdersFixture()[0];
+    const baseItem = baseOrder.items[0];
+    const manyItems = Array.from({ length: 45 }, (_, idx) => ({
+      ...baseItem,
+      id: `item-${idx + 1}`,
+      product: { id: `prod-${idx + 1}`, name: `Vizag Steel 12mm TMT Bar Fe 500/550D #${idx + 1}`, unit: "MT" },
+      supplierQuotes: baseItem.supplierQuotes.map((q) => ({ ...q, id: `${q.id}-${idx}`, lineItemId: `item-${idx + 1}` })),
+    }));
+    const findMany = vi.fn().mockResolvedValue([{ ...baseOrder, items: manyItems }]);
+    const service = new AdminReportsService({ order: { findMany } } as any);
+    const { report } = await service.getSupplierRatesReport({
+      maskSupplier: "1",
+      maskBuyer: "1",
+      fields: "orderRef,orderDate,productName,quantity,supplierColumns,rateSpread",
+    });
+
+    const buf = await renderSupplierRatesReportPdf(report, {
+      statusFilter: "ALL",
+      maskSupplier: true,
+      maskBuyer: true,
+      includeCandidateRates: false,
+    });
+    const pageMatches = buf.toString("latin1").match(/\/Type \/Page\b/g) ?? [];
+    expect(pageMatches.length).toBeGreaterThanOrEqual(2);
+    expect(pageMatches.length).toBeLessThanOrEqual(4);
   });
 
   it("exports customized comparable CSV and PDF from controller and rejects invalid formats", async () => {

@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post, UseGuards } from "@nestjs/common";
 import { Role } from "@matsrc/db";
 import { CurrentUser } from "src/auth/current-user.decorator";
-import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
+import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
 import { BuyersService } from "./buyers.service";
@@ -9,7 +9,7 @@ import { UpdateBuyerCreditTermsDto } from "./dto/update-buyer-credit-terms.dto";
 import { CreateBuyerBehaviorReviewDto } from "./dto/create-buyer-behavior-review.dto";
 
 @Controller("admin/buyers")
-@UseGuards(OptionalJwtAuthGuard, RoleGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
 @Roles(Role.ADMIN, Role.SUPER_ADMIN)
 export class BuyersController {
   constructor(private readonly buyersService: BuyersService) {}

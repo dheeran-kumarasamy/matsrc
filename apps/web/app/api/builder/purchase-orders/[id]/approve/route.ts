@@ -4,6 +4,7 @@ import { prisma, getOrCreateBuilder, getUserCtx } from "@/lib/builder-db";
 import { serializePurchaseOrder, purchaseOrderInclude } from "@/lib/purchase-order-utils";
 import { verifyOtpChallenge, checkOtpVerifyRateLimit } from "@/lib/otp-service";
 import { isPoApprovalOtpRequired } from "@/lib/po-approval-config";
+import { getBackendApiUrl, getWebServiceHeaders } from "@/lib/service-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -126,10 +127,13 @@ export async function POST(request: Request, { params }: { params: { id: string 
     // Instantly share with the supplier — in-app (acknowledge endpoint) + notification best-effort.
     // Uses same WhatsApp channel as existing order notifications; failures never block issuance.
     try {
-      const backendUrl = process.env.BACKEND_API_URL || "http://localhost:4000/api";
+      const backendUrl = getBackendApiUrl();
       void fetch(`${backendUrl}/notifications/whatsapp`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getWebServiceHeaders({ id: user.id, email: user.email ?? ctx.email, name: user.name }),
+        },
         body: JSON.stringify({
           to: po.supplier.user?.whatsappNumber || po.supplier.user?.phone || "",
           title: "New Purchase Order issued",

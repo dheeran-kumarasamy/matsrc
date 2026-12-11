@@ -1,4 +1,5 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from "@nestjs/common";
+import { constantTimeEqual } from "@matsrc/db";
 
 /**
  * Guards the pricing cron-trigger endpoints (see pricing-cron.controller.ts).
@@ -31,7 +32,7 @@ export class CronSecretGuard implements CanActivate {
     }
 
     const authHeader = request.headers?.authorization;
-    if (authHeader !== `Bearer ${expected}`) {
+    if (typeof authHeader !== "string" || !constantTimeEqual(authHeader, `Bearer ${expected}`)) {
       throw new UnauthorizedException("Invalid or missing cron authorization.");
     }
 

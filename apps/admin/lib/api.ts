@@ -1,14 +1,9 @@
 import "server-only";
 import { auth } from "@/auth";
+import { getBackendApiUrl } from "@/lib/admin-proxy";
+import { getAdminServiceHeaders, type ServiceUserIdentity } from "@/lib/service-auth";
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
-
-type AdminSessionUser = {
-  id?: string;
-  email?: string | null;
-  name?: string | null;
-  role?: string;
-};
+type AdminSessionUser = ServiceUserIdentity;
 
 async function getSessionUser(): Promise<AdminSessionUser | null> {
   const session = await auth();
@@ -23,16 +18,13 @@ async function getAdminHeaders(extra?: HeadersInit): Promise<HeadersInit> {
 
   return {
     ...(extra || {}),
-    "X-User-Id": user.id || user.email,
-    "X-User-Email": user.email,
-    "X-User-Name": user.name || "Admin",
-    "X-User-Role": user.role || "ADMIN",
+    ...getAdminServiceHeaders(user),
   };
 }
 
 export async function adminApiGet<T>(path: string): Promise<T> {
   const headers = await getAdminHeaders();
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(`${getBackendApiUrl()}${path}`, {
     cache: "no-store",
     headers,
   });
@@ -41,14 +33,12 @@ export async function adminApiGet<T>(path: string): Promise<T> {
     throw new Error(`Admin API request failed: ${response.status}`);
   }
 
-
-
   return response.json() as Promise<T>;
 }
 
 export async function adminApiPatch<T>(path: string, body: unknown): Promise<T> {
   const headers = await getAdminHeaders({ "Content-Type": "application/json" });
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(`${getBackendApiUrl()}${path}`, {
     method: "PATCH",
     headers,
     body: JSON.stringify(body),
@@ -63,7 +53,7 @@ export async function adminApiPatch<T>(path: string, body: unknown): Promise<T> 
 
 export async function adminApiPost<T>(path: string, body?: unknown): Promise<T> {
   const headers = await getAdminHeaders({ "Content-Type": "application/json" });
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(`${getBackendApiUrl()}${path}`, {
     method: "POST",
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,

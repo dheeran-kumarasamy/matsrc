@@ -1,14 +1,14 @@
 import { BadRequestException, Controller, Get, Query, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
 import { formatSupplierRatesCsv, formatZipDownloadDateTag } from "@matsrc/db";
-import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
+import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
 import { AdminReportsService } from "./admin-reports.service";
 import { renderSupplierRatesReportPdf } from "./supplier-rates-report-pdf.util";
 
 @Controller("admin/reports")
-@UseGuards(OptionalJwtAuthGuard, RoleGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
 @Roles("ADMIN")
 export class AdminReportsController {
   constructor(private readonly reportsService: AdminReportsService) {}

@@ -57,7 +57,7 @@ export class AdminRatingsService {
 
   // Streams the raw receipt bytes to an authorized admin only — never a
   // public/static URL, and never accessible without passing the same
-  // OptionalJwtAuthGuard + RoleGuard("ADMIN") checks as every other route
+  // ServiceAuthGuard + RoleGuard("ADMIN") checks as every other route
   // on this controller (see payments.controller.ts's getScreenshot).
   async getReceipt(orderId: string) {
     const rating = await this.prisma.supplierRating.findUnique({

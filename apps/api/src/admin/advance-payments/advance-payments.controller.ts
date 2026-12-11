@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Patch, Query, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
-import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
+import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
 import { CurrentUser } from "src/auth/current-user.decorator";
@@ -9,12 +9,12 @@ import { RejectAdvancePaymentDto } from "./dto/reject-advance-payment.dto";
 import { renderAdvanceReceiptPdf } from "./advance-receipt-pdf.util";
 
 // Admin-only Buildohub Advance Payments queue. Mirrors the existing
-// admin/payments controller pattern exactly: OptionalJwtAuthGuard resolves
+// admin/payments controller pattern exactly: ServiceAuthGuard resolves
 // the caller, RoleGuard + @Roles("ADMIN") enforces authorization
 // server-side — a non-admin caller (including any buyer) is rejected with
 // 403 before any service method runs, including the screenshot viewer.
 @Controller("admin/advance-payments")
-@UseGuards(OptionalJwtAuthGuard, RoleGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
 @Roles("ADMIN")
 export class AdvancePaymentsController {
   constructor(private readonly advancePaymentsService: AdvancePaymentsService) {}

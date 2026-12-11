@@ -1,6 +1,6 @@
 import { Controller, Get, Param, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
-import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
+import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
 import { AdminRfqPdfService } from "./rfq-pdf.service";
@@ -8,12 +8,12 @@ import { AdminRfqPdfService } from "./rfq-pdf.service";
 // Admin-only RFQ PDF download — accessible independently of invoicing or
 // payment (unlike AdminInvoicesController, which requires an issued
 // Invoice first). Mirrors AdminInvoicesController's own guard/role
-// conventions exactly: OptionalJwtAuthGuard resolves the caller,
+// conventions exactly: ServiceAuthGuard resolves the caller,
 // RoleGuard + @Roles("ADMIN") rejects any non-admin caller with 403 before
 // the service method ever runs. SUPER_ADMIN is implicitly allowed too (see
 // RoleGuard's built-in bypass).
 @Controller("admin/orders/:orderId/rfq")
-@UseGuards(OptionalJwtAuthGuard, RoleGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
 @Roles("ADMIN")
 export class AdminRfqPdfController {
   constructor(private readonly rfqPdfService: AdminRfqPdfService) {}

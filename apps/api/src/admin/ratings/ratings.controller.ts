@@ -1,19 +1,19 @@
 import { Controller, Get, Param, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
-import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
+import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
 import { AdminRatingsService } from "./ratings.service";
 
 // Admin-only rating-receipt review. Mirrors the existing admin/payments
-// controller pattern exactly: OptionalJwtAuthGuard resolves the caller,
+// controller pattern exactly: ServiceAuthGuard resolves the caller,
 // RoleGuard + @Roles("ADMIN") enforces authorization server-side (never
 // relies on a hidden frontend button) — a non-admin caller is rejected
 // with 403 before any service method runs, including the receipt streamer
 // below. SUPER_ADMIN is implicitly allowed too (see RoleGuard's built-in
 // bypass).
 @Controller("admin/ratings")
-@UseGuards(OptionalJwtAuthGuard, RoleGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
 @Roles("ADMIN")
 export class AdminRatingsController {
   constructor(private readonly ratingsService: AdminRatingsService) {}
@@ -25,7 +25,7 @@ export class AdminRatingsController {
 
   // Streams the raw receipt bytes to an authorized admin only — never a
   // public/static URL, and never accessible without passing the same
-  // OptionalJwtAuthGuard + RoleGuard("ADMIN") checks as every other route
+  // ServiceAuthGuard + RoleGuard("ADMIN") checks as every other route
   // on this controller (mirrors PaymentsController.getScreenshot).
   @Get(":orderId/receipt")
   async getReceipt(@Param("orderId") orderId: string, @Res() res: Response) {

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Patch, Query, UseGuards } from "@nestjs/common";
-import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
+import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
 import { CurrentUser } from "src/auth/current-user.decorator";
@@ -11,10 +11,10 @@ import { UpdateGlobalWhatsAppSettingsDto, UpdateNotificationPolicyDto } from "./
  * priority, limits, cooldown, and the global WhatsApp Business Notifications
  * kill-switch. Distinct from `/admin/whatsapp-alerts` (the test-alert page,
  * see AdminWhatsAppTestController). Guarded identically to every other admin
- * surface in this repo (OptionalJwtAuthGuard + RoleGuard + @Roles("ADMIN")).
+ * surface in this repo (ServiceAuthGuard + RoleGuard + @Roles("ADMIN")).
  */
 @Controller("admin/notifications")
-@UseGuards(OptionalJwtAuthGuard, RoleGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
 @Roles("ADMIN")
 export class AdminNotificationsController {
   constructor(private readonly service: AdminNotificationsService) {}

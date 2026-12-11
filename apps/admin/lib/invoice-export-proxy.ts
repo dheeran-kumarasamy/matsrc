@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
+import { getBackendApiUrl } from "@/lib/admin-proxy";
+import { getAdminServiceHeaders, type ServiceUserIdentity } from "@/lib/service-auth";
 
 export async function proxyAdminReportRequest(
   request: Request,
@@ -14,7 +14,7 @@ export async function proxyAdminReportRequest(
   }
 ): Promise<NextResponse> {
   const session = await auth();
-  const user = session?.user as { id?: string; email?: string | null; name?: string | null; role?: string } | undefined;
+  const user = session?.user as ServiceUserIdentity | undefined;
 
   if (!user?.email || (user.role !== "ADMIN" && user.role !== "SUPER_ADMIN")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -27,16 +27,11 @@ export async function proxyAdminReportRequest(
   upstreamParams.delete("preview");
   const queryString = upstreamParams.toString();
   const basePath = isPreview ? options.previewPath : options.exportPath;
-  const upstreamUrl = `${API_BASE_URL}${basePath}${queryString ? `?${queryString}` : ""}`;
+  const upstreamUrl = `${getBackendApiUrl()}${basePath}${queryString ? `?${queryString}` : ""}`;
 
   const response = await fetch(upstreamUrl, {
     cache: "no-store",
-    headers: {
-      "X-User-Id": user.id || user.email,
-      "X-User-Email": user.email,
-      "X-User-Name": user.name || "Admin",
-      "X-User-Role": user.role || "ADMIN",
-    },
+    headers: getAdminServiceHeaders(user),
   });
 
   if (!response.ok) {

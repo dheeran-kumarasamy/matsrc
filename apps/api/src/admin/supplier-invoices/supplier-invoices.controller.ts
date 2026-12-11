@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Patch, Post, Query, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
-import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
+import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
 import { CurrentUser } from "src/auth/current-user.decorator";
@@ -11,14 +11,14 @@ import { RecordSupplierPaymentDto } from "./dto/record-supplier-payment.dto";
 
 // Admin-only Supplier Invoice review/confirmation queue. Mirrors the
 // existing admin/advance-payments controller pattern exactly:
-// OptionalJwtAuthGuard resolves the caller, RoleGuard + @Roles("ADMIN")
+// ServiceAuthGuard resolves the caller, RoleGuard + @Roles("ADMIN")
 // enforces authorization server-side — a Supplier or Builder/Contractor
 // caller is rejected with 403 before any service method runs, including
 // the file viewer (so a supplier can never view another supplier's
 // uploaded invoice through this admin-only surface, and no supplier/buyer
 // ever sees another party's invoice here).
 @Controller("admin/supplier-invoices")
-@UseGuards(OptionalJwtAuthGuard, RoleGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
 @Roles("ADMIN")
 export class SupplierInvoicesController {
   constructor(private readonly supplierInvoicesService: SupplierInvoicesService) {}

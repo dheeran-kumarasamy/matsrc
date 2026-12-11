@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from "@nestjs/common";
-import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
+import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
 import { CurrentUser } from "src/auth/current-user.decorator";
@@ -7,7 +7,7 @@ import { WatchlistService } from "./watchlist.service";
 import { AddWatchlistItemDto } from "./dto/add-watchlist-item.dto";
 
 @Controller("builder/watchlist")
-@UseGuards(OptionalJwtAuthGuard, RoleGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
 @Roles("BUILDER")
 export class WatchlistController {
   constructor(private readonly watchlistService: WatchlistService) {}

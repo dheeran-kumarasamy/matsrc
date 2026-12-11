@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
+import { getBackendApiUrl } from "@/lib/admin-proxy";
+import { getAdminServiceHeaders, type ServiceUserIdentity } from "@/lib/service-auth";
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
 
 // Proxies the NestJS admin/advance-payments/:id/receipt/pdf endpoint so a
 // plain <a href> download link can load the PDF with the admin's session
@@ -19,14 +20,9 @@ export async function GET(request: Request, { params }: { params: { id: string }
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const response = await fetch(`${API_BASE_URL}/admin/advance-payments/${params.id}/receipt/pdf`, {
+  const response = await fetch(`${getBackendApiUrl()}/admin/advance-payments/${params.id}/receipt/pdf`, {
     cache: "no-store",
-    headers: {
-      "X-User-Id": user.id || user.email,
-      "X-User-Email": user.email,
-      "X-User-Name": user.name || "Admin",
-      "X-User-Role": user.role || "ADMIN",
-    },
+    headers: getAdminServiceHeaders(user),
   });
 
   if (!response.ok) {

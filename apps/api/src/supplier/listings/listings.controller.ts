@@ -3,11 +3,11 @@ import { CreateListingDto } from "./dto/create-listing.dto";
 import { UpdateListingDto } from "./dto/update-listing.dto";
 import { UpdateAggregationSettingsDto } from "./dto/update-aggregation-settings.dto";
 import { ListingsService } from "./listings.service";
-import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
+import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { CurrentUser } from "src/auth/current-user.decorator";
 
 @Controller("supplier/listings")
-@UseGuards(OptionalJwtAuthGuard)
+@UseGuards(ServiceAuthGuard)
 export class ListingsController {
   constructor(private readonly listingsService: ListingsService) {}
 

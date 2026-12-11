@@ -1,5 +1,5 @@
 import { Controller, Get, Param, Post, Query, UseGuards } from "@nestjs/common";
-import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
+import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
 import { CurrentUser } from "src/auth/current-user.decorator";
@@ -8,7 +8,7 @@ import { AggregationService } from "src/aggregation/aggregation.service";
 import { AggregationPoolStatus } from "@matsrc/db";
 
 @Controller("supplier/aggregation")
-@UseGuards(OptionalJwtAuthGuard, RoleGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
 @Roles("SUPPLIER")
 export class SupplierAggregationController {
   constructor(

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Post, Query, UseGuards } from "@nestjs/common";
-import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
+import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
 import { AdminWhatsAppTestService } from "./admin-whatsapp-test.service";
@@ -14,7 +14,7 @@ import { SendTestWhatsAppAlertDto } from "./dto/send-test-whatsapp-alert.dto";
  * `/admin/notifications` (business policy management).
  */
 @Controller("admin/whatsapp-alerts")
-@UseGuards(OptionalJwtAuthGuard, RoleGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
 @Roles("ADMIN")
 export class AdminWhatsAppTestController {
   constructor(private readonly service: AdminWhatsAppTestService) {}

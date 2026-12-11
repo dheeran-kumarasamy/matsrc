@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
-import { PassportStrategy } from '@nestjs/passport';
-import { ExtractJwt, Strategy } from 'passport-jwt';
+import { Injectable } from "@nestjs/common";
+import { PassportStrategy } from "@nestjs/passport";
+import { ExtractJwt, Strategy } from "passport-jwt";
+import { getApiJwtSecret } from "@matsrc/db";
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -8,7 +9,17 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: process.env.NEXTAUTH_SECRET || 'your-secret-key',
+      secretOrKeyProvider: (
+        _request: unknown,
+        _rawJwtToken: unknown,
+        done: (err: unknown, secretOrKey?: string) => void
+      ) => {
+        const secret = getApiJwtSecret();
+        if (!secret) {
+          return done(new Error("JWT secret is not configured"));
+        }
+        return done(null, secret);
+      },
     });
   }
 

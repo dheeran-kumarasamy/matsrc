@@ -1,15 +1,11 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
+import { getBackendApiUrl } from "@/lib/admin-proxy";
+import { getAdminServiceHeaders, type ServiceUserIdentity } from "@/lib/service-auth";
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
 
-function adminHeaders(user: { id?: string; email: string; name?: string | null; role?: string }) {
-  return {
-    "X-User-Id": user.id || user.email,
-    "X-User-Email": user.email,
-    "X-User-Name": user.name || "Admin",
-    "X-User-Role": user.role || "ADMIN",
-  };
+function adminHeaders(user: ServiceUserIdentity) {
+  return getAdminServiceHeaders(user);
 }
 
 export async function POST(
@@ -25,7 +21,7 @@ export async function POST(
 
   const body = await request.json().catch(() => ({}));
 
-  const response = await fetch(`${API_BASE_URL}/admin/orders/${params.orderId}/quotes/review-batch`, {
+  const response = await fetch(`${getBackendApiUrl()}/admin/orders/${params.orderId}/quotes/review-batch`, {
     method: "POST",
     headers: {
       ...adminHeaders(user as any),

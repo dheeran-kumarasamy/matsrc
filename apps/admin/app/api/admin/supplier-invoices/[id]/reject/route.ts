@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
+import { getBackendApiUrl } from "@/lib/admin-proxy";
+import { getAdminServiceHeaders, type ServiceUserIdentity } from "@/lib/service-auth";
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
 
 async function requireAdmin() {
   const session = await auth();
@@ -12,12 +13,9 @@ async function requireAdmin() {
   return user;
 }
 
-function adminHeaders(user: { id?: string; email: string; name?: string | null; role?: string }) {
+function adminHeaders(user: ServiceUserIdentity) {
   return {
-    "X-User-Id": user.id || user.email,
-    "X-User-Email": user.email,
-    "X-User-Name": user.name || "Admin",
-    "X-User-Role": user.role || "ADMIN",
+    ...getAdminServiceHeaders(user),
     "Content-Type": "application/json",
   };
 }
@@ -30,7 +28,7 @@ export async function PATCH(request: Request, { params }: { params: { id: string
 
   const body = await request.json().catch(() => ({}));
 
-  const response = await fetch(`${API_BASE_URL}/admin/supplier-invoices/${params.id}/reject`, {
+  const response = await fetch(`${getBackendApiUrl()}/admin/supplier-invoices/${params.id}/reject`, {
     method: "PATCH",
     headers: adminHeaders(user as any),
     body: JSON.stringify(body),

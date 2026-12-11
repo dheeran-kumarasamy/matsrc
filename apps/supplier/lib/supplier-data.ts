@@ -43,6 +43,7 @@ import {
 } from "./resolution";
 import { sendWhatsAppMessage } from "./twilio-whatsapp";
 import { isValidOrderStatusTransition } from "./order-status-transitions";
+import { getBackendApiUrl, getSupplierServiceHeaders } from "./service-auth";
 import { resolveSupplierOrderReference } from "./order-display";
 import { getBuyerDisplayName } from "./buyer-display";
 import {
@@ -3825,19 +3826,19 @@ export async function submitOnboardingForReview(email: string) {
 // Order Aggregation ("Group & Save") — Supplier
 // ─────────────────────────────────────────────
 
-const AGGREGATION_BACKEND_URL = process.env.BACKEND_API_URL || "http://localhost:4000/api";
-
 async function callAggregationBackend<T>(path: string, email: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
   const { user, supplierProfile } = await ensureSupplierContext(email);
 
-  const response = await fetch(`${AGGREGATION_BACKEND_URL}${path}`, {
+  const response = await fetch(`${getBackendApiUrl()}${path}`, {
     method: options.method ?? "GET",
     headers: {
       "Content-Type": "application/json",
-      "X-User-Id": user.id,
-      "X-User-Email": user.email ?? email,
-      "X-User-Name": user.name ?? supplierProfile.companyName,
-      "X-User-Role": "SUPPLIER",
+      ...getSupplierServiceHeaders({
+        id: user.id,
+        email: user.email ?? email,
+        name: user.name ?? supplierProfile.companyName,
+        role: "SUPPLIER",
+      }),
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
     cache: "no-store",

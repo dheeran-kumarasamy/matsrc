@@ -198,6 +198,9 @@ export * from "./lib/supplier-quote-listing-sync";
 // Admin product-wise supplier rates report builder, masking, and CSV serializer.
 export * from "./lib/supplier-rates-report";
 
+// Service-to-service key verification & HS256 user identity assertion helpers.
+export * from "./lib/service-auth";
+
 import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };

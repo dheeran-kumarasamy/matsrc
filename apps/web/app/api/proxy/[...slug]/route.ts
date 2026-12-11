@@ -1,88 +1,70 @@
-export async function POST(req: Request, { params }: { params: { slug: string[] } }) {
-  const slug = params.slug?.join('/') || '';
-  // Use environment variable or default to localhost for development
-  const backendUrl = process.env.BACKEND_API_URL || 'http://localhost:4000/api';
-  
-  try {
-    const body = await req.json().catch(() => ({}));
-    
-    const response = await fetch(`${backendUrl}/${slug}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-User-Id': req.headers.get('X-User-Id') || 'builder.demo@buildmart.local',
-        'X-User-Email': req.headers.get('X-User-Email') || 'builder.demo@buildmart.local',
-        'X-User-Name': req.headers.get('X-User-Name') || 'Demo Builder',
-        'X-User-Role': req.headers.get('X-User-Role') || 'BUILDER',
-      },
-      body: JSON.stringify(body),
-    });
+import { auth } from "@/auth";
+import { getBackendApiUrl, getWebServiceHeaders } from "@/lib/service-auth";
 
-    const data = await response.json();
-    return Response.json(data, { status: response.status });
-  } catch (error) {
-    console.error('API proxy error:', error);
-    return Response.json(
-      { error: 'Failed to proxy request to backend API' },
-      { status: 500 }
-    );
+const ALLOWED_BUILDER_PROXY_PATH = /^builder\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/;
+
+function validateSlug(slugSegments: string[] | undefined): string | null {
+  const slug = (slugSegments ?? []).join("/");
+  if (!slug || slug.includes("..") || slug.includes("\\") || slug.includes("\0")) {
+    return null;
   }
+  if (!ALLOWED_BUILDER_PROXY_PATH.test(slug)) {
+    return null;
+  }
+  return slug;
 }
 
-export async function GET(req: Request, { params }: { params: { slug: string[] } }) {
-  const slug = params.slug?.join('/') || '';
-  const backendUrl = process.env.BACKEND_API_URL || 'http://localhost:4000/api';
-  
-  try {
-    const response = await fetch(`${backendUrl}/${slug}`, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-User-Id': req.headers.get('X-User-Id') || 'builder.demo@buildmart.local',
-        'X-User-Email': req.headers.get('X-User-Email') || 'builder.demo@buildmart.local',
-        'X-User-Name': req.headers.get('X-User-Name') || 'Demo Builder',
-        'X-User-Role': req.headers.get('X-User-Role') || 'BUILDER',
-      },
-      cache: 'no-store',
-    });
+async function handleProxy(
+  req: Request,
+  { params }: { params: { slug: string[] } }
+): Promise<Response> {
+  const session = await auth();
+  const user = session?.user as { id?: string; email?: string | null; name?: string | null; role?: string } | undefined;
 
-    const data = await response.json();
-    return Response.json(data, { status: response.status });
-  } catch (error) {
-    console.error('API proxy error:', error);
-    return Response.json(
-      { error: 'Failed to proxy request to backend API' },
-      { status: 500 }
-    );
+  if (!user?.email) {
+    return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
-}
 
-export async function DELETE(req: Request, { params }: { params: { slug: string[] } }) {
-  const slug = params.slug?.join('/') || '';
-  const backendUrl = process.env.BACKEND_API_URL || 'http://localhost:4000/api';
-  
+  const slug = validateSlug(params.slug);
+  if (!slug) {
+    return Response.json({ error: "Forbidden route" }, { status: 403 });
+  }
+
+  const backendUrl = getBackendApiUrl();
+  const url = new URL(req.url);
+  const query = url.search || "";
+  const upstreamUrl = `${backendUrl}/${slug}${query}`;
+
   try {
-    const response = await fetch(`${backendUrl}/${slug}`, {
-      method: 'DELETE',
-      headers: {
-        'X-User-Id': req.headers.get('X-User-Id') || 'builder.demo@buildmart.local',
-        'X-User-Email': req.headers.get('X-User-Email') || 'builder.demo@buildmart.local',
-        'X-User-Name': req.headers.get('X-User-Name') || 'Demo Builder',
-        'X-User-Role': req.headers.get('X-User-Role') || 'BUILDER',
-      },
-    });
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...getWebServiceHeaders(user),
+    };
 
+    const init: RequestInit = {
+      method: req.method,
+      headers,
+      cache: "no-store",
+    };
+
+    if (req.method === "POST") {
+      const body = await req.json().catch(() => ({}));
+      init.body = JSON.stringify(body);
+    }
+
+    const response = await fetch(upstreamUrl, init);
     if (response.status === 204) {
       return new Response(null, { status: 204 });
     }
 
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
     return Response.json(data, { status: response.status });
   } catch (error) {
-    console.error('API proxy error:', error);
-    return Response.json(
-      { error: 'Failed to proxy request to backend API' },
-      { status: 500 }
-    );
+    console.error("API proxy error:", error);
+    return Response.json({ error: "Failed to proxy request to backend API" }, { status: 500 });
   }
 }
+
+export const GET = handleProxy;
+export const POST = handleProxy;
+export const DELETE = handleProxy;

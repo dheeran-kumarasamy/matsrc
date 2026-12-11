@@ -1,24 +1,27 @@
 import { NextResponse } from "next/server";
+import { auth } from "@/auth";
+import { getBackendApiUrl, getWebServiceHeaders } from "@/lib/service-auth";
 
 export const dynamic = "force-dynamic";
 
-const BACKEND_URL = process.env.BACKEND_API_URL || "http://localhost:4000/api";
+export async function GET() {
+  const session = await auth();
+  const user = session?.user as { id?: string; email?: string | null; name?: string | null } | undefined;
+  if (!user?.email) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
 
-export async function GET(req: Request) {
   try {
-    const response = await fetch(`${BACKEND_URL}/builder/aggregation/my-pools`, {
+    const response = await fetch(`${getBackendApiUrl()}/builder/aggregation/my-pools`, {
       method: "GET",
       headers: {
         "Content-Type": "application/json",
-        "X-User-Id": req.headers.get("X-User-Id") || "builder.demo@buildmart.local",
-        "X-User-Email": req.headers.get("X-User-Email") || "builder.demo@buildmart.local",
-        "X-User-Name": req.headers.get("X-User-Name") || "Demo Builder",
-        "X-User-Role": req.headers.get("X-User-Role") || "BUILDER",
+        ...getWebServiceHeaders(user),
       },
       cache: "no-store",
     });
 
-    const data = await response.json().catch(() => ([]));
+    const data = await response.json().catch(() => []);
     return NextResponse.json(data, { status: response.status });
   } catch (error) {
     console.error("Aggregation my-pools proxy error:", error);

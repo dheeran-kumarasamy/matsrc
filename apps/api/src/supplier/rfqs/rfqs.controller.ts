@@ -1,11 +1,11 @@
 import { Body, Controller, Get, Param, Post, UseGuards } from "@nestjs/common";
 import { CreateQuoteDto } from "./dto/create-quote.dto";
 import { RfqsService } from "./rfqs.service";
-import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
+import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { CurrentUser } from "src/auth/current-user.decorator";
 
 @Controller("supplier/rfqs")
-@UseGuards(OptionalJwtAuthGuard)
+@UseGuards(ServiceAuthGuard)
 export class RfqsController {
   constructor(private readonly rfqsService: RfqsService) {}
 

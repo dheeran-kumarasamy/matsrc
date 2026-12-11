@@ -1,12 +1,12 @@
 export const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5MB limit for admin uploads/invoices
 
 export function getBackendApiUrl(): string {
-  const configured = process.env.BACKEND_API_URL;
-  if (configured) return configured.replace(/\/$/, '');
-  if (process.env.NODE_ENV === 'production' && !configured) {
-    throw new Error('BACKEND_API_URL must be configured in production');
+  const configured = process.env.BACKEND_API_URL || process.env.NEXT_PUBLIC_API_URL;
+  if (configured) return configured.replace(/\/$/, "");
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("BACKEND_API_URL must be configured in production");
   }
-  return 'http://localhost:4000/api';
+  return "http://localhost:4000/api";
 }
 
 /**
@@ -104,12 +104,13 @@ export function isAllowedAdminProxyRoute(slug: string, method: string): boolean 
 
   // 3. Aggregation
   if (m === 'GET' && slug === 'admin/aggregation/pools') return true;
-  if (m === 'POST' && /^admin\/aggregation\/pools\/[a-zA-Z0-9_-]+\/(finalize|cancel)$/.test(slug)) return true;
+  if (m === 'POST' && /^admin\/aggregation\/pools\/[a-zA-Z0-9_-]+\/(finalize|cancel|override-close)$/.test(slug)) return true;
 
   // 4. Audit
   if (m === 'GET' && slug === 'admin/audit') return true;
 
   // 5. Catalog CRUD
+  if (slug === 'admin/catalog/order-splitting-config' && (m === 'GET' || m === 'PUT')) return true;
   if (new RegExp(`^admin\\/catalog\\/(${CATALOG_TABS})$`).test(slug)) {
     if (m === 'GET' || m === 'POST') return true;
   }
@@ -122,13 +123,15 @@ export function isAllowedAdminProxyRoute(slug: string, method: string): boolean 
 
   // 7. Disputes
   if (m === 'GET' && slug === 'admin/disputes') return true;
-  if (m === 'GET' && /^admin\/disputes\/[a-zA-Z0-9_-]+$/.test(slug)) return true;
+  if ((m === 'GET' || m === 'PATCH') && /^admin\/disputes\/[a-zA-Z0-9_-]+$/.test(slug)) return true;
   if (m === 'POST' && /^admin\/disputes\/[a-zA-Z0-9_-]+\/resolve$/.test(slug)) return true;
 
   // 8. GST Settings
-  if (slug === 'admin/gst') {
+  if (slug === 'admin/gst' || slug === 'admin/gst/global') {
     if (m === 'GET' || m === 'PATCH' || m === 'PUT') return true;
   }
+  if (slug === 'admin/gst/coverage' && m === 'GET') return true;
+  if (/^admin\/gst\/(category|product)\/[a-zA-Z0-9_-]+$/.test(slug) && (m === 'PUT' || m === 'DELETE')) return true;
   if (slug === 'admin/gst/advance-config') {
     if (m === 'GET' || m === 'PATCH' || m === 'PUT') return true;
   }
@@ -146,18 +149,31 @@ export function isAllowedAdminProxyRoute(slug: string, method: string): boolean 
 
   // 11. KYC
   if (m === 'GET' && slug === 'admin/kyc') return true;
-  if (m === 'GET' && /^admin\/kyc\/[a-zA-Z0-9_-]+$/.test(slug)) return true;
+  if ((m === 'GET' || m === 'PATCH') && /^admin\/kyc\/[a-zA-Z0-9_-]+$/.test(slug)) return true;
   if (m === 'POST' && /^admin\/kyc\/[a-zA-Z0-9_-]+\/(approve|reject)$/.test(slug)) return true;
 
   // 12. Markup
-  if (slug === 'admin/markup') {
+  if (slug === 'admin/markup' || slug === 'admin/markup/global') {
     if (m === 'GET' || m === 'PATCH' || m === 'PUT' || m === 'DELETE') return true;
+  }
+  if (/^admin\/markup\/(category|product)\/[a-zA-Z0-9_-]+$/.test(slug) && (m === 'PUT' || m === 'DELETE')) {
+    return true;
   }
 
   // 13. Payments
   if (m === 'GET' && (slug === 'admin/payments' || slug === 'admin/payments/pending' || slug === 'admin/payments/verified')) return true;
-  if (m === 'POST' && /^admin\/payments\/[a-zA-Z0-9_-]+\/(approve|reject)$/.test(slug)) return true;
+  if ((m === 'POST' || m === 'PATCH') && /^admin\/payments\/[a-zA-Z0-9_-]+\/(approve|reject)$/.test(slug)) return true;
   if (m === 'GET' && /^admin\/payments\/[a-zA-Z0-9_-]+\/screenshot$/.test(slug)) return true;
+
+  // 14. Pricing
+  if (m === 'GET' && slug === 'admin/pricing/search') return true;
+  if (m === 'POST' && /^admin\/pricing\/scheduler\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+$/.test(slug)) return true;
+  if (m === 'POST' && /^admin\/pricing\/sku\/canonical\/[a-zA-Z0-9_-]+\/(rename|merge)$/.test(slug)) return true;
+  if (m === 'GET' && /^admin\/pricing\/sku\/canonical\/[a-zA-Z0-9_-]+\/history$/.test(slug)) return true;
+  if (m === 'POST' && /^admin\/pricing\/sku\/alias\/[a-zA-Z0-9_-]+\/action$/.test(slug)) return true;
+  if (m === 'POST' && slug === 'admin/pricing/sku/alias/bulk-assign') return true;
+  if (m === 'POST' && /^admin\/pricing\/sku\/unmapped\/[a-zA-Z0-9_-]+\/action$/.test(slug)) return true;
+  if (m === 'POST' && slug === 'admin/pricing/sku/unmapped/bulk-action') return true;
 
   // 14. Pricing
   if (slug === 'admin/pricing/anomalies') {
@@ -216,6 +232,7 @@ export function isAllowedAdminProxyRoute(slug: string, method: string): boolean 
 
   // 18. Vendors & Buyers
   if (m === 'GET' && (slug === 'admin/vendors' || /^admin\/vendors\/[a-zA-Z0-9_-]+$/.test(slug))) return true;
+  if (m === 'PATCH' && /^admin\/vendors\/[a-zA-Z0-9_-]+\/kyc$/.test(slug)) return true;
   if (m === 'POST' && /^admin\/vendors\/[a-zA-Z0-9_-]+\/reviews$/.test(slug)) return true;
   if (m === 'GET' && (slug === 'admin/buyers' || /^admin\/buyers\/[a-zA-Z0-9_-]+$/.test(slug))) return true;
   if (m === 'POST' && /^admin\/buyers\/[a-zA-Z0-9_-]+\/reviews$/.test(slug)) return true;

@@ -1,6 +1,6 @@
 import { Body, Controller, ForbiddenException, Get, Param, Post, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
-import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
+import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
 import { CurrentUser } from "src/auth/current-user.decorator";
@@ -12,7 +12,7 @@ import { CreateOrderDto } from "./dto/create-order.dto";
 import { UpsertOrderRatingDto } from "./dto/upsert-order-rating.dto";
 
 @Controller("builder/orders")
-@UseGuards(OptionalJwtAuthGuard, RoleGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
 @Roles("BUILDER")
 export class BuilderOrdersController {
   constructor(

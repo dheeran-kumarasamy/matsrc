@@ -1,36 +1,15 @@
 // Client-safe admin API helpers.
-// This module must NOT import "@/auth" or "@/lib/password" (directly or transitively),
-// since it is imported by "use client" components and would otherwise pull
-// server-only Node crypto code into the browser bundle.
+// Routes every client-component mutation/query through this Next.js app's
+// server-side `/api/admin/proxy/*` route handler, which validates the Admin
+// NextAuth session and attaches signed service credentials (`X-Service-Key`
+// + `X-User-Assertion`) server-side so no secret keys are ever exposed to the
+// browser.
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
+const PROXY_BASE_PATH = "/api/admin/proxy";
 
-type AdminSessionUser = {
-  id?: string;
-  email?: string | null;
-  name?: string | null;
-  role?: string;
-};
-
-async function getSessionUser(): Promise<AdminSessionUser | null> {
-  const { getSession } = await import("next-auth/react");
-  const session = await getSession();
-  return (session?.user as AdminSessionUser) || null;
-}
-
-async function getAdminHeaders(extra?: HeadersInit): Promise<HeadersInit> {
-  const user = await getSessionUser();
-  if (!user?.email) {
-    throw new Error("Not authenticated");
-  }
-
-  return {
-    ...(extra || {}),
-    "X-User-Id": user.id || user.email,
-    "X-User-Email": user.email,
-    "X-User-Name": user.name || "Admin",
-    "X-User-Role": user.role || "ADMIN",
-  };
+function buildProxyUrl(path: string): string {
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  return `${PROXY_BASE_PATH}${normalized}`;
 }
 
 async function extractApiError(response: Response, fallback: string): Promise<string> {
@@ -52,10 +31,8 @@ async function extractApiError(response: Response, fallback: string): Promise<st
 }
 
 export async function adminApiGet<T>(path: string): Promise<T> {
-  const headers = await getAdminHeaders();
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(buildProxyUrl(path), {
     cache: "no-store",
-    headers,
   });
 
   if (!response.ok) {
@@ -66,10 +43,9 @@ export async function adminApiGet<T>(path: string): Promise<T> {
 }
 
 export async function adminApiPatch<T>(path: string, body: unknown): Promise<T> {
-  const headers = await getAdminHeaders({ "Content-Type": "application/json" });
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(buildProxyUrl(path), {
     method: "PATCH",
-    headers,
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
 
@@ -81,10 +57,9 @@ export async function adminApiPatch<T>(path: string, body: unknown): Promise<T> 
 }
 
 export async function adminApiPost<T>(path: string, body?: unknown): Promise<T> {
-  const headers = await getAdminHeaders({ "Content-Type": "application/json" });
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(buildProxyUrl(path), {
     method: "POST",
-    headers,
+    headers: { "Content-Type": "application/json" },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
@@ -95,34 +70,28 @@ export async function adminApiPost<T>(path: string, body?: unknown): Promise<T> 
   return response.json() as Promise<T>;
 }
 
-// Admin-Configurable Product Markup — the markup settings API uses PUT for
-// idempotent upsert-by-scope (never POST, since there is exactly one row
-// per scope/scopeId) and DELETE to clear a category/product override.
 export async function adminApiPut<T>(path: string, body: unknown): Promise<T> {
-  const headers = await getAdminHeaders({ "Content-Type": "application/json" });
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(buildProxyUrl(path), {
     method: "PUT",
-    headers,
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
 
   if (!response.ok) {
     const data = await response.json().catch(() => null);
-    throw new Error(data?.message || `Admin API put failed: ${response.status}`);
+    throw new Error(data?.message || data?.error || `Admin API put failed: ${response.status}`);
   }
 
   return response.json() as Promise<T>;
 }
 
 export async function adminApiDelete<T>(path: string): Promise<T> {
-  const headers = await getAdminHeaders();
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(buildProxyUrl(path), {
     method: "DELETE",
-    headers,
   });
 
   if (!response.ok) {
-    throw new Error(`Admin API delete failed: ${response.status}`);
+    throw new Error(await extractApiError(response, `Admin API delete failed: ${response.status}`));
   }
 
   return response.json() as Promise<T>;

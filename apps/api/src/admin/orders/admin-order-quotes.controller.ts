@@ -1,12 +1,12 @@
 import { Body, Controller, Get, Param, Post, Req, UseGuards } from "@nestjs/common";
-import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
+import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
 import { AdminOrderQuotesService } from "./admin-order-quotes.service";
 import { ReviewSupplierQuoteDto, ReviewSupplierQuotesBatchDto } from "./dto/review-supplier-quote.dto";
 
 @Controller("admin/orders")
-@UseGuards(OptionalJwtAuthGuard, RoleGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
 @Roles("ADMIN")
 export class AdminOrdersListController {
   constructor(private readonly quotesService: AdminOrderQuotesService) {}
@@ -18,7 +18,7 @@ export class AdminOrdersListController {
 }
 
 @Controller("admin/orders/:orderId/quotes")
-@UseGuards(OptionalJwtAuthGuard, RoleGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
 @Roles("ADMIN")
 export class AdminOrderQuotesController {
   constructor(private readonly quotesService: AdminOrderQuotesService) {}

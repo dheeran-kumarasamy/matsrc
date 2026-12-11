@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { getAdminServerHeaders, ServiceUserIdentity } from "@/lib/service-auth";
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
+import { getBackendApiUrl } from "@/lib/admin-proxy";
+import { getAdminServiceHeaders, ServiceUserIdentity } from "@/lib/service-auth";
 
 export async function proxyAdminPost(request: NextRequest, backendPath: string): Promise<NextResponse> {
   const session = await auth();
@@ -24,11 +23,11 @@ export async function proxyAdminPost(request: NextRequest, backendPath: string):
   }
 
   try {
-    const response = await fetch(`${API_BASE_URL}${backendPath}`, {
+    const response = await fetch(`${getBackendApiUrl()}${backendPath}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...getAdminServerHeaders(user),
+        ...getAdminServiceHeaders(user),
       },
       body: JSON.stringify(body),
       cache: "no-store",

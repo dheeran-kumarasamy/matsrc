@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
+import { getBackendApiUrl } from "@/lib/admin-proxy";
+import { getAdminServiceHeaders, type ServiceUserIdentity } from "@/lib/service-auth";
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
 
 // Proxies the NestJS admin/orders/:orderId/invoice endpoints (GET existing
 // invoice, POST = Generate Invoice) with the admin's NextAuth session
@@ -17,13 +18,8 @@ async function requireAdmin() {
   return user;
 }
 
-function adminHeaders(user: { id?: string; email: string; name?: string | null; role?: string }) {
-  return {
-    "X-User-Id": user.id || user.email,
-    "X-User-Email": user.email,
-    "X-User-Name": user.name || "Admin",
-    "X-User-Role": user.role || "ADMIN",
-  };
+function adminHeaders(user: ServiceUserIdentity) {
+  return getAdminServiceHeaders(user);
 }
 
 export async function GET(request: Request, { params }: { params: { orderId: string } }) {
@@ -32,7 +28,7 @@ export async function GET(request: Request, { params }: { params: { orderId: str
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const response = await fetch(`${API_BASE_URL}/admin/orders/${params.orderId}/invoice`, {
+  const response = await fetch(`${getBackendApiUrl()}/admin/orders/${params.orderId}/invoice`, {
     cache: "no-store",
     headers: adminHeaders(user as any),
   });
@@ -47,7 +43,7 @@ export async function POST(request: Request, { params }: { params: { orderId: st
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const response = await fetch(`${API_BASE_URL}/admin/orders/${params.orderId}/invoice`, {
+  const response = await fetch(`${getBackendApiUrl()}/admin/orders/${params.orderId}/invoice`, {
     method: "POST",
     headers: adminHeaders(user as any),
   });

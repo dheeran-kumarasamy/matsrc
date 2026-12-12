@@ -36,9 +36,8 @@ const {
   orderTrackingRows: [] as any[],
 }));
 
-vi.mock("@matsrc/db", async () => {
-  const gstHelpers = await import("../../../packages/db/lib/gst-calculation");
-  const syncHelpers = await import("../../../packages/db/lib/supplier-quote-listing-sync");
+vi.mock("@matsrc/db", async (importOriginal) => {
+  const dbActual = await importOriginal<typeof import("@matsrc/db")>();
   return {
     prisma: {
       user: {
@@ -122,7 +121,7 @@ vi.mock("@matsrc/db", async () => {
         return callback(tx);
       }),
     },
-    syncSupplierListingPriceFromQuote: syncHelpers.syncSupplierListingPriceFromQuote,
+    syncSupplierListingPriceFromQuote: dbActual.syncSupplierListingPriceFromQuote,
     notifyCustomerOrderStatusChanged: vi.fn(() => Promise.resolve()),
     notifyPaymentRequired: vi.fn(() => Promise.resolve()),
     notifyQuoteReceived: notifyQuoteReceivedMock,
@@ -148,11 +147,11 @@ vi.mock("@matsrc/db", async () => {
       const parsed = typeof raw === "number" ? raw : Number(raw);
       return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
     },
-    roundCurrency: gstHelpers.roundCurrency,
-    parseOptionalQuoteCharge: gstHelpers.parseOptionalQuoteCharge,
-    calculateQuoteChargesGst: gstHelpers.calculateQuoteChargesGst,
-    parseOptionalDispatchDate: gstHelpers.parseOptionalDispatchDate,
-    formatDispatchDateIn: gstHelpers.formatDispatchDateIn,
+    roundCurrency: dbActual.roundCurrency,
+    parseOptionalQuoteCharge: dbActual.parseOptionalQuoteCharge,
+    calculateQuoteChargesGst: dbActual.calculateQuoteChargesGst,
+    parseOptionalDispatchDate: dbActual.parseOptionalDispatchDate,
+    formatDispatchDateIn: dbActual.formatDispatchDateIn,
     // Admin-Configurable Product Markup: real resolution logic (product ->
     // category -> global precedence, explicit-0%-vs-unset) is already
     // covered by packages/db/lib/markup-calculation.spec.ts — this mock

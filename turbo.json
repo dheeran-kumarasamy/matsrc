@@ -3,7 +3,7 @@
   "globalDependencies": ["**/.env.*local"],
   "tasks": {
     "build": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^db:generate", "^build"],
       "outputs": [".next/**", "!.next/cache/**", "dist/**"]
     },
     "dev": {
@@ -11,14 +11,15 @@
       "persistent": true
     },
     "lint": {
+      "dependsOn": ["^db:generate"],
       "outputs": []
     },
     "type-check": {
+      "dependsOn": ["^db:generate"],
       "outputs": []
     },
     "db:generate": {
-      "cache": false,
-      "outputs": ["node_modules/.prisma/**"]
+      "cache": false
     },
     "db:migrate": {
       "cache": false

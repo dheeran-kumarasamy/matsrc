@@ -68,13 +68,12 @@ export default function RegisterPage() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message);
 
-      // /api/auth/verify-otp only upserts the User row — it doesn't create a
-      // session by itself. Sign in now (before the Contact step) via the
-      // existing Credentials provider (apps/web/auth.ts) so
-      // /api/auth/set-role below can identify the signed-in user.
+      if (!data.loginToken) {
+        throw new Error("Verification succeeded without a login token. Please try again.");
+      }
+
       const signInResult = await signIn("credentials", {
-        email: data.email,
-        name: data.name || name || "",
+        loginToken: data.loginToken,
         redirect: false,
       });
       if (!signInResult || signInResult.error) {

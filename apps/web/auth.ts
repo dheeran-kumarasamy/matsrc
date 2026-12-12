@@ -3,9 +3,17 @@ import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
 import { resolveBuilderGoogleSignIn } from "@/lib/google-identity";
 
+const configuredAuthSecret = (() => {
+  const candidate = (process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || "").trim();
+  if (!candidate || candidate === "your-secret-key") {
+    return undefined;
+  }
+  return candidate;
+})();
+
 export const authConfig: NextAuthConfig = {
 
-  secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || "matsrc-web-dev-secret",
+  secret: configuredAuthSecret,
   pages: {
     signIn: "/auth/login",
     error: "/auth/login",
@@ -52,23 +60,11 @@ export const authConfig: NextAuthConfig = {
   providers: [
     Credentials({
       credentials: {
-        email: { label: "Email", type: "email" },
-        password: { label: "Password", type: "password" },
-        phone: { label: "Phone", type: "tel" },
-        name: { label: "Name", type: "text" },
-        role: { label: "Role", type: "text" },
+        loginToken: { label: "Login Token", type: "text" },
       },
       async authorize(credentials: any) {
-        // For now, accept any credentials (dev mode)
-        // In production, validate against API or database
-        if (!credentials?.email) return null;
-
-        return {
-          id: credentials.email as string,
-          email: credentials.email as string,
-          name: (credentials.name as string) || "",
-          image: null,
-        } as any;
+        const { authorizeBuilderCredentials } = await import("@/lib/credentials-auth");
+        return authorizeBuilderCredentials(credentials);
       },
     }),
     Google({

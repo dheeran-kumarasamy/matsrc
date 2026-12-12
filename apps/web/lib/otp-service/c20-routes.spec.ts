@@ -5,13 +5,37 @@
 // vitest.config.ts include pattern ("lib/**/*.spec.ts"), importing the
 // actual route handlers via the "@/..." alias.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const userFindUnique = vi.fn();
 const userFindFirst = vi.fn();
 const userCreate = vi.fn();
 const userFindUniqueOrThrow = vi.fn();
 const userUpdate = vi.fn();
+const otpChallengeRows: any[] = [];
+const otpChallengeCreate = vi.fn(async ({ data }: any) => {
+  const row = { id: `tok-${otpChallengeRows.length + 1}`, ...data };
+  otpChallengeRows.push(row);
+  return row;
+});
+const otpChallengeUpdateMany = vi.fn(async ({ where, data }: any) => {
+  let count = 0;
+  for (const row of otpChallengeRows) {
+    if (
+      row.purpose === where.purpose &&
+      row.identifier === where.identifier &&
+      row.purchaseOrderId === where.purchaseOrderId &&
+      row.userId === where.userId &&
+      row.otpHash === where.otpHash &&
+      row.usedAt === where.usedAt &&
+      row.expiresAt.getTime() > where.expiresAt.gt.getTime()
+    ) {
+      row.usedAt = data.usedAt;
+      count += 1;
+    }
+  }
+  return { count };
+});
 
 vi.mock("@/lib/builder-db", () => ({
   prisma: {
@@ -25,6 +49,10 @@ vi.mock("@/lib/builder-db", () => ({
       create: (...args: unknown[]) => userCreate(...args),
       findUniqueOrThrow: (...args: unknown[]) => userFindUniqueOrThrow(...args),
       update: (...args: unknown[]) => userUpdate(...args),
+    },
+    otpChallenge: {
+      create: (...args: unknown[]) => otpChallengeCreate(...(args as [any])),
+      updateMany: (...args: unknown[]) => otpChallengeUpdateMany(...(args as [any])),
     },
   },
 }));
@@ -78,8 +106,18 @@ function makeRequest(body: unknown): any {
   };
 }
 
+beforeAll(async () => {
+  await Promise.all([
+    import("@/app/api/auth/send-otp/route"),
+    import("@/app/api/auth/verify-otp/route"),
+    import("@/lib/credentials-auth"),
+  ]);
+}, 20000);
+
 beforeEach(() => {
   vi.clearAllMocks();
+  otpChallengeRows.length = 0;
+  process.env.AUTH_SECRET = "c20-test-auth-secret-value";
   checkOtpSendRateLimit.mockReturnValue({ allowed: true, remaining: 10, retryAfterMs: 0 });
   checkOtpVerifyRateLimit.mockReturnValue({ allowed: true, remaining: 10, retryAfterMs: 0 });
 });
@@ -246,5 +284,37 @@ describe("POST /api/auth/verify-otp (C20) — Unified Account Identity", () => {
     expect(data.code).toBe("IDENTITY_CONFLICT");
     expect(resolveOrLinkIdentityMock).not.toHaveBeenCalled();
     expect(userCreate).not.toHaveBeenCalled();
+  });
+
+  it("verify-otp issues a single-use signed loginToken and Credentials login rejects bare email spoofing", async () => {
+    verifyOtpChallenge.mockResolvedValue({ ok: true, userId: "user-1", identifier: "victim@example.com" });
+    userFindUnique.mockResolvedValue({ id: "user-1", role: "BUILDER", email: "victim@example.com" });
+    userFindUniqueOrThrow.mockResolvedValue({ id: "user-1", email: "victim@example.com", name: "Victim" });
+
+    const { POST } = await import("@/app/api/auth/verify-otp/route");
+    const res = await POST(makeRequest({ channel: "email", identifier: "victim@example.com", otp: "123456" }));
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(typeof data.loginToken).toBe("string");
+
+    const { authorizeBuilderCredentials } = await import("@/lib/credentials-auth");
+
+    // Attack: direct /api/auth/callback/credentials with only victim email must return null
+    expect(await authorizeBuilderCredentials({ email: "victim@example.com" })).toBeNull();
+
+    // Valid single-use token signs in once and reads email from token
+    const authorized = await authorizeBuilderCredentials({
+      loginToken: data.loginToken,
+      email: "attacker@evil.example",
+    });
+    expect(authorized).toMatchObject({
+      id: "user-1",
+      email: "victim@example.com",
+      role: "BUILDER",
+    });
+
+    // Replay with the same loginToken fails
+    expect(await authorizeBuilderCredentials({ loginToken: data.loginToken })).toBeNull();
   });
 });

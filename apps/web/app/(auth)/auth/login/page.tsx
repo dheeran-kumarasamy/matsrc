@@ -120,14 +120,12 @@ function LoginPageInner() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message);
 
-      // /api/auth/verify-otp only upserts the User row — it doesn't create a
-      // session by itself. Complete the actual sign-in via the existing
-      // Credentials provider (apps/web/auth.ts) using the email it resolved
-      // (phone identifiers are mapped to a stable placeholder email there),
-      // so subsequent authenticated requests carry a real session cookie.
+      if (!data.loginToken) {
+        throw new Error("Verification succeeded without a login token. Please try again.");
+      }
+
       const signInResult = await signIn("credentials", {
-        email: data.email,
-        name: data.name || "",
+        loginToken: data.loginToken,
         redirect: false,
       });
       if (!signInResult || signInResult.error) {

@@ -27,6 +27,8 @@ export const BANNED_PLACEHOLDER_SECRETS = new Set([
   "your-secret-key",
   "matsrc-admin-dev-secret",
   "matsrc-admin-assertion-dev-secret",
+  "matsrc-web-dev-secret",
+  "matsrc-supplier-dev-secret",
   "dev-secret",
   "secret",
   "changeme",

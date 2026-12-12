@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/builder-db";
 import { normalizeEmail, isValidEmailFormat, normalizePhone } from "@/lib/contact-verification/validation";
 import { verifyOtpChallenge, checkOtpVerifyRateLimit } from "@/lib/otp-service";
-import { OtpPurpose, resolveOrLinkIdentity, detectCrossIdentityConflict, resolveCrossRoleSafeEmail } from "@matsrc/db";
+import { OtpPurpose, issueOtpLoginToken, resolveOrLinkIdentity, detectCrossIdentityConflict, resolveCrossRoleSafeEmail } from "@matsrc/db";
 
 export const dynamic = "force-dynamic";
 
@@ -130,7 +130,20 @@ export async function POST(req: NextRequest) {
       await prisma.user.update({ where: { id: user.id }, data: { name } });
     }
 
-    return NextResponse.json({ ok: true, email: user.email, name: name || user.name || "" });
+    if (!user.email) {
+      return NextResponse.json({ message: "Unable to complete sign-in without an account email." }, { status: 400 });
+    }
+
+    const { loginToken } = await issueOtpLoginToken(prisma as any, {
+      userId: user.id,
+      email: user.email,
+      role: "BUILDER",
+      name: name || user.name || "",
+      portal: "web",
+      channel: channel === "email" ? "EMAIL" : "WHATSAPP",
+    });
+
+    return NextResponse.json({ ok: true, loginToken, email: user.email, name: name || user.name || "" });
   } catch (error: any) {
     console.error("verify-otp error:", error);
     const message = error?.message || "Failed to verify OTP";

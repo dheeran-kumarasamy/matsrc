@@ -75,9 +75,12 @@ export function SupplierOtpLogin() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message);
 
+      if (!data.loginToken) {
+        throw new Error("Verification succeeded without a login token. Please try again.");
+      }
+
       const signInResult = await signIn("credentials", {
-        email: data.email,
-        name: data.name || "",
+        loginToken: data.loginToken,
         redirect: false,
       });
       if (!signInResult || signInResult.error) {

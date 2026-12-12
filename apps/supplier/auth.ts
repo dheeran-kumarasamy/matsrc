@@ -5,15 +5,16 @@ import Google from "next-auth/providers/google";
 import Credentials from "next-auth/providers/credentials";
 import { resolveSupplierGoogleSignIn } from "@/lib/google-identity";
 
+const configuredAuthSecret = (() => {
+  const candidate = (process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || "").trim();
+  if (!candidate || candidate === "your-secret-key") {
+    return undefined;
+  }
+  return candidate;
+})();
+
 export const authConfig: NextAuthConfig = {
-  // Matches the same pattern used in apps/web/auth.ts and apps/admin/auth.ts.
-  // NextAuth v5 auto-detects `process.env.AUTH_SECRET`, but if that env var
-  // isn't set in a deployment's environment (e.g. a UAT/preview environment
-  // where it was never configured), auth.js throws a generic "Configuration"
-  // error on every /api/auth/session call. Setting `secret` explicitly with a
-  // safe fallback keeps local/dev/preview environments from hard-failing while
-  // still respecting a real secret whenever one is configured.
-  secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || "matsrc-supplier-dev-secret",
+  secret: configuredAuthSecret,
   pages: {
     signIn: "/sign-in",
     error: "/sign-in",
@@ -84,29 +85,19 @@ export const authConfig: NextAuthConfig = {
         params: { prompt: "select_account" },
       },
     }),
-    // New: Supplier OTP login (WhatsApp primary / email fallback). This
-    // provider does NOT perform OTP verification itself — by the time this
-    // `authorize()` runs, the Supplier's new /api/auth/send-otp +
-    // /api/auth/verify-otp routes (apps/supplier/lib/otp-service/) have
-    // already verified the OTP against the shared OtpChallenge lifecycle
-    // (packages/db/lib/otp-challenge.ts) and resolved/created the
-    // SupplierProfile-bearing User row. This Credentials provider's sole
-    // job is to mint the same NextAuth session shape Google login produces,
-    // using the already-verified email — mirroring apps/web/auth.ts's
-    // identical "accept pre-verified identity" Credentials provider.
+    // Supplier OTP login (WhatsApp primary / email fallback): /api/auth/verify-otp
+    // issues a short-lived (60s), single-use, DB-tracked HMAC token after
+    // verifying the OTP against OtpChallenge. Credentials authorize() accepts
+    // ONLY that loginToken (ignoring any raw email parameter) and atomically
+    // consumes it in Postgres so direct /api/auth/callback/credentials attacks
+    // with a victim's email always fail.
     Credentials({
       credentials: {
-        email: { label: "Email", type: "email" },
-        name: { label: "Name", type: "text" },
+        loginToken: { label: "Login Token", type: "text" },
       },
       async authorize(credentials: any) {
-        if (!credentials?.email) return null;
-        return {
-          id: credentials.email as string,
-          email: credentials.email as string,
-          name: (credentials.name as string) || "",
-          image: null,
-        } as any;
+        const { authorizeSupplierCredentials } = await import("@/lib/credentials-auth");
+        return authorizeSupplierCredentials(credentials);
       },
     }),
   ],

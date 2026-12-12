@@ -26,26 +26,57 @@ const resolveOrLinkIdentity = vi.fn(async (_prisma: any, _scope: any, options: a
 });
 const resolveCrossRoleSafeEmail = vi.fn(async (_prisma: any, email: string, ..._rest: any[]) => email);
 
-vi.mock("@matsrc/db", () => ({
-  prisma: {
-    user: {
-      findUnique: (...args: unknown[]) => userFindUnique(...args),
-      // Pre-live-review correction: `phone` is no longer a unique field
-      // (see packages/db/prisma/schema.prisma) — the real route now looks
-      // up phone-based identifiers via findFirst(), not findUnique().
-      findFirst: (...args: unknown[]) => userFindFirst(...args),
-      create: (...args: unknown[]) => userCreate(...args),
-      findUniqueOrThrow: (...args: unknown[]) => userFindUniqueOrThrow(...args),
+const otpChallengeRows: any[] = [];
+const otpChallengeCreate = vi.fn(async ({ data }: any) => {
+  const row = { id: `tok-${otpChallengeRows.length + 1}`, ...data };
+  otpChallengeRows.push(row);
+  return row;
+});
+const otpChallengeUpdateMany = vi.fn(async ({ where, data }: any) => {
+  let count = 0;
+  for (const row of otpChallengeRows) {
+    if (
+      row.purpose === where.purpose &&
+      row.identifier === where.identifier &&
+      row.purchaseOrderId === where.purchaseOrderId &&
+      row.userId === where.userId &&
+      row.otpHash === where.otpHash &&
+      row.usedAt === where.usedAt &&
+      row.expiresAt.getTime() > where.expiresAt.gt.getTime()
+    ) {
+      row.usedAt = data.usedAt;
+      count += 1;
+    }
+  }
+  return { count };
+});
+
+vi.mock("@matsrc/db", async () => {
+  const actual = await vi.importActual<any>("@matsrc/db");
+  return {
+    ...actual,
+    prisma: {
+      user: {
+        findUnique: (...args: unknown[]) => userFindUnique(...args),
+        // Pre-live-review correction: `phone` is no longer a unique field
+        // (see packages/db/prisma/schema.prisma) — the real route now looks up phone-based
+        // identifiers via findFirst(), not findUnique().
+        findFirst: (...args: unknown[]) => userFindFirst(...args),
+        create: (...args: unknown[]) => userCreate(...args),
+        findUniqueOrThrow: (...args: unknown[]) => userFindUniqueOrThrow(...args),
+      },
+      otpChallenge: {
+        create: (...args: unknown[]) => otpChallengeCreate(...(args as [any])),
+        updateMany: (...args: unknown[]) => otpChallengeUpdateMany(...(args as [any])),
+      },
     },
-  },
-  // Real Prisma enum value — the route scopes its findFirst() by
-  // role: Role.SUPPLIER, so the mock must provide a real Role export.
-  Role: { BUILDER: "BUILDER", SUPPLIER: "SUPPLIER", ADMIN: "ADMIN", SUPER_ADMIN: "SUPER_ADMIN" },
-  findIdentity: (...args: unknown[]) => findIdentity(...(args as [any, any])),
-  detectCrossIdentityConflict: (...args: unknown[]) => detectCrossIdentityConflict(...(args as [any, any, any])),
-  resolveOrLinkIdentity: (...args: unknown[]) => resolveOrLinkIdentity(...(args as [any, any, any])),
-  resolveCrossRoleSafeEmail: (...args: unknown[]) => resolveCrossRoleSafeEmail(...(args as [any, any, any])),
-}));
+    Role: { BUILDER: "BUILDER", SUPPLIER: "SUPPLIER", ADMIN: "ADMIN", SUPER_ADMIN: "SUPER_ADMIN" },
+    findIdentity: (...args: unknown[]) => findIdentity(...(args as [any, any])),
+    detectCrossIdentityConflict: (...args: unknown[]) => detectCrossIdentityConflict(...(args as [any, any, any])),
+    resolveOrLinkIdentity: (...args: unknown[]) => resolveOrLinkIdentity(...(args as [any, any, any])),
+    resolveCrossRoleSafeEmail: (...args: unknown[]) => resolveCrossRoleSafeEmail(...(args as [any, any, any])),
+  };
+});
 
 const issueSupplierOtpChallenge = vi.fn();
 const verifySupplierOtpChallenge = vi.fn();
@@ -69,6 +100,8 @@ function makeRequest(body: unknown): any {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  otpChallengeRows.length = 0;
+  process.env.AUTH_SECRET = "supplier-test-auth-secret-value";
   normalizeSupplierPhone.mockImplementation((phone: string) => (phone === "9000000000" ? "+919000000000" : null));
   checkSupplierOtpSendRateLimit.mockReturnValue({ allowed: true, remaining: 10, retryAfterMs: 0 });
 });
@@ -237,5 +270,37 @@ describe("POST /api/auth/verify-otp (Supplier) — Unified Account Identity", ()
     expect(data.code).toBe("IDENTITY_CONFLICT");
     expect(resolveOrLinkIdentity).not.toHaveBeenCalled();
     expect(userCreate).not.toHaveBeenCalled();
+  });
+
+  it("verify-otp issues a single-use signed loginToken and Credentials login rejects bare email spoofing", async () => {
+    verifySupplierOtpChallenge.mockResolvedValue({ ok: true, userId: "sup-user-1", identifier: "victim-sup@example.com" });
+    userFindUnique.mockResolvedValue({ id: "sup-user-1", role: "SUPPLIER", email: "victim-sup@example.com" });
+    userFindUniqueOrThrow.mockResolvedValue({ id: "sup-user-1", email: "victim-sup@example.com", name: "Acme Steel" });
+
+    const { POST } = await import("@/app/api/auth/verify-otp/route");
+    const res = await POST(makeRequest({ channel: "email", identifier: "victim-sup@example.com", otp: "123456" }));
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(typeof data.loginToken).toBe("string");
+
+    const { authorizeSupplierCredentials } = await import("@/lib/credentials-auth");
+
+    // Attack: direct /api/auth/callback/credentials with only victim email must fail
+    expect(await authorizeSupplierCredentials({ email: "victim-sup@example.com" })).toBeNull();
+
+    // Valid single-use token succeeds once and reads email strictly from token
+    const authorized = await authorizeSupplierCredentials({
+      loginToken: data.loginToken,
+      email: "attacker@evil.example",
+    });
+    expect(authorized).toMatchObject({
+      id: "sup-user-1",
+      email: "victim-sup@example.com",
+      role: "SUPPLIER",
+    });
+
+    // Replay fails
+    expect(await authorizeSupplierCredentials({ loginToken: data.loginToken })).toBeNull();
   });
 });

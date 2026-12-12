@@ -201,6 +201,9 @@ export * from "./lib/supplier-rates-report";
 // Service-to-service key verification & HS256 user identity assertion helpers.
 export * from "./lib/service-auth";
 
+// Short-lived, single-use DB-backed HMAC tokens for OTP-verified Credentials login.
+export * from "./lib/otp-login-token";
+
 import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };

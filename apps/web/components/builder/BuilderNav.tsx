@@ -131,6 +131,8 @@ export function BuilderNavMobileTrigger() {
 
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent
+          side="top"
+          onOpenAutoFocus={(e) => e.preventDefault()}
           className="flex flex-col border-0 p-0"
           style={{ background: "var(--posh-bg-card)", color: "var(--posh-fg)" }}
         >

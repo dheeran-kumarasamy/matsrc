@@ -99,6 +99,8 @@ export default function SiteHeader() {
           --posh-* variables resolving to Home's dark palette here too. */}
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent
+          side="top"
+          onOpenAutoFocus={(e) => e.preventDefault()}
           className="theme-home flex flex-col border-0 p-0"
           style={{ background: "var(--posh-bg-card)", color: "var(--posh-fg)" }}
         >
@@ -107,35 +109,7 @@ export default function SiteHeader() {
               <BuildOHubLogo href={null} size="lg" />
             </SheetTitle>
           </SheetHeader>
-          <div className="flex-1 space-y-2 p-6">
-            {/* Mobile search — same /products?q= deep link as the desktop
-                search bar above, surfaced inside the drawer since this
-                header uses a Sheet-based mobile menu rather than an inline
-                search row below the nav bar. */}
-            <form
-              action="/products"
-              method="GET"
-              role="search"
-              className="relative mb-4"
-            >
-              <Search
-                aria-hidden
-                className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2"
-                style={{ color: "var(--posh-fg-muted)" }}
-              />
-              <input
-                type="search"
-                name="q"
-                aria-label="Search materials, suppliers or grades"
-                placeholder="Search materials or suppliers…"
-                className="w-full rounded-full border py-2.5 pl-11 pr-4 text-sm outline-none transition-colors"
-                style={{
-                  borderColor: "var(--posh-border)",
-                  background: "rgba(var(--posh-wash-rgb),0.06)",
-                  color: "var(--posh-fg)",
-                }}
-              />
-            </form>
+          <div className="flex-1 space-y-2 overflow-y-auto p-6">
             {NAV_LINKS.map((link) => (
               <SheetClose asChild key={link.href}>
                 <Link
@@ -147,7 +121,7 @@ export default function SiteHeader() {
                 </Link>
               </SheetClose>
             ))}
-            <div className="pt-4">
+            <div className="pt-2">
               {isLoading ? (
                 <div className="h-12 animate-pulse rounded-full" style={{ background: "var(--posh-border)" }} />
               ) : isAuthenticated ? (
@@ -183,6 +157,33 @@ export default function SiteHeader() {
                 </SheetClose>
               )}
             </div>
+            {/* Mobile search — placed below primary menu options inside the
+                top-anchored drawer so tapping Search never covers navigation links
+                with the mobile soft keyboard. */}
+            <form
+              action="/products"
+              method="GET"
+              role="search"
+              className="relative mt-4"
+            >
+              <Search
+                aria-hidden
+                className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2"
+                style={{ color: "var(--posh-fg-muted)" }}
+              />
+              <input
+                type="search"
+                name="q"
+                aria-label="Search materials, suppliers or grades"
+                placeholder="Search materials or suppliers…"
+                className="w-full rounded-full border py-2.5 pl-11 pr-4 text-sm outline-none transition-colors"
+                style={{
+                  borderColor: "var(--posh-border)",
+                  background: "rgba(var(--posh-wash-rgb),0.06)",
+                  color: "var(--posh-fg)",
+                }}
+              />
+            </form>
           </div>
         </SheetContent>
       </Sheet>

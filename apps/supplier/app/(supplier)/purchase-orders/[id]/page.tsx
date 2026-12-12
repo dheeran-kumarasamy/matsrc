@@ -1,7 +1,7 @@
 export const dynamic = "force-dynamic";
 
-import { notFound, redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { notFound } from "next/navigation";
+import { requireSupplierSession } from "@/lib/supplier-session";
 import { getSupplierPurchaseOrderDetail } from "@/lib/purchase-order-data";
 import { PurchaseOrderAcknowledgeButton } from "@/components/supplier/PurchaseOrderAcknowledgeButton";
 import { formatCurrency, formatProductPrice } from "@/lib/currency";
@@ -14,10 +14,9 @@ const STATUS_STYLES: Record<string, string> = {
 };
 
 export default async function SupplierPurchaseOrderDetailPage({ params }: { params: { id: string } }) {
-  const session = await auth();
-  if (!session?.user?.email) redirect("/sign-in");
+  const { email } = await requireSupplierSession();
 
-  const po = await getSupplierPurchaseOrderDetail(params.id, session.user.email);
+  const po = await getSupplierPurchaseOrderDetail(params.id, email);
   if (!po) notFound();
 
   return (

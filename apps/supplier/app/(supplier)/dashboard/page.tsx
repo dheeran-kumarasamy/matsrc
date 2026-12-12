@@ -1,7 +1,6 @@
 export const dynamic = "force-dynamic";
 
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { requireSupplierSession } from "@/lib/supplier-session";
 import { SupplierFabMenu } from "@/components/supplier/SupplierFabMenu";
 import { MarketScroller } from "@/components/supplier/MarketScroller";
 import { DashboardQueueSwitcher } from "@/components/supplier/DashboardQueueSwitcher";
@@ -20,8 +19,7 @@ import {
 import { getMarketIntelligenceSummary } from "@/lib/market-intelligence-data";
 
 export default async function SupplierDashboardPage() {
-  const session = await auth();
-  if (!session?.user?.email) redirect("/sign-in");
+  const { email } = await requireSupplierSession();
   const [
     { kpis, orders, pendingEnquiries },
     scrollerItems,
@@ -31,13 +29,13 @@ export default async function SupplierDashboardPage() {
     marketIntelligenceSummary,
     ratingsSummary,
   ] = await Promise.all([
-    getSupplierDashboardData(session.user.email),
-    getMarketScrollerData(session.user.email),
-    getSupplierListings(session.user.email),
-    getSupplierAggregationPools(session.user.email),
-    getSupplierDistrictPricing(session.user.email),
-    getMarketIntelligenceSummary(session.user.email),
-    getSupplierRatingsSummaryData(session.user.email),
+    getSupplierDashboardData(email),
+    getMarketScrollerData(email),
+    getSupplierListings(email),
+    getSupplierAggregationPools(email),
+    getSupplierDistrictPricing(email),
+    getMarketIntelligenceSummary(email),
+    getSupplierRatingsSummaryData(email),
   ]);
 
   return (

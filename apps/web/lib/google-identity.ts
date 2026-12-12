@@ -15,7 +15,7 @@ export type GoogleSignInResult =
   | { allow: false; redirectTo?: string };
 
 export async function resolveBuilderGoogleSignIn(
-  googleUser: { email?: string | null; name?: string | null },
+  googleUser: { id?: string; email?: string | null; name?: string | null; role?: string },
   googleAccount: { providerAccountId?: string | null } | null | undefined
 ): Promise<GoogleSignInResult> {
   if (!googleAccount?.providerAccountId || !googleUser.email) {
@@ -39,7 +39,8 @@ export async function resolveBuilderGoogleSignIn(
     return { allow: false, redirectTo: `/auth/login?error=${conflict.code}` };
   }
 
-  await resolveOrLinkIdentity(prisma as any, scope, {
+  let createdUser: { id: string; email: string | null; name: string | null; role: string } | null = null;
+  const resolved = await resolveOrLinkIdentity(prisma as any, scope, {
     candidateUserId: emailCandidate?.id ?? null,
     createUser: async () => {
       const safeEmail = await resolveCrossRoleSafeEmail(prisma as any, googleUser.email as string, "BUILDER");
@@ -50,9 +51,55 @@ export async function resolveBuilderGoogleSignIn(
           role: "BUILDER",
         },
       });
+      createdUser = {
+        id: created.id,
+        email: created.email ?? safeEmail,
+        name: created.name ?? googleUser.name ?? null,
+        role: created.role ?? "BUILDER",
+      };
       return { id: created.id };
     },
   });
+
+  // Sync the resolved Postgres User's id/email/role back onto NextAuth's
+  // `user` object so cross-role disambiguated (`+builder`) or pre-linked
+  // accounts never mint a JWT cookie with a mismatched raw Google email.
+  let dbUser: { id: string; email: string | null; name: string | null; role: string } | null =
+    createdUser ??
+    (emailCandidate && emailCandidate.id === resolved?.userId
+      ? {
+          id: emailCandidate.id,
+          email: emailCandidate.email ?? googleUser.email,
+          name: emailCandidate.name ?? googleUser.name ?? null,
+          role: emailCandidate.role ?? "BUILDER",
+        }
+      : null);
+
+  if (!dbUser && resolved?.userId) {
+    const fetched = await prisma.user.findUnique({
+      where: { id: resolved.userId },
+      select: { id: true, email: true, name: true, role: true },
+    });
+    if (fetched) {
+      dbUser = {
+        id: fetched.id,
+        email: fetched.email ?? null,
+        name: fetched.name ?? null,
+        role: fetched.role ?? "BUILDER",
+      };
+    }
+  }
+
+  if (dbUser) {
+    googleUser.id = dbUser.id;
+    if (dbUser.email) {
+      googleUser.email = dbUser.email;
+    }
+    if (dbUser.name !== undefined && dbUser.name !== null) {
+      googleUser.name = dbUser.name;
+    }
+    googleUser.role = dbUser.role;
+  }
 
   return { allow: true };
 }

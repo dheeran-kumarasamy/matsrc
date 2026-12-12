@@ -1,8 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import Link from "next/link";
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { requireSupplierSession } from "@/lib/supplier-session";
 import { getSupplierPurchaseOrders } from "@/lib/purchase-order-data";
 import { AutoRefresh } from "@/components/supplier/AutoRefresh";
 import { formatCurrency } from "@/lib/currency";
@@ -17,9 +16,8 @@ const STATUS_STYLES: Record<string, string> = {
 // Supplier-side PO list — UF-04 visibility. Suppliers see POs the moment they're
 // issued (Draft → Approved → Issued handled by builder), and can acknowledge here.
 export default async function SupplierPurchaseOrdersPage() {
-  const session = await auth();
-  if (!session?.user?.email) redirect("/sign-in");
-  const purchaseOrders = await getSupplierPurchaseOrders(session.user.email);
+  const { email } = await requireSupplierSession();
+  const purchaseOrders = await getSupplierPurchaseOrders(email);
 
   return (
     <section className="panel overflow-hidden">

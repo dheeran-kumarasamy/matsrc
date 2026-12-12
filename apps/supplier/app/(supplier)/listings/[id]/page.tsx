@@ -1,8 +1,7 @@
 export const dynamic = "force-dynamic";
 
-import { redirect } from "next/navigation";
 import Link from "next/link";
-import { auth } from "@/auth";
+import { requireSupplierSession } from "@/lib/supplier-session";
 import { getSupplierListingById } from "@/lib/supplier-data";
 import { formatProductPrice } from "@/lib/currency";
 
@@ -16,9 +15,8 @@ type Props = {
 // straight into editing (price, images, etc.) from here at any time, even
 // after the listing has been published.
 export default async function ListingDetailPage({ params }: Props) {
-  const session = await auth();
-  if (!session?.user?.email) redirect("/sign-in");
-  const listing = await getSupplierListingById(params.id, session.user.email);
+  const { email } = await requireSupplierSession();
+  const listing = await getSupplierListingById(params.id, email);
 
   if (!listing) {
     return <div className="panel p-5 text-sm text-slate-600">Listing not found for this supplier.</div>;

@@ -118,4 +118,57 @@ describe("resolveSupplierGoogleSignIn — Unified Account Identity", () => {
     expect(result).toEqual({ allow: false });
     expect(resolveOrLinkIdentity).not.toHaveBeenCalled();
   });
+
+  it("syncs disambiguated cross-role DB email, id, and role back onto googleUser on new creation", async () => {
+    const { resolveSupplierGoogleSignIn } = await import("./google-identity");
+    userFindUnique.mockResolvedValue({ id: "buyer-user-1", role: "BUILDER" });
+    resolveCrossRoleSafeEmail.mockResolvedValueOnce("shared+supplier@example.com");
+    userCreate.mockResolvedValue({
+      id: "sup-user-cross",
+      email: "shared+supplier@example.com",
+      name: "Shared Person",
+      role: "SUPPLIER",
+    });
+
+    const googleUser: { id?: string; email?: string | null; name?: string | null; role?: string } = {
+      id: "google-raw-sub",
+      email: "shared@example.com",
+      name: "Shared Person",
+    };
+
+    const result = await resolveSupplierGoogleSignIn(googleUser, googleAccount("sub-cross"));
+
+    expect(result).toEqual({ allow: true });
+    expect(googleUser.id).toBe("sup-user-cross");
+    expect(googleUser.email).toBe("shared+supplier@example.com");
+    expect(googleUser.role).toBe("SUPPLIER");
+  });
+
+  it("syncs DB User email and id when an existing Google AuthIdentity points to a different email", async () => {
+    const { resolveSupplierGoogleSignIn } = await import("./google-identity");
+    userFindUnique
+      .mockResolvedValueOnce({ id: "buyer-user-1", role: "BUILDER" })
+      .mockResolvedValueOnce({
+        id: "sup-user-linked",
+        email: "shared+supplier@example.com",
+        name: "Supplier Co",
+        role: "SUPPLIER",
+      });
+    resolveOrLinkIdentity.mockResolvedValueOnce({ status: "LINKED_EXISTING", userId: "sup-user-linked" });
+
+    const googleUser: { id?: string; email?: string | null; name?: string | null; role?: string } = {
+      id: "google-raw-sub",
+      email: "shared@example.com",
+      name: "Shared Person",
+    };
+
+    const result = await resolveSupplierGoogleSignIn(googleUser, googleAccount("sub-linked"));
+
+    expect(result).toEqual({ allow: true });
+    expect(userCreate).not.toHaveBeenCalled();
+    expect(googleUser.id).toBe("sup-user-linked");
+    expect(googleUser.email).toBe("shared+supplier@example.com");
+    expect(googleUser.name).toBe("Supplier Co");
+    expect(googleUser.role).toBe("SUPPLIER");
+  });
 });

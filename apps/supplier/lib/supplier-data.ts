@@ -263,9 +263,19 @@ async function withPoolTimeoutRetry<T>(operation: () => Promise<T>): Promise<T> 
   throw new Error("Unexpected retry state while acquiring database connection");
 }
 
+export class SupplierUserNotFoundError extends Error {
+  readonly statusCode = 401;
+
+  constructor(email?: string) {
+    super("Supplier user account not found for active session");
+    this.name = "SupplierUserNotFoundError";
+    void email;
+  }
+}
+
 export async function ensureSupplierContext(email: string): Promise<SupplierContext> {
   await ensurePricingSchema();
-  const user = await withPoolTimeoutRetry<{
+  let user: {
     id: string;
     name: string | null;
     email: string | null;
@@ -273,22 +283,38 @@ export async function ensureSupplierContext(email: string): Promise<SupplierCont
     whatsappNumber: string | null;
     kycStatus: "PENDING" | "APPROVED" | "REJECTED";
     supplierProfile: { id: string; companyName: string; bisLicenceNo: string | null; region: string | null } | null;
-  }>(() =>
-    prisma.user.findUniqueOrThrow({
-      where: { email },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        phone: true,
-        whatsappNumber: true,
-        kycStatus: true,
-        supplierProfile: {
-          select: { id: true, companyName: true, bisLicenceNo: true, region: true },
+  };
+  try {
+    user = await withPoolTimeoutRetry<{
+      id: string;
+      name: string | null;
+      email: string | null;
+      phone: string | null;
+      whatsappNumber: string | null;
+      kycStatus: "PENDING" | "APPROVED" | "REJECTED";
+      supplierProfile: { id: string; companyName: string; bisLicenceNo: string | null; region: string | null } | null;
+    }>(() =>
+      prisma.user.findUniqueOrThrow({
+        where: { email },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          whatsappNumber: true,
+          kycStatus: true,
+          supplierProfile: {
+            select: { id: true, companyName: true, bisLicenceNo: true, region: true },
+          },
         },
-      },
-    }),
-  );
+      }),
+    );
+  } catch (error: any) {
+    if (error?.code === "P2025") {
+      throw new SupplierUserNotFoundError(email);
+    }
+    throw error;
+  }
 
   if (!user.supplierProfile) {
     const profile = await withPoolTimeoutRetry(() =>

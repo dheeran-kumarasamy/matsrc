@@ -1,5 +1,4 @@
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { requireSupplierSession } from "@/lib/supplier-session";
 import { ListingForm } from "@/components/supplier/ListingForm";
 import { getSupplierListingById } from "@/lib/supplier-data";
 
@@ -8,9 +7,8 @@ type Props = {
 };
 
 export default async function EditListingPage({ params }: Props) {
-  const session = await auth();
-  if (!session?.user?.email) redirect("/sign-in");
-  const listing = await getSupplierListingById(params.id, session.user.email);
+  const { email } = await requireSupplierSession();
+  const listing = await getSupplierListingById(params.id, email);
 
   if (!listing) {
     return <div className="panel p-5 text-sm text-slate-600">Listing not found for this supplier.</div>;

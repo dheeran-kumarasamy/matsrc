@@ -1,16 +1,14 @@
 export const dynamic = "force-dynamic";
 
-import { redirect } from "next/navigation";
 import Link from "next/link";
-import { auth } from "@/auth";
+import { requireSupplierSession } from "@/lib/supplier-session";
 import { getSupplierOrders } from "@/lib/supplier-data";
 import { OrderDetailButton } from "@/components/supplier/OrderDetailButton";
 import { AutoRefresh } from "@/components/supplier/AutoRefresh";
 
 export default async function SupplierOrdersPage() {
-  const session = await auth();
-  if (!session?.user?.email) redirect("/sign-in");
-  const orders = await getSupplierOrders(session.user.email);
+  const { email } = await requireSupplierSession();
+  const orders = await getSupplierOrders(email);
 
   return (
     <section className="panel overflow-hidden">

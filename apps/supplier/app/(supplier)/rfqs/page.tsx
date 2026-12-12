@@ -1,7 +1,6 @@
 export const dynamic = "force-dynamic";
 
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { requireSupplierSession } from "@/lib/supplier-session";
 import { RfqCard } from "@/components/supplier/RfqCard";
 import { QuoteResponseForm } from "@/components/supplier/QuoteResponseForm";
 import { getSupplierRfqs, type SupplierRfqCard } from "@/lib/supplier-data";
@@ -9,9 +8,8 @@ import { getRfqMarketGuidance } from "@/lib/market-intelligence-data";
 import { AutoRefresh } from "@/components/supplier/AutoRefresh";
 
 export default async function SupplierRfqsPage({ searchParams }: { searchParams?: { respond?: string } }) {
-  const session = await auth();
-  if (!session?.user?.email) redirect("/sign-in");
-  const rfqs = await getSupplierRfqs(session.user.email);
+  const { email } = await requireSupplierSession();
+  const rfqs = await getSupplierRfqs(email);
 
   // Phase 6B — RFQ Quote Assist (spec §7): fetch read-only, aggregate-only
   // market guidance per RFQ material. Best-effort — a failure for one RFQ

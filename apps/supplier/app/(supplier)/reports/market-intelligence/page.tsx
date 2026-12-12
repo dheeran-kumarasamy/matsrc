@@ -1,7 +1,6 @@
 export const dynamic = "force-dynamic";
 
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { requireSupplierSession } from "@/lib/supplier-session";
 import {
   getListingCompetitiveness,
   getCategoryTrendReport,
@@ -15,13 +14,12 @@ import { MarketIntelligenceReportView } from "@/components/supplier/MarketIntell
 // interactivity. Wrapped defensively so a failure in one report never takes
 // down the whole page (spec §13 — error states must never crash dashboard).
 export default async function MarketIntelligencePage() {
-  const session = await auth();
-  if (!session?.user?.email) redirect("/sign-in");
+  const { email } = await requireSupplierSession();
 
   const results = await Promise.allSettled([
-    getListingCompetitiveness(session.user.email),
-    getCategoryTrendReport(session.user.email),
-    getDistrictOpportunityReport(session.user.email),
+    getListingCompetitiveness(email),
+    getCategoryTrendReport(email),
+    getDistrictOpportunityReport(email),
   ]);
 
   const competitiveness = results[0].status === "fulfilled" ? results[0].value : [];

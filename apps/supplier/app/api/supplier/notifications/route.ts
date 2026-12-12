@@ -66,7 +66,10 @@ export async function GET(request: Request) {
     });
 
     return NextResponse.json({ items, unreadCount });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.name === "SupplierUserNotFoundError" || error?.code === "P2025") {
+      return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+    }
     console.error("Supplier notifications GET error:", error);
     return NextResponse.json({ error: "Failed to fetch notifications" }, { status: 500 });
   }
@@ -95,7 +98,10 @@ export async function PATCH(request: Request) {
     }
 
     return NextResponse.json({ error: "Unsupported request" }, { status: 400 });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.name === "SupplierUserNotFoundError" || error?.code === "P2025") {
+      return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+    }
     console.error("Supplier notifications PATCH error:", error);
     return NextResponse.json({ error: "Failed to update notifications" }, { status: 500 });
   }

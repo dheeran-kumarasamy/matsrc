@@ -1,7 +1,6 @@
 export const dynamic = "force-dynamic";
 
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { requireSupplierSession } from "@/lib/supplier-session";
 import { OrderStatusActions } from "@/components/supplier/OrderStatusActions";
 import { RfqQuotationForm } from "@/components/supplier/RfqQuotationForm";
 import { SupplierInvoiceUpload } from "@/components/supplier/SupplierInvoiceUpload";
@@ -34,9 +33,8 @@ function formatDateTime(value: string) {
 }
 
 export default async function SupplierOrderDetailPage({ params }: Props) {
-  const session = await auth();
-  if (!session?.user?.email) redirect("/sign-in");
-  const order = await getSupplierOrderDetail(params.id, session.user.email);
+  const { email } = await requireSupplierSession();
+  const order = await getSupplierOrderDetail(params.id, email);
 
   if (!order) {
     return <div className="panel p-5 text-sm text-slate-600">Order not found for this supplier.</div>;

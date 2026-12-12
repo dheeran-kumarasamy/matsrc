@@ -1,15 +1,13 @@
 export const dynamic = "force-dynamic";
 
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { requireSupplierSession } from "@/lib/supplier-session";
 import { getKycOnboardingData } from "@/lib/supplier-data";
 import { OnboardingForm } from "@/components/supplier/OnboardingForm";
 
 export default async function SupplierOnboardingPage() {
-  const session = await auth();
-  if (!session?.user?.email) redirect("/sign-in");
+  const { email } = await requireSupplierSession();
 
-  const data = await getKycOnboardingData(session.user.email);
+  const data = await getKycOnboardingData(email);
 
   return <OnboardingForm initial={data} />;
 }

@@ -1,18 +1,16 @@
 export const dynamic = "force-dynamic";
 
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { requireSupplierSession } from "@/lib/supplier-session";
 import { ProfileForm } from "@/components/supplier/ProfileForm";
 import { KycStatusPanel } from "@/components/supplier/KycStatusPanel";
 import { SupplierRatingsPanel } from "@/components/supplier/SupplierRatingsPanel";
 import { getSupplierProfileData, getSupplierRatingsSummaryData } from "@/lib/supplier-data";
 
 export default async function SupplierProfilePage() {
-  const session = await auth();
-  if (!session?.user?.email) redirect("/sign-in");
+  const { email } = await requireSupplierSession();
   const [{ profile, kycItems }, ratingsSummary] = await Promise.all([
-    getSupplierProfileData(session.user.email),
-    getSupplierRatingsSummaryData(session.user.email),
+    getSupplierProfileData(email),
+    getSupplierRatingsSummaryData(email),
   ]);
 
   return (

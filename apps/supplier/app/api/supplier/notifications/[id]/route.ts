@@ -39,7 +39,10 @@ export async function PATCH(
     });
 
     return NextResponse.json(updated);
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.name === "SupplierUserNotFoundError" || error?.code === "P2025") {
+      return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+    }
     console.error("Supplier notification PATCH error:", error);
     return NextResponse.json({ error: "Failed to update notification" }, { status: 500 });
   }

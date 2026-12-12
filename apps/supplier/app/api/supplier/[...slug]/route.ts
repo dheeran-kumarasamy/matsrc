@@ -174,6 +174,10 @@ export async function POST(req: NextRequest) {
     if (error?.name === "SupplierUserNotFoundError" || error?.code === "P2025") {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
+    if (error?.name === "SupplierProfileValidationError") {
+      const status = typeof error?.statusCode === "number" ? error.statusCode : 400;
+      return NextResponse.json({ message: error.message }, { status });
+    }
     console.error("API Error:", error);
     return NextResponse.json({ message: error.message || "Internal server error" }, { status: 500 });
   }
@@ -285,6 +289,10 @@ export async function PATCH(req: NextRequest) {
   } catch (error: any) {
     if (error?.name === "SupplierUserNotFoundError" || error?.code === "P2025") {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
+    }
+    if (error?.name === "SupplierProfileValidationError") {
+      const status = typeof error?.statusCode === "number" ? error.statusCode : 400;
+      return NextResponse.json({ message: error.message }, { status });
     }
     console.error("API Error:", error);
     return NextResponse.json({ message: error.message || "Internal server error" }, { status: 500 });

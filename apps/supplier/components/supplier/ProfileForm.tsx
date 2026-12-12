@@ -1,6 +1,7 @@
 "use client";
 
 import axios from "axios";
+import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -18,24 +19,37 @@ type ProfileFormProps = {
 
 export function ProfileForm({ initial }: ProfileFormProps) {
   const router = useRouter();
+  const { update } = useSession();
   const [form, setForm] = useState(initial);
   const [status, setStatus] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault();
     setStatus(null);
+    setErrorMessage(null);
 
     try {
-      await axios.patch("/api/supplier/profile", form);
+      const response = await axios.patch("/api/supplier/profile", form);
+      const savedProfile = response.data?.profile;
+      if (savedProfile) {
+        setForm(savedProfile);
+      }
+      // Refresh the NextAuth JWT session from Postgres so an updated email or
+      // contact name never leaves the browser holding a stale session email.
+      await update();
       setStatus("saved");
       router.refresh();
-    } catch {
+    } catch (error: any) {
+      const apiMessage = error?.response?.data?.message;
+      setErrorMessage(typeof apiMessage === "string" && apiMessage.trim() ? apiMessage : null);
       setStatus("error");
     }
   }
 
   function updateField(field: keyof typeof form, value: string) {
     setStatus(null);
+    setErrorMessage(null);
     setForm((prev) => ({ ...prev, [field]: value }));
   }
 
@@ -89,7 +103,11 @@ export function ProfileForm({ initial }: ProfileFormProps) {
       </form>
 
       {status === "saved" ? <p className="mt-3 text-sm font-semibold text-emerald-700">Profile saved successfully.</p> : null}
-      {status === "error" ? <p className="mt-3 text-sm font-semibold text-red-700">Unable to save profile right now.</p> : null}
+      {status === "error" ? (
+        <p className="mt-3 text-sm font-semibold text-red-700">
+          {errorMessage || "Unable to save profile right now."}
+        </p>
+      ) : null}
     </section>
   );
 }

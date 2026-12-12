@@ -3728,6 +3728,21 @@ export async function getSupplierProfileData(email: string) {
   };
 }
 
+export class SupplierProfileValidationError extends Error {
+  readonly statusCode: number;
+
+  constructor(message: string, statusCode = 400) {
+    super(message);
+    this.name = "SupplierProfileValidationError";
+    this.statusCode = statusCode;
+  }
+}
+
+function isSyntheticPlaceholderEmail(email: string): boolean {
+  const lower = email.trim().toLowerCase();
+  return lower.endsWith("@supplier.phone.buildohub.in") || lower.endsWith("@phone.buildohub.in");
+}
+
 export async function updateSupplierProfile(
   input: {
     companyName: string;
@@ -3742,6 +3757,11 @@ export async function updateSupplierProfile(
 ) {
   const { user, supplierProfile } = await ensureSupplierContext(callerEmail);
 
+  const normalizedInputEmail = input.email.trim().toLowerCase();
+  if (!normalizedInputEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedInputEmail)) {
+    throw new SupplierProfileValidationError("Please enter a valid email address.", 400);
+  }
+
   // Normalize phone numbers to E.164 format
   const normalizePhone = (phone: string | null | undefined): string | null => {
     if (!phone?.trim()) return null;
@@ -3753,26 +3773,137 @@ export async function updateSupplierProfile(
     }
   };
 
-  await prisma.user.update({
-    where: { id: user.id },
-    data: {
-      name: input.contactName.trim() || null,
-      email: input.email.trim() || null,
-      phone: normalizePhone(input.phone),
-      whatsappNumber: normalizePhone(input.whatsappNumber),
+  const nextPhone = normalizePhone(input.phone);
+  const nextWhatsapp = normalizePhone(input.whatsappNumber);
+  const targetWhatsappIdentity = nextWhatsapp || nextPhone;
+
+  const existingEmailOwner = await prisma.user.findFirst({
+    where: {
+      email: { equals: normalizedInputEmail, mode: "insensitive" },
+      id: { not: user.id },
     },
+    select: { id: true },
+  });
+  if (existingEmailOwner) {
+    throw new SupplierProfileValidationError("This email address is already in use by another account.", 409);
+  }
+
+  if (!isSyntheticPlaceholderEmail(normalizedInputEmail)) {
+    const existingEmailIdentity = await prisma.authIdentity.findUnique({
+      where: {
+        provider_providerIdentifier_role: {
+          provider: "EMAIL",
+          providerIdentifier: normalizedInputEmail,
+          role: "SUPPLIER",
+        },
+      },
+      select: { userId: true },
+    });
+    if (existingEmailIdentity && existingEmailIdentity.userId !== user.id) {
+      throw new SupplierProfileValidationError("This email address is already linked to another supplier account.", 409);
+    }
+  }
+
+  if (targetWhatsappIdentity) {
+    const existingWhatsappIdentity = await prisma.authIdentity.findUnique({
+      where: {
+        provider_providerIdentifier_role: {
+          provider: "WHATSAPP",
+          providerIdentifier: targetWhatsappIdentity,
+          role: "SUPPLIER",
+        },
+      },
+      select: { userId: true },
+    });
+    if (existingWhatsappIdentity && existingWhatsappIdentity.userId !== user.id) {
+      throw new SupplierProfileValidationError("This WhatsApp number is already linked to another supplier account.", 409);
+    }
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
+      where: { id: user.id },
+      data: {
+        name: input.contactName.trim() || null,
+        email: normalizedInputEmail,
+        phone: nextPhone,
+        whatsappNumber: nextWhatsapp,
+      },
+    });
+
+    await tx.supplierProfile.update({
+      where: { id: supplierProfile.id },
+      data: {
+        companyName: input.companyName.trim() || supplierProfile.companyName,
+        bisLicenceNo: input.bisLicenceNo.trim() || null,
+        region: input.region.trim() || null,
+      },
+    });
+
+    if (!isSyntheticPlaceholderEmail(normalizedInputEmail)) {
+      await tx.authIdentity.deleteMany({
+        where: {
+          userId: user.id,
+          provider: "EMAIL",
+          role: "SUPPLIER",
+          providerIdentifier: { not: normalizedInputEmail },
+        },
+      });
+      const currentEmailIdentity = await tx.authIdentity.findUnique({
+        where: {
+          provider_providerIdentifier_role: {
+            provider: "EMAIL",
+            providerIdentifier: normalizedInputEmail,
+            role: "SUPPLIER",
+          },
+        },
+        select: { id: true },
+      });
+      if (!currentEmailIdentity) {
+        await tx.authIdentity.create({
+          data: {
+            userId: user.id,
+            provider: "EMAIL",
+            providerIdentifier: normalizedInputEmail,
+            role: "SUPPLIER",
+          },
+        });
+      }
+    }
+
+    if (targetWhatsappIdentity) {
+      await tx.authIdentity.deleteMany({
+        where: {
+          userId: user.id,
+          provider: "WHATSAPP",
+          role: "SUPPLIER",
+          providerIdentifier: { not: targetWhatsappIdentity },
+        },
+      });
+      const currentWhatsappIdentity = await tx.authIdentity.findUnique({
+        where: {
+          provider_providerIdentifier_role: {
+            provider: "WHATSAPP",
+            providerIdentifier: targetWhatsappIdentity,
+            role: "SUPPLIER",
+          },
+        },
+        select: { id: true },
+      });
+      if (!currentWhatsappIdentity) {
+        await tx.authIdentity.create({
+          data: {
+            userId: user.id,
+            provider: "WHATSAPP",
+            providerIdentifier: targetWhatsappIdentity,
+            role: "SUPPLIER",
+          },
+        });
+      }
+    }
   });
 
-  await prisma.supplierProfile.update({
-    where: { id: supplierProfile.id },
-    data: {
-      companyName: input.companyName.trim() || supplierProfile.companyName,
-      bisLicenceNo: input.bisLicenceNo.trim() || null,
-      region: input.region.trim() || null,
-    },
-  });
-
-  return getSupplierProfileData(callerEmail);
+  return getSupplierProfileData(normalizedInputEmail);
 }
 
 const KYC_DOC_META: Array<{ type: KycDocType; label: string; required: boolean }> = [

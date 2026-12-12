@@ -46,13 +46,27 @@ export const authConfig: NextAuthConfig = {
       }
       return true;
     },
-    async jwt({ token, user }): Promise<JWT> {
+    async jwt({ token, user, trigger }): Promise<JWT> {
       if (user) {
         token.id = user.id;
         token.email = user.email;
         token.role = (user as any).role || "SUPPLIER";
         token.phone = (user as any).phone;
         token.name = user.name;
+      }
+      if (trigger === "update" && typeof token.id === "string" && token.id.trim()) {
+        const { prisma } = await import("@matsrc/db");
+        const dbUser = await prisma.user.findUnique({
+          where: { id: token.id },
+          select: { id: true, email: true, name: true, phone: true, role: true },
+        });
+        if (dbUser && dbUser.role === "SUPPLIER" && dbUser.email) {
+          token.id = dbUser.id;
+          token.email = dbUser.email;
+          token.name = dbUser.name;
+          token.phone = dbUser.phone;
+          token.role = dbUser.role;
+        }
       }
       return token;
     },

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, issueOtpLoginToken, resolveOrLinkIdentity, detectCrossIdentityConflict, resolveCrossRoleSafeEmail } from "@matsrc/db";
-import { verifySupplierOtpChallenge, normalizeSupplierPhone } from "@/lib/otp-service";
+import { verifySupplierOtpChallenge, normalizeSupplierPhone, checkSupplierOtpVerifyRateLimit } from "@/lib/otp-service";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +35,11 @@ export async function POST(req: NextRequest) {
     }
     if (!identifier) {
       return NextResponse.json({ message: "Invalid phone/email." }, { status: 400 });
+    }
+
+    const rateLimit = await checkSupplierOtpVerifyRateLimit(identifier);
+    if (!rateLimit.allowed) {
+      return NextResponse.json({ message: "Too many attempts. Please try again later." }, { status: 429 });
     }
 
     const verified = await verifySupplierOtpChallenge(identifier, otp);

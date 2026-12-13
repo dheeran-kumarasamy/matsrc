@@ -41,12 +41,16 @@ export type MarketReferencePrice = {
   source: "AGNI_PRICE_INTELLIGENCE";
 };
 
-function apiBaseUrl(): string {
-  // Same env convention as the rest of the app's server-to-server calls.
-  return (
-    process.env.BACKEND_API_URL ||
-    (process.env.NEXT_PUBLIC_API_URL ? `${process.env.NEXT_PUBLIC_API_URL}/api` : "http://localhost:4000/api")
-  );
+function apiBaseUrl(): string | null {
+  // Server-only BACKEND_API_URL (never NEXT_PUBLIC_API_URL).
+  const configured = process.env.BACKEND_API_URL?.trim();
+  if (configured) {
+    return configured.replace(/\/$/, "");
+  }
+  if (process.env.NODE_ENV === "production") {
+    return null;
+  }
+  return "http://localhost:4000/api";
 }
 
 /**
@@ -63,8 +67,11 @@ export async function getMarketReferencePrice(
 ): Promise<MarketReferencePrice | null> {
   if (!canonicalSkuCode || !districtCode) return null;
 
+  const base = apiBaseUrl();
+  if (!base) return null;
+
   try {
-    const url = new URL(`${apiBaseUrl()}/public/pricing/resolve`);
+    const url = new URL(`${base}/public/pricing/resolve`);
     url.searchParams.set("canonicalSkuCode", canonicalSkuCode);
     url.searchParams.set("districtCode", districtCode);
 

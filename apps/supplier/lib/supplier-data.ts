@@ -174,72 +174,11 @@ function isMissingPricingSchemaError(error: unknown) {
   );
 }
 
-let schemaEnsured = false;
-let schemaEnsuringPromise: Promise<void> | null = null;
-
-export async function ensurePricingSchema(): Promise<void> {
-  if (schemaEnsured) return;
-  if (schemaEnsuringPromise) return schemaEnsuringPromise;
-
-  schemaEnsuringPromise = (async () => {
-    try {
-      await prisma.$executeRawUnsafe('ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "maxServiceableQty" INTEGER;');
-      await prisma.$executeRawUnsafe(
-        'UPDATE "Product" SET "maxServiceableQty" = COALESCE("maxServiceableQty", "stock") WHERE "maxServiceableQty" IS NULL;'
-      );
-      await prisma.$executeRawUnsafe('ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "isOrderable" BOOLEAN NOT NULL DEFAULT true;');
-      await prisma.$executeRawUnsafe('ALTER TABLE "Category" ADD COLUMN IF NOT EXISTS "isOrderable" BOOLEAN NOT NULL DEFAULT true;');
-      await prisma.$executeRawUnsafe(
-        'CREATE TABLE IF NOT EXISTS "PricingTier" ("id" TEXT PRIMARY KEY, "productId" TEXT NOT NULL, "minQty" INTEGER NOT NULL, "maxQty" INTEGER NOT NULL, "tierPrice" DECIMAL(12,2) NOT NULL, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP);'
-      );
-      await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "PricingTier_productId_idx" ON "PricingTier"("productId");');
-      await prisma.$executeRawUnsafe(
-        'CREATE UNIQUE INDEX IF NOT EXISTS "PricingTier_productId_minQty_maxQty_key" ON "PricingTier"("productId", "minQty", "maxQty");'
-      );
-      await prisma.$executeRawUnsafe(
-        `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'PricingTier_productId_fkey') THEN ALTER TABLE "PricingTier" ADD CONSTRAINT "PricingTier_productId_fkey" FOREIGN KEY ("productId") REFERENCES "Product"("id") ON DELETE CASCADE ON UPDATE CASCADE; END IF; END $$;`
-      );
-      await prisma.$executeRawUnsafe(`
-        CREATE TABLE IF NOT EXISTS "OrderSplittingConfig" (
-          "id" TEXT NOT NULL DEFAULT 'global',
-          "allowMultiSupplierSplitting" BOOLEAN NOT NULL DEFAULT false,
-          "splitOnlyAcrossCategories" BOOLEAN NOT NULL DEFAULT true,
-          "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          "updatedBy" TEXT,
-          CONSTRAINT "OrderSplittingConfig_pkey" PRIMARY KEY ("id")
-        );
-      `);
-      await prisma.$executeRawUnsafe(`
-        INSERT INTO "OrderSplittingConfig" ("id", "allowMultiSupplierSplitting", "splitOnlyAcrossCategories", "updatedAt")
-        VALUES ('global', false, true, CURRENT_TIMESTAMP)
-        ON CONFLICT ("id") DO NOTHING;
-      `);
-      await prisma.$executeRawUnsafe(`
-        ALTER TABLE "SupplierQuote"
-          ADD COLUMN IF NOT EXISTS "freightCharges" DECIMAL(12, 2),
-          ADD COLUMN IF NOT EXISTS "loadingCharges" DECIMAL(12, 2),
-          ADD COLUMN IF NOT EXISTS "unloadingCharges" DECIMAL(12, 2),
-          ADD COLUMN IF NOT EXISTS "otherCharges" DECIMAL(12, 2),
-          ADD COLUMN IF NOT EXISTS "dispatchDate" TIMESTAMP(3);
-      `);
-      await prisma.$executeRawUnsafe(`
-        ALTER TABLE "Order"
-          ADD COLUMN IF NOT EXISTS "freightCharges" DECIMAL(12, 2) NOT NULL DEFAULT 0,
-          ADD COLUMN IF NOT EXISTS "loadingCharges" DECIMAL(12, 2) NOT NULL DEFAULT 0,
-          ADD COLUMN IF NOT EXISTS "unloadingCharges" DECIMAL(12, 2) NOT NULL DEFAULT 0,
-          ADD COLUMN IF NOT EXISTS "otherCharges" DECIMAL(12, 2) NOT NULL DEFAULT 0,
-          ADD COLUMN IF NOT EXISTS "dispatchDate" TIMESTAMP(3);
-      `);
-      schemaEnsured = true;
-    } catch (err) {
-      console.warn("ensurePricingSchema self-healing warning:", err);
-    } finally {
-      schemaEnsuringPromise = null;
-    }
-  })();
-
-  return schemaEnsuringPromise;
-}
+/**
+ * Schema changes are managed strictly via Prisma migrations (`packages/db/prisma/migrations`).
+ * Runtime requests never execute DDL.
+ */
+export async function ensurePricingSchema(): Promise<void> {}
 
 async function sleep(ms: number) {
   await new Promise((resolve) => setTimeout(resolve, ms));

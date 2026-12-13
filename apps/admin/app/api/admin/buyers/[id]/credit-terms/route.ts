@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
+import { getBackendApiUrl } from "@/lib/admin-proxy";
 import { getAdminServerHeaders } from "@/lib/service-auth";
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
 
 async function requireAdmin() {
   const session = await auth();
@@ -21,7 +20,7 @@ export async function PATCH(request: Request, { params }: { params: { id: string
 
   const body = await request.json().catch(() => ({}));
 
-  const response = await fetch(`${API_BASE_URL}/admin/buyers/${params.id}/credit-terms`, {
+  const response = await fetch(`${getBackendApiUrl()}/admin/buyers/${params.id}/credit-terms`, {
     method: "PATCH",
     headers: {
       ...getAdminServerHeaders(user),

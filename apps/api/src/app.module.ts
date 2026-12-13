@@ -1,5 +1,7 @@
 import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
+import { ThrottlerModule } from "@nestjs/throttler";
+import { RedisThrottlerStorage } from "./common/redis-throttler.storage";
 import { PrismaModule } from "./prisma/prisma.module";
 import { AuthModule } from "./auth/auth.module";
 import { RoleGuard } from "./auth/role.guard";
@@ -53,6 +55,10 @@ import { AdminNotificationEngineModule } from "./notification-engine/admin/admin
 
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    ThrottlerModule.forRoot({
+      throttlers: [{ name: "default", ttl: 60_000, limit: 60 }],
+      storage: new RedisThrottlerStorage(),
+    }),
     PrismaModule,
     AuthModule,
     SupplierModule,

@@ -6,33 +6,33 @@ describe("checkVerifyRateLimit", () => {
     resetVerifyRateLimits();
   });
 
-  it("allows calls up to the max and then blocks further attempts (brute-force guard)", () => {
+  it("allows calls up to the max and then blocks further attempts (brute-force guard)", async () => {
     const userId = "user-1";
     const now = Date.now();
     for (let i = 0; i < MAX_VERIFY_CALLS_PER_WINDOW; i++) {
-      const result = checkVerifyRateLimit(userId, "EMAIL", now);
+      const result = await checkVerifyRateLimit(userId, "EMAIL", now);
       expect(result.allowed).toBe(true);
     }
-    const blocked = checkVerifyRateLimit(userId, "EMAIL", now);
+    const blocked = await checkVerifyRateLimit(userId, "EMAIL", now);
     expect(blocked.allowed).toBe(false);
     expect(blocked.retryAfterMs).toBeGreaterThan(0);
   });
 
-  it("tracks separate counters per channel for the same user", () => {
+  it("tracks separate counters per channel for the same user", async () => {
     const userId = "user-2";
     const now = Date.now();
     for (let i = 0; i < MAX_VERIFY_CALLS_PER_WINDOW; i++) {
-      checkVerifyRateLimit(userId, "EMAIL", now);
+      await checkVerifyRateLimit(userId, "EMAIL", now);
     }
     // PHONE channel is unaffected by EMAIL's exhausted bucket.
-    expect(checkVerifyRateLimit(userId, "PHONE", now).allowed).toBe(true);
+    expect((await checkVerifyRateLimit(userId, "PHONE", now)).allowed).toBe(true);
   });
 
-  it("tracks separate counters per user", () => {
+  it("tracks separate counters per user", async () => {
     const now = Date.now();
     for (let i = 0; i < MAX_VERIFY_CALLS_PER_WINDOW; i++) {
-      checkVerifyRateLimit("user-a", "EMAIL", now);
+      await checkVerifyRateLimit("user-a", "EMAIL", now);
     }
-    expect(checkVerifyRateLimit("user-b", "EMAIL", now).allowed).toBe(true);
+    expect((await checkVerifyRateLimit("user-b", "EMAIL", now)).allowed).toBe(true);
   });
 });

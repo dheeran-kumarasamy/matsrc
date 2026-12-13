@@ -33,7 +33,7 @@ export async function POST(request: Request) {
 
     // Brute-force guard on top of the per-row attempts counter — bounds how
     // often this endpoint can be hit at all for a given user+channel.
-    const rateLimit = checkVerifyRateLimit(user.id, channel);
+    const rateLimit = await checkVerifyRateLimit(user.id, channel);
     if (!rateLimit.allowed) {
       return NextResponse.json(
         { message: "Too many attempts. Please try again shortly.", code: "RATE_LIMITED", retryAfterMs: rateLimit.retryAfterMs },

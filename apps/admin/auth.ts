@@ -1,12 +1,27 @@
 import NextAuth, { NextAuthConfig } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { prisma } from "@matsrc/db";
+import { consumeSlidingWindowRateLimit } from "@matsrc/db/redis-rate-limit";
 import { adminAuthEdgeConfig } from "@/auth.config";
+import { refreshAdminJwtToken, type AdminJwtToken } from "@/lib/admin-jwt";
 import { allMenus, DEFAULT_ADMIN_MENUS } from "@/lib/rbac-shared";
 import { verifyPassword } from "@/lib/password";
 
 export const authConfig: NextAuthConfig = {
   ...adminAuthEdgeConfig,
+  callbacks: {
+    ...adminAuthEdgeConfig.callbacks,
+    async jwt({ token, user, trigger }) {
+      return (await refreshAdminJwtToken(
+        { prisma: prisma as any },
+        {
+          token: token as AdminJwtToken,
+          user: user as any,
+          trigger,
+        }
+      )) as any;
+    },
+  },
   providers: [
     Credentials({
       credentials: {
@@ -17,6 +32,15 @@ export const authConfig: NextAuthConfig = {
         const email = String(credentials?.email || "").trim().toLowerCase();
         const password = String(credentials?.password || "");
         if (!email || !password) return null;
+
+        const rateLimit = await consumeSlidingWindowRateLimit({
+          key: `admin:login:${email}`,
+          limit: 10,
+          windowMs: 15 * 60_000,
+        });
+        if (!rateLimit.allowed) {
+          return null;
+        }
 
         const user = await prisma.user.findUnique({
           where: { email },

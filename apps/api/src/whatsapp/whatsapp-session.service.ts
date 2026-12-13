@@ -1,4 +1,5 @@
 import { Injectable, Optional } from "@nestjs/common";
+import { consumeSlidingWindowRateLimit, runWithDistributedIdempotency } from "@matsrc/db/redis-rate-limit";
 import { PrismaService } from "src/prisma/prisma.service";
 import {
   MAX_INVALID_RETRIES,
@@ -21,8 +22,6 @@ import {
 @Injectable()
 export class WhatsAppSessionService {
   private readonly sessions = new Map<string, WhatsAppSession>();
-  private readonly idempotencyCache = new Map<string, { result: unknown; expiresAt: number }>();
-  private readonly rateLimitBuckets = new Map<string, number[]>();
 
   private static readonly IDEMPOTENCY_TTL_MS = 5 * 60 * 1000;
   private static readonly RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -172,50 +171,28 @@ export class WhatsAppSessionService {
   }
 
   // ─────────────────────────────────────────────
-  // Idempotency (survive duplicate webhook deliveries)
+  // Idempotency (survive duplicate webhook deliveries across serverless instances)
   // ─────────────────────────────────────────────
 
   async withIdempotency<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    this.sweepIdempotencyCache();
-    const cached = this.idempotencyCache.get(key);
-    if (cached) {
-      return cached.result as T;
-    }
-
-    const result = await fn();
-    this.idempotencyCache.set(key, {
-      result,
-      expiresAt: Date.now() + WhatsAppSessionService.IDEMPOTENCY_TTL_MS,
-    });
-    return result;
-  }
-
-  private sweepIdempotencyCache(): void {
-    const now = Date.now();
-    for (const [key, entry] of this.idempotencyCache) {
-      if (entry.expiresAt < now) {
-        this.idempotencyCache.delete(key);
-      }
-    }
-  }
-
-  // ─────────────────────────────────────────────
-  // Rate limiting
-  // ─────────────────────────────────────────────
-
-  isRateLimited(phone: string): boolean {
-    const now = Date.now();
-    const bucket = (this.rateLimitBuckets.get(phone) ?? []).filter(
-      (timestamp) => now - timestamp < WhatsAppSessionService.RATE_LIMIT_WINDOW_MS
+    return runWithDistributedIdempotency(
+      `wa:idemp:${key}`,
+      WhatsAppSessionService.IDEMPOTENCY_TTL_MS,
+      fn
     );
+  }
 
-    if (bucket.length >= WhatsAppSessionService.RATE_LIMIT_MAX_ACTIONS) {
-      this.rateLimitBuckets.set(phone, bucket);
-      return true;
-    }
+  // ─────────────────────────────────────────────
+  // Distributed Rate Limiting (Upstash Redis + memory fallback)
+  // ─────────────────────────────────────────────
 
-    bucket.push(now);
-    this.rateLimitBuckets.set(phone, bucket);
-    return false;
+  async isRateLimited(phone: string): Promise<boolean> {
+    const clean = this.cleanPhone(phone);
+    const result = await consumeSlidingWindowRateLimit({
+      key: `wa:action:${clean}`,
+      limit: WhatsAppSessionService.RATE_LIMIT_MAX_ACTIONS,
+      windowMs: WhatsAppSessionService.RATE_LIMIT_WINDOW_MS,
+    });
+    return !result.allowed;
   }
 }

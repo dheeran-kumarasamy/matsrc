@@ -3,6 +3,16 @@
   "version": "0.0.1",
   "private": true,
   "main": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./redis-rate-limit": "./lib/redis-rate-limit.ts",
+    "./lib/pricing-dedupe-hash": "./lib/pricing-dedupe-hash.js",
+    "./lib/pricing-fingerprint": "./lib/pricing-fingerprint.js",
+    "./lib/db-safety": "./lib/db-safety.js",
+    "./lib/db-safety-preflight": "./lib/db-safety-preflight.js",
+    "./lib/*": "./lib/*.ts",
+    "./package.json": "./package.json"
+  },
   "scripts": {
     "db:generate": "prisma generate",
     "db:migrate": "node scripts/prisma-safe.js migrate-dev",
@@ -25,8 +35,9 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^0.9.3",
     "@prisma/client": "^5.15.0",
-    "@neondatabase/serverless": "^0.9.3"
+    "ioredis": "^5.10.1"
   },
   "devDependencies": {
     "prisma": "^5.15.0",

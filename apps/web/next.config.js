@@ -68,6 +68,23 @@ const nextConfig = {
     domains: ["matsrc-docs.s3.ap-south-1.amazonaws.com"],
   },
   async headers() {
+    const isDev = process.env.NODE_ENV === "development";
+    const isPreview = process.env.VERCEL_ENV === "preview";
+    const csp = [
+      "default-src 'self'",
+      "base-uri 'self'",
+      "object-src 'none'",
+      "frame-ancestors 'none'",
+      `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}${isPreview ? " https://vercel.live" : ""}`,
+      `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com${isPreview ? " https://vercel.live" : ""}`,
+      `font-src 'self' data: https://fonts.gstatic.com${isPreview ? " https://vercel.live https://assets.vercel.com" : ""}`,
+      `img-src 'self' data: blob: https://matsrc-docs.s3.ap-south-1.amazonaws.com https://*.googleusercontent.com${isPreview ? " https://vercel.live https://vercel.com" : ""}`,
+      `connect-src 'self' https://matsrc-docs.s3.ap-south-1.amazonaws.com https://accounts.google.com${isPreview ? " https://vercel.live wss://ws-us3.pusher.com" : ""}`,
+      `frame-src 'self' https://www.google.com${isPreview ? " https://vercel.live" : ""}`,
+      "form-action 'self' https://accounts.google.com https://*.icicipg.com https://*.razorpay.com",
+      ...(isDev ? [] : ["upgrade-insecure-requests"]),
+    ].join("; ");
+
     return [
       {
         source: "/sw.js",
@@ -81,6 +98,9 @@ const nextConfig = {
           { key: "X-Frame-Options", value: "DENY" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(self), interest-cohort=()" },
+          { key: "Content-Security-Policy", value: csp },
         ],
       },
     ];

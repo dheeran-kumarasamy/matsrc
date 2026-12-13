@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Header, Param, Post } from "@nestjs/common";
+import { Body, Controller, Get, Header, Param, Post, UseGuards } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
+import { ApiThrottlerGuard } from "../common/redis-throttler.storage";
 import { RecordInterestEventDto } from "./dto/record-interest-event.dto";
 import { PublicInsightsService } from "./public-insights.service";
 
@@ -7,6 +9,8 @@ import { PublicInsightsService } from "./public-insights.service";
 // route regressed to stale/cached rendering. Do not remove these headers.
 const NO_STORE_CACHE_CONTROL = "no-store, no-cache, must-revalidate, proxy-revalidate";
 
+@UseGuards(ApiThrottlerGuard)
+@Throttle({ default: { limit: 60, ttl: 60_000 } })
 @Controller("public")
 export class PublicInsightsController {
   constructor(private readonly publicInsightsService: PublicInsightsService) {}

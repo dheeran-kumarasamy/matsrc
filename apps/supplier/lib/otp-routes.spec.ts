@@ -84,6 +84,7 @@ const deliverSupplierOtpViaWhatsApp = vi.fn();
 const deliverSupplierOtpViaEmail = vi.fn();
 const normalizeSupplierPhone = vi.fn((phone: string) => (phone === "9000000000" ? "+919000000000" : null));
 const checkSupplierOtpSendRateLimit = vi.fn((..._args: unknown[]) => ({ allowed: true, remaining: 10, retryAfterMs: 0 }));
+const checkSupplierOtpVerifyRateLimit = vi.fn((..._args: unknown[]) => ({ allowed: true, remaining: 10, retryAfterMs: 0 }));
 
 vi.mock("@/lib/otp-service", () => ({
   issueSupplierOtpChallenge: (...args: unknown[]) => issueSupplierOtpChallenge(...args),
@@ -92,6 +93,7 @@ vi.mock("@/lib/otp-service", () => ({
   deliverSupplierOtpViaEmail: (...args: unknown[]) => deliverSupplierOtpViaEmail(...args),
   normalizeSupplierPhone: (...args: unknown[]) => normalizeSupplierPhone(...(args as [string])),
   checkSupplierOtpSendRateLimit: (...args: unknown[]) => checkSupplierOtpSendRateLimit(...args),
+  checkSupplierOtpVerifyRateLimit: (...args: unknown[]) => checkSupplierOtpVerifyRateLimit(...args),
 }));
 
 function makeRequest(body: unknown): any {
@@ -104,6 +106,7 @@ beforeEach(() => {
   process.env.AUTH_SECRET = "supplier-test-auth-secret-value";
   normalizeSupplierPhone.mockImplementation((phone: string) => (phone === "9000000000" ? "+919000000000" : null));
   checkSupplierOtpSendRateLimit.mockReturnValue({ allowed: true, remaining: 10, retryAfterMs: 0 });
+  checkSupplierOtpVerifyRateLimit.mockReturnValue({ allowed: true, remaining: 10, retryAfterMs: 0 });
 });
 
 describe("POST /api/auth/send-otp (Supplier)", () => {

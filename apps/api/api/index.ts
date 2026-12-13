@@ -5,6 +5,8 @@ import type { Request, Response } from 'express';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const express = require('express');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const helmet = require('helmet');
 
 // Import from the compiled `dist/` output (produced by `nest build` / swc during the
 // Vercel build step), NOT from `../src/app.module`. Vercel's serverless function
@@ -30,6 +32,7 @@ function initNest(): Promise<void> {
       rawBody: true,
     }).then(async (app) => {
       app.setGlobalPrefix('api');
+      app.use(helmet());
       app.enableCors(createCorsOptions());
       app.useGlobalPipes(
         new ValidationPipe({

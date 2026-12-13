@@ -65,7 +65,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
         return NextResponse.json({ error: "No registered email on file for this account" }, { status: 400 });
       }
 
-      const verifyRateLimit = checkOtpVerifyRateLimit(`${user.id}:${po.id}`, OtpPurpose.PO_APPROVAL_OTP);
+      const verifyRateLimit = await checkOtpVerifyRateLimit(`${user.id}:${po.id}`, OtpPurpose.PO_APPROVAL_OTP);
       if (!verifyRateLimit.allowed) {
         return NextResponse.json({ error: "Too many attempts. Please try again later." }, { status: 429 });
       }

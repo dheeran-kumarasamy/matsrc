@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
     // checkSupplierOtpSendRateLimit() in lib/otp-service.ts.
     const forwardedFor = req.headers.get("x-forwarded-for");
     const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : null;
-    const ipLimit = checkSupplierOtpSendRateLimit(ip);
+    const ipLimit = await checkSupplierOtpSendRateLimit(ip);
     if (!ipLimit.allowed) {
       return NextResponse.json({ message: "Too many OTP requests. Please try again later." }, { status: 429 });
     }

@@ -8,50 +8,47 @@ import {
   recordOtpDeliveryAttempt,
   notifyLoginOtpWhatsApp,
 } from "@matsrc/db";
+import { consumeSlidingWindowRateLimit } from "@matsrc/db/redis-rate-limit";
 import { parsePhoneNumber } from "libphonenumber-js";
 import { sendOtpEmail } from "./otp-email-sender";
 
-// Pre-live-review correction (parity gap identified against
-// apps/web/lib/otp-service/rate-limit.ts's checkOtpSendRateLimit): the
-// durable, per-scope MAX_SENDS_PER_WINDOW/SEND_WINDOW_MS protection inside
-// issueOtpChallenge() (packages/db/lib/otp-challenge.ts) was already
-// identical between Buyer and Supplier, but Buyer's send-otp route ALSO
-// applies a supplementary, best-effort in-memory per-IP throttle before
-// ever calling issueOtpChallenge() — Supplier's route did not. This is the
-// SAME verbatim limiter (not a new rate-limiting mechanism), duplicated
-// here rather than imported, since apps/web/lib/contact-verification/rate-limit.ts
-// is Buyer-app-local code apps/supplier cannot import across the Next.js
-// app boundary — mirrors the existing project convention of per-app
-// in-memory limiters (each app's own instance, best-effort, not a shared
-// guarantee — same documented limitation as the original).
-const sendBuckets = new Map<string, number[]>();
-const MAX_TRACKED_SEND_KEYS = 5000;
 const MAX_SEND_CALLS_PER_IP_WINDOW = 20;
 const SEND_IP_WINDOW_MS = 15 * 60_000;
+const MAX_VERIFY_CALLS_PER_WINDOW = 10;
+const VERIFY_WINDOW_MS = 5 * 60_000;
 
 export type OtpRateLimitResult = { allowed: boolean; remaining: number; retryAfterMs: number };
 
-/** Best-effort, per-IP send-rate throttle — supplementary to the durable, per-scope limit in issueSupplierOtpChallenge(). */
-export function checkSupplierOtpSendRateLimit(ip: string | null, now = Date.now()): OtpRateLimitResult {
+/** Distributed per-IP send-rate throttle backed by Upstash Redis via `@matsrc/db`. */
+export async function checkSupplierOtpSendRateLimit(
+  ip: string | null,
+  now = Date.now()
+): Promise<OtpRateLimitResult> {
   if (!ip) {
     return { allowed: true, remaining: MAX_SEND_CALLS_PER_IP_WINDOW, retryAfterMs: 0 };
   }
 
-  if (sendBuckets.size > MAX_TRACKED_SEND_KEYS) {
-    sendBuckets.clear();
-  }
+  const { allowed, remaining, retryAfterMs } = await consumeSlidingWindowRateLimit({
+    key: `supplier:otp:send-ip:${ip}`,
+    limit: MAX_SEND_CALLS_PER_IP_WINDOW,
+    windowMs: SEND_IP_WINDOW_MS,
+    now,
+  });
+  return { allowed, remaining, retryAfterMs };
+}
 
-  const windowStart = now - SEND_IP_WINDOW_MS;
-  const recent = (sendBuckets.get(ip) ?? []).filter((t) => t > windowStart);
-
-  if (recent.length >= MAX_SEND_CALLS_PER_IP_WINDOW) {
-    sendBuckets.set(ip, recent);
-    return { allowed: false, remaining: 0, retryAfterMs: Math.max(0, Math.min(...recent) + SEND_IP_WINDOW_MS - now) };
-  }
-
-  recent.push(now);
-  sendBuckets.set(ip, recent);
-  return { allowed: true, remaining: MAX_SEND_CALLS_PER_IP_WINDOW - recent.length, retryAfterMs: 0 };
+/** Distributed verify-attempt throttle per supplier identifier backed by Upstash Redis. */
+export async function checkSupplierOtpVerifyRateLimit(
+  identifier: string,
+  now = Date.now()
+): Promise<OtpRateLimitResult> {
+  const { allowed, remaining, retryAfterMs } = await consumeSlidingWindowRateLimit({
+    key: `supplier:otp:verify:${identifier}`,
+    limit: MAX_VERIFY_CALLS_PER_WINDOW,
+    windowMs: VERIFY_WINDOW_MS,
+    now,
+  });
+  return { allowed, remaining, retryAfterMs };
 }
 
 // apps/supplier's thin OTP service wrapper — NEW Supplier login OTP

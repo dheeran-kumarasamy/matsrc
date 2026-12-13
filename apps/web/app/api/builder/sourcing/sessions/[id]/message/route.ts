@@ -60,7 +60,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
     }
     const message = rawMessage.slice(0, MAX_MESSAGE_LENGTH);
 
-    const limit = checkRateLimit(user.id);
+    const limit = await checkRateLimit(user.id);
     if (!limit.allowed) {
       return NextResponse.json(
         {

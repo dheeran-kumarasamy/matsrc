@@ -1,7 +1,7 @@
 import { buildServiceAuthHeaders, type ServiceUserIdentity } from "@matsrc/db";
 
 export function getBackendApiUrl(): string {
-  const configured = process.env.BACKEND_API_URL || process.env.NEXT_PUBLIC_API_URL;
+  const configured = process.env.BACKEND_API_URL;
   if (configured) {
     return configured.replace(/\/$/, "");
   }

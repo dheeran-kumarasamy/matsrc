@@ -130,7 +130,7 @@ export class EnquiryDecisionFlow {
       }
     }
 
-    if (this.sessionService.isRateLimited(session.phone)) {
+    if (await this.sessionService.isRateLimited(session.phone)) {
       return { kind: "text", text: "You're actioning enquiries quickly — please wait a moment and try again." };
     }
 
@@ -195,7 +195,7 @@ export class EnquiryDecisionFlow {
   }
 
   private async finalizeRejection(session: WhatsAppSession, reason: string): Promise<BotMessage> {
-    if (this.sessionService.isRateLimited(session.phone)) {
+    if (await this.sessionService.isRateLimited(session.phone)) {
       return { kind: "text", text: "You're actioning enquiries quickly — please wait a moment and try again." };
     }
 

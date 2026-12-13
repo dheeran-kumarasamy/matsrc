@@ -1,4 +1,6 @@
-import { Controller, Get, Header, NotFoundException, Query } from "@nestjs/common";
+import { Controller, Get, Header, NotFoundException, Query, UseGuards } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
+import { ApiThrottlerGuard } from "../common/redis-throttler.storage";
 import { PrismaService } from "src/prisma/prisma.service";
 import { PricingResolutionService } from "./pricing-resolution.service";
 
@@ -22,6 +24,8 @@ const NO_STORE_CACHE_CONTROL = "no-store, no-cache, must-revalidate, proxy-reval
  *     treated as not publicly visible and omitted, never fabricated as
  *     "visible by default".
  */
+@UseGuards(ApiThrottlerGuard)
+@Throttle({ default: { limit: 60, ttl: 60_000 } })
 @Controller("public/pricing")
 export class PublicPricingController {
   constructor(private readonly prisma: PrismaService, private readonly resolution: PricingResolutionService) {}

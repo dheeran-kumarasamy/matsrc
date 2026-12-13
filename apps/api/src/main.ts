@@ -1,5 +1,6 @@
 import { ValidationPipe } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
+import helmet from "helmet";
 import { AppModule } from "./app.module";
 import { createCorsOptions } from "./common/cors";
 
@@ -12,6 +13,7 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule, { rawBody: true });
 
   app.setGlobalPrefix("api");
+  app.use(helmet());
   app.enableCors(createCorsOptions());
   app.useGlobalPipes(
     new ValidationPipe({

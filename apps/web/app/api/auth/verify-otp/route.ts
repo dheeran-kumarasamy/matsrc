@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ message: "Invalid phone/email." }, { status: 400 });
     }
 
-    const rateLimit = checkOtpVerifyRateLimit(identifier, OtpPurpose.LOGIN_OTP);
+    const rateLimit = await checkOtpVerifyRateLimit(identifier, OtpPurpose.LOGIN_OTP);
     if (!rateLimit.allowed) {
       return NextResponse.json({ message: "Too many attempts. Please try again later." }, { status: 429 });
     }

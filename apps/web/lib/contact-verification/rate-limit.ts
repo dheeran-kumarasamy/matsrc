@@ -1,4 +1,4 @@
-import { consumeSlidingWindowRateLimit, resetMemoryRateLimitStore } from "@matsrc/db/redis-rate-limit";
+import { consumeSlidingWindowRateLimit, resetMemoryRateLimitStore } from "@matsrc/db/lib/redis-rate-limit";
 
 // Distributed rate limiting (Upstash Redis via `@matsrc/db`, with bounded
 // in-memory fallback for local dev/tests) for OTP verification ATTEMPTS on the

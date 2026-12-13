@@ -1,6 +1,6 @@
 import { ExecutionContext } from "@nestjs/common";
 import { beforeEach, describe, expect, it } from "vitest";
-import { resetMemoryRateLimitStore } from "@matsrc/db/redis-rate-limit";
+import { resetMemoryRateLimitStore } from "@matsrc/db/lib/redis-rate-limit";
 import { ApiThrottlerGuard, RedisThrottlerStorage } from "./redis-throttler.storage";
 
 describe("RedisThrottlerStorage & ApiThrottlerGuard", () => {

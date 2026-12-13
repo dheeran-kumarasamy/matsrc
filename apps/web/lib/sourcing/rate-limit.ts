@@ -1,4 +1,4 @@
-import { consumeSlidingWindowRateLimit, resetMemoryRateLimitStore } from "@matsrc/db/redis-rate-limit";
+import { consumeSlidingWindowRateLimit, resetMemoryRateLimitStore } from "@matsrc/db/lib/redis-rate-limit";
 
 // Distributed per-user rate limiting (Upstash Redis via `@matsrc/db` with
 // bounded memory fallback for local dev/tests) for the sourcing endpoint (§20).

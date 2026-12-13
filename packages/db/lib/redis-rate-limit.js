@@ -1,35 +1,19 @@
-import type Redis from "ioredis";
-import { randomUUID } from "crypto";
+"use strict";
 
-export type RateLimitCheckResult = {
-  allowed: boolean;
-  remaining: number;
-  retryAfterMs: number;
-  backend: "redis" | "memory";
-};
-
-export type FixedWindowResult = {
-  totalHits: number;
-  timeToExpireMs: number;
-  backend: "redis" | "memory";
-};
-
-type MemoryBucket = { timestamps: number[] };
-type MemoryFixedBucket = { totalHits: number; expiresAt: number };
-type MemoryIdempEntry = { value: unknown; expiresAt: number };
+const { randomUUID } = require("crypto");
 
 const MAX_MEMORY_KEYS = 5000;
-const memorySlidingBuckets = new Map<string, MemoryBucket>();
-const memoryFixedBuckets = new Map<string, MemoryFixedBucket>();
-const memoryIdempotency = new Map<string, MemoryIdempEntry>();
+const memorySlidingBuckets = new Map();
+const memoryFixedBuckets = new Map();
+const memoryIdempotency = new Map();
 
-let cachedRedisClient: Redis | null | undefined;
-let cachedRedisUrl: string | undefined;
+let cachedRedisClient;
+let cachedRedisUrl;
 let warnedMissingRedisInProd = false;
 
-function isPlaceholderRedisValue(val: string | undefined): boolean {
+function isPlaceholderRedisValue(val) {
   if (!val) return true;
-  const trimmed = val.trim();
+  const trimmed = String(val).trim();
   if (!trimmed) return true;
   if (trimmed.includes("xxx.upstash.io") || trimmed.includes("default:xxx@") || trimmed === "xxx") {
     return true;
@@ -37,34 +21,34 @@ function isPlaceholderRedisValue(val: string | undefined): boolean {
   return false;
 }
 
-function getUpstashRestConfig(env: NodeJS.ProcessEnv = process.env): { url: string; token: string } | null {
-  const url = env.UPSTASH_REDIS_REST_URL?.trim();
-  const token = env.UPSTASH_REDIS_REST_TOKEN?.trim();
+function getUpstashRestConfig(env = process.env) {
+  const url = env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_URL.trim();
+  const token = env.UPSTASH_REDIS_REST_TOKEN && env.UPSTASH_REDIS_REST_TOKEN.trim();
   if (isPlaceholderRedisValue(url) || isPlaceholderRedisValue(token)) {
     return null;
   }
   try {
-    const parsed = new URL(url!);
+    const parsed = new URL(url);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
-    return { url: url!.replace(/\/$/, ""), token: token! };
+    return { url: url.replace(/\/$/, ""), token };
   } catch {
     return null;
   }
 }
 
-function getRedisUrl(env: NodeJS.ProcessEnv = process.env): string | null {
-  const raw = env.REDIS_URL?.trim();
+function getRedisUrl(env = process.env) {
+  const raw = env.REDIS_URL && env.REDIS_URL.trim();
   if (isPlaceholderRedisValue(raw)) return null;
   try {
-    const parsed = new URL(raw!);
+    const parsed = new URL(raw);
     if (parsed.protocol !== "redis:" && parsed.protocol !== "rediss:") return null;
-    return raw!;
+    return raw;
   } catch {
     return null;
   }
 }
 
-async function getIoRedisClient(env: NodeJS.ProcessEnv = process.env): Promise<Redis | null> {
+async function getIoRedisClient(env = process.env) {
   const url = getRedisUrl(env);
   if (!url) return null;
 
@@ -79,9 +63,8 @@ async function getIoRedisClient(env: NodeJS.ProcessEnv = process.env): Promise<R
 
   const parsed = new URL(url);
   const needsTls = parsed.protocol === "rediss:" || parsed.hostname.endsWith(".upstash.io");
-  type RedisConstructor = new (url: string, options?: Record<string, unknown>) => Redis;
-  const mod = (await import("ioredis")) as unknown as { default?: RedisConstructor };
-  const RedisCtor = (typeof mod.default === "function" ? mod.default : mod) as unknown as RedisConstructor;
+  const mod = require("ioredis");
+  const RedisCtor = typeof mod.default === "function" ? mod.default : mod;
   const client = new RedisCtor(url, {
     maxRetriesPerRequest: 1,
     connectTimeout: 2000,
@@ -98,7 +81,7 @@ async function getIoRedisClient(env: NodeJS.ProcessEnv = process.env): Promise<R
   return client;
 }
 
-function maybeWarnIfNoRedis(env: NodeJS.ProcessEnv = process.env): void {
+function maybeWarnIfNoRedis(env = process.env) {
   const isProd = env.VERCEL_ENV === "production" || (env.NODE_ENV === "production" && env.VERCEL_ENV !== "preview");
   if (isProd && !warnedMissingRedisInProd) {
     warnedMissingRedisInProd = true;
@@ -106,10 +89,7 @@ function maybeWarnIfNoRedis(env: NodeJS.ProcessEnv = process.env): void {
   }
 }
 
-async function runUpstashRestPipeline(
-  rest: { url: string; token: string },
-  commands: Array<Array<string | number>>
-): Promise<Array<{ result?: unknown; error?: string }>> {
+async function runUpstashRestPipeline(rest, commands) {
   const response = await fetch(`${rest.url}/pipeline`, {
     method: "POST",
     headers: {
@@ -122,20 +102,14 @@ async function runUpstashRestPipeline(
   if (!response.ok) {
     throw new Error(`Upstash REST error: ${response.status}`);
   }
-  return (await response.json()) as Array<{ result?: unknown; error?: string }>;
+  return await response.json();
 }
 
 /**
  * Distributed sliding-window rate limit backed by Upstash Redis (`UPSTASH_REDIS_REST_URL`+`TOKEN`
  * or `REDIS_URL`), with bounded per-instance memory fallback for local dev/tests.
  */
-export async function consumeSlidingWindowRateLimit(params: {
-  key: string;
-  limit: number;
-  windowMs: number;
-  now?: number;
-  env?: NodeJS.ProcessEnv;
-}): Promise<RateLimitCheckResult> {
+async function consumeSlidingWindowRateLimit(params) {
   const now = params.now ?? Date.now();
   const env = params.env ?? process.env;
   const windowStart = now - params.windowMs;
@@ -152,10 +126,10 @@ export async function consumeSlidingWindowRateLimit(params: {
         ["ZCARD", redisKey],
         ["ZRANGE", redisKey, 0, 0, "WITHSCORES"],
       ]);
-      const count = Number(results[3]?.result ?? 0);
+      const count = Number(results[3] && results[3].result !== undefined ? results[3].result : 0);
       if (count > params.limit) {
         await runUpstashRestPipeline(rest, [["ZREM", redisKey, member]]).catch(() => {});
-        const range = Array.isArray(results[4]?.result) ? (results[4].result as string[]) : [];
+        const range = Array.isArray(results[4] && results[4].result) ? results[4].result : [];
         const oldestScore = Number(range[1] ?? now);
         return {
           allowed: false,
@@ -186,10 +160,10 @@ export async function consumeSlidingWindowRateLimit(params: {
       pipeline.zrange(redisKey, 0, 0, "WITHSCORES");
       const results = await pipeline.exec();
       if (results) {
-        const count = Number(results[3]?.[1] ?? 0);
+        const count = Number(results[3] && results[3][1] !== undefined ? results[3][1] : 0);
         if (count > params.limit) {
           redis.zrem(redisKey, member).catch(() => {});
-          const range = Array.isArray(results[4]?.[1]) ? (results[4][1] as string[]) : [];
+          const range = Array.isArray(results[4] && results[4][1]) ? results[4][1] : [];
           const oldestScore = Number(range[1] ?? now);
           return {
             allowed: false,
@@ -242,11 +216,7 @@ export async function consumeSlidingWindowRateLimit(params: {
 /**
  * Distributed fixed-window counter backed by Upstash Redis (for `@nestjs/throttler` storage).
  */
-export async function incrementFixedWindowCounter(
-  key: string,
-  ttlMs: number,
-  env: NodeJS.ProcessEnv = process.env
-): Promise<FixedWindowResult> {
+async function incrementFixedWindowCounter(key, ttlMs, env = process.env) {
   const now = Date.now();
   const safeTtlMs = Math.max(1000, ttlMs);
   const redisKey = `rl:fw:${key}`;
@@ -258,8 +228,8 @@ export async function incrementFixedWindowCounter(
         ["INCR", redisKey],
         ["PTTL", redisKey],
       ]);
-      const totalHits = Number(results[0]?.result ?? 1);
-      let pttl = Number(results[1]?.result ?? -1);
+      const totalHits = Number(results[0] && results[0].result !== undefined ? results[0].result : 1);
+      let pttl = Number(results[1] && results[1].result !== undefined ? results[1].result : -1);
       if (totalHits === 1 || pttl < 0) {
         await runUpstashRestPipeline(rest, [["PEXPIRE", redisKey, safeTtlMs]]).catch(() => {});
         pttl = safeTtlMs;
@@ -307,12 +277,7 @@ export async function incrementFixedWindowCounter(
  * Runs an idempotent operation backed by Upstash Redis when configured (falling back
  * to bounded local memory when Redis is unavailable).
  */
-export async function runWithDistributedIdempotency<T>(
-  key: string,
-  ttlMs: number,
-  fn: () => Promise<T>,
-  env: NodeJS.ProcessEnv = process.env
-): Promise<T> {
+async function runWithDistributedIdempotency(key, ttlMs, fn, env = process.env) {
   const redisKey = `idemp:${key}`;
   const safeTtlMs = Math.max(1000, ttlMs);
 
@@ -320,9 +285,9 @@ export async function runWithDistributedIdempotency<T>(
   if (rest) {
     try {
       const getRes = await runUpstashRestPipeline(rest, [["GET", redisKey]]);
-      const raw = getRes[0]?.result;
+      const raw = getRes[0] && getRes[0].result;
       if (typeof raw === "string") {
-        return JSON.parse(raw) as T;
+        return JSON.parse(raw);
       }
       const value = await fn();
       await runUpstashRestPipeline(rest, [
@@ -339,7 +304,7 @@ export async function runWithDistributedIdempotency<T>(
     try {
       const cached = await redis.get(redisKey);
       if (cached !== null) {
-        return JSON.parse(cached) as T;
+        return JSON.parse(cached);
       }
       const value = await fn();
       await redis.set(redisKey, JSON.stringify(value === undefined ? null : value), "PX", safeTtlMs).catch(() => {});
@@ -355,7 +320,7 @@ export async function runWithDistributedIdempotency<T>(
   }
   const existing = memoryIdempotency.get(redisKey);
   if (existing) {
-    return existing.value as T;
+    return existing.value;
   }
 
   const value = await fn();
@@ -363,9 +328,16 @@ export async function runWithDistributedIdempotency<T>(
   return value;
 }
 
-export function resetMemoryRateLimitStore(): void {
+function resetMemoryRateLimitStore() {
   memorySlidingBuckets.clear();
   memoryFixedBuckets.clear();
   memoryIdempotency.clear();
 }
+
+module.exports = {
+  consumeSlidingWindowRateLimit,
+  incrementFixedWindowCounter,
+  runWithDistributedIdempotency,
+  resetMemoryRateLimitStore,
+};
 

@@ -1,7 +1,7 @@
 import NextAuth, { NextAuthConfig } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { prisma } from "@matsrc/db";
-import { consumeSlidingWindowRateLimit } from "@matsrc/db/redis-rate-limit";
+import { consumeSlidingWindowRateLimit } from "@matsrc/db/lib/redis-rate-limit";
 import { adminAuthEdgeConfig } from "@/auth.config";
 import { refreshAdminJwtToken, type AdminJwtToken } from "@/lib/admin-jwt";
 import { allMenus, DEFAULT_ADMIN_MENUS } from "@/lib/rbac-shared";

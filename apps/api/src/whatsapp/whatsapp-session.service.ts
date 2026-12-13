@@ -1,5 +1,5 @@
 import { Injectable, Optional } from "@nestjs/common";
-import { consumeSlidingWindowRateLimit, runWithDistributedIdempotency } from "@matsrc/db/redis-rate-limit";
+import { consumeSlidingWindowRateLimit, runWithDistributedIdempotency } from "@matsrc/db/lib/redis-rate-limit";
 import { PrismaService } from "src/prisma/prisma.service";
 import {
   MAX_INVALID_RETRIES,

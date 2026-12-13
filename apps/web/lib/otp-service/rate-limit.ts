@@ -1,4 +1,4 @@
-import { consumeSlidingWindowRateLimit } from "@matsrc/db/redis-rate-limit";
+import { consumeSlidingWindowRateLimit } from "@matsrc/db/lib/redis-rate-limit";
 import { checkVerifyRateLimit, type RateLimitResult } from "@/lib/contact-verification/rate-limit";
 
 const MAX_SEND_CALLS_PER_IP_WINDOW = 20;

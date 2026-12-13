@@ -8,7 +8,7 @@ import {
   recordOtpDeliveryAttempt,
   notifyLoginOtpWhatsApp,
 } from "@matsrc/db";
-import { consumeSlidingWindowRateLimit } from "@matsrc/db/redis-rate-limit";
+import { consumeSlidingWindowRateLimit } from "@matsrc/db/lib/redis-rate-limit";
 import { parsePhoneNumber } from "libphonenumber-js";
 import { sendOtpEmail } from "./otp-email-sender";
 

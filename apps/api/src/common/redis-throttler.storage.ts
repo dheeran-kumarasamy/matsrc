@@ -1,7 +1,7 @@
 import { ExecutionContext, Injectable } from "@nestjs/common";
 import { ThrottlerGuard, ThrottlerStorage } from "@nestjs/throttler";
 import type { ThrottlerStorageRecord } from "@nestjs/throttler/dist/throttler-storage-record.interface";
-import { incrementFixedWindowCounter } from "@matsrc/db/redis-rate-limit";
+import { incrementFixedWindowCounter } from "@matsrc/db/lib/redis-rate-limit";
 
 /**
  * Distributed `@nestjs/throttler` storage backed by Upstash Redis (`REDIS_URL` or

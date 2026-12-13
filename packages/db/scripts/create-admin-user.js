@@ -85,10 +85,36 @@ async function main() {
     return;
   }
 
-  const email = (process.argv[2] || "superadmin@test.com").trim().toLowerCase();
-  const password = process.argv[3] || "test1234";
+  const rawEmail = process.argv[2];
+  const rawPassword = process.argv[3];
+  const allowWeakDev = process.argv.includes("--allow-dev-password") && !databaseIsProduction && environment !== "production";
+
+  if (!rawEmail || !rawPassword) {
+    console.error(
+      "\nUsage: pnpm --filter @matsrc/db exec node scripts/create-admin-user.js <email> <password>\n" +
+        "  Both <email> and <password> are required (minimum 14 characters).\n"
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  const email = rawEmail.trim().toLowerCase();
+  const password = rawPassword;
+
+  if (!email.includes("@")) {
+    console.error("\nInvalid email address.\n");
+    process.exitCode = 1;
+    return;
+  }
+
+  if (!allowWeakDev && password.length < 14) {
+    console.error("\nAdmin password must be at least 14 characters long.\n");
+    process.exitCode = 1;
+    return;
+  }
 
   const passwordHash = await hashPassword(password);
+  const now = new Date();
 
   const user = await prisma.user.upsert({
     where: { email },
@@ -98,7 +124,7 @@ async function main() {
       role: "SUPER_ADMIN",
       kycStatus: "APPROVED",
       adminCredential: {
-        create: { passwordHash },
+        create: { passwordHash, passwordRotatedAt: now, mustRotatePassword: false },
       },
     },
     update: {
@@ -110,12 +136,11 @@ async function main() {
   // let us nest-upsert on update, so handle the update-path credential separately).
   await prisma.adminCredential.upsert({
     where: { userId: user.id },
-    create: { userId: user.id, passwordHash },
-    update: { passwordHash },
+    create: { userId: user.id, passwordHash, passwordRotatedAt: now, mustRotatePassword: false },
+    update: { passwordHash, passwordRotatedAt: now, mustRotatePassword: false },
   });
 
   console.log(`✅ Admin user ready: ${email} (id=${user.id}, role=SUPER_ADMIN)`);
-  console.log(`   Password: ${password}`);
 }
 
 main()

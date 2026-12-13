@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Put, UseGuards } from "@nestjs/co
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
+import { RequireStepUp } from "src/auth/step-up.decorator";
 import { CurrentUser } from "src/auth/current-user.decorator";
 import { MarkupService } from "./markup.service";
 import { UpsertMarkupSettingDto } from "./dto/upsert-markup-setting.dto";
@@ -30,6 +31,7 @@ export class MarkupController {
   }
 
   @Put("global")
+  @RequireStepUp(300)
   upsertGlobal(@Body() dto: UpsertMarkupSettingDto, @CurrentUser() user: any) {
     return this.markupService.upsertGlobal(dto.percentage, dto.isEnabled, user?.userId ?? "system");
   }
@@ -40,6 +42,7 @@ export class MarkupController {
   }
 
   @Put("category/:categoryId")
+  @RequireStepUp(300)
   upsertCategoryOverride(
     @Param("categoryId") categoryId: string,
     @Body() dto: UpsertMarkupSettingDto,
@@ -49,6 +52,7 @@ export class MarkupController {
   }
 
   @Delete("category/:categoryId")
+  @RequireStepUp(300)
   deleteCategoryOverride(@Param("categoryId") categoryId: string, @CurrentUser() user: any) {
     return this.markupService.deleteCategoryOverride(categoryId, user?.userId ?? "system");
   }
@@ -59,6 +63,7 @@ export class MarkupController {
   }
 
   @Put("product/:productId")
+  @RequireStepUp(300)
   upsertProductOverride(
     @Param("productId") productId: string,
     @Body() dto: UpsertMarkupSettingDto,
@@ -68,6 +73,7 @@ export class MarkupController {
   }
 
   @Delete("product/:productId")
+  @RequireStepUp(300)
   deleteProductOverride(@Param("productId") productId: string, @CurrentUser() user: any) {
     return this.markupService.deleteProductOverride(productId, user?.userId ?? "system");
   }

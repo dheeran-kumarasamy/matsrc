@@ -4,6 +4,7 @@ import { formatSupplierRatesCsv, formatZipDownloadDateTag } from "@matsrc/db";
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
+import { RequireStepUp } from "src/auth/step-up.decorator";
 import { AdminReportsService } from "./admin-reports.service";
 import { renderSupplierRatesReportPdf } from "./supplier-rates-report-pdf.util";
 
@@ -38,6 +39,7 @@ export class AdminReportsController {
   }
 
   @Get("supplier-rates/export")
+  @RequireStepUp(300)
   async exportSupplierRates(
     @Res() res: Response,
     @Query("format") format = "csv",

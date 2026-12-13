@@ -4,6 +4,7 @@ import { CurrentUser } from "src/auth/current-user.decorator";
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
+import { RequireStepUp } from "src/auth/step-up.decorator";
 import { BuyersService } from "./buyers.service";
 import { UpdateBuyerCreditTermsDto } from "./dto/update-buyer-credit-terms.dto";
 import { CreateBuyerBehaviorReviewDto } from "./dto/create-buyer-behavior-review.dto";
@@ -25,6 +26,7 @@ export class BuyersController {
   }
 
   @Patch(":id/credit-terms")
+  @RequireStepUp(300)
   async updateCreditTerms(@Param("id") id: string, @Body() dto: UpdateBuyerCreditTermsDto) {
     return this.buyersService.updateCreditTerms(id, dto.paymentDueDays);
   }

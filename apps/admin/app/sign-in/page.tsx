@@ -35,14 +35,40 @@ export default function SignInPage() {
     router.refresh();
   }
 
+  const googleSsoEnabled = process.env.NEXT_PUBLIC_ADMIN_GOOGLE_SSO === "true";
+
+  async function handleGoogleSignIn() {
+    setLoading(true);
+    setError("");
+    await signIn("google", { callbackUrl });
+  }
+
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-md items-center px-4">
       <div className="panel w-full p-6">
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">Buildohub.in</p>
         <h1 className="mt-2 text-2xl font-extrabold text-slate-950">Admin Sign In</h1>
-        <p className="mt-1 text-sm text-slate-600">Use your admin email and password.</p>
+        <p className="mt-1 text-sm text-slate-600">Use your corporate admin credentials.</p>
 
-        <form className="mt-6 space-y-4" onSubmit={handleSubmit}>
+        {googleSsoEnabled && (
+          <div className="mt-5">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void handleGoogleSignIn()}
+              className="w-full rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-900 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Sign in with Google Workspace (@buildohub.in)
+            </button>
+            <div className="my-4 flex items-center gap-2 text-xs text-slate-400">
+              <div className="h-px flex-1 bg-slate-200" />
+              <span>or</span>
+              <div className="h-px flex-1 bg-slate-200" />
+            </div>
+          </div>
+        )}
+
+        <form className={googleSsoEnabled ? "space-y-4" : "mt-6 space-y-4"} onSubmit={handleSubmit}>
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-600">Email</label>
             <input

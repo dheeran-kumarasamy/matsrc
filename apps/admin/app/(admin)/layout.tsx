@@ -44,9 +44,28 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           </div>
           <div className="flex items-center gap-3">
             <GlobalSearch />
+            <a
+              href="/mfa/setup"
+              className={`rounded-lg border px-3 py-1.5 text-xs font-bold ${
+                access.mfaEnrolled
+                  ? "border-slate-200 text-slate-700 hover:bg-slate-50"
+                  : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+              }`}
+            >
+              {access.mfaEnrolled ? "Security / MFA" : "Enroll MFA"}
+            </a>
             <PendingActionsButton totalCount={summary.pendingActionsCount} items={summary.pendingActions} />
           </div>
         </header>
+        {!access.mfaEnrolled && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950">
+            MFA is not yet enrolled on your account.{" "}
+            <a href="/mfa/setup" className="underline">
+              Set up Passkey or TOTP Authenticator now
+            </a>{" "}
+            before mandatory MFA enforcement begins.
+          </div>
+        )}
         {children}
       </main>
     </div>

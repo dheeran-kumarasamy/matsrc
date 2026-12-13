@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Post, Query, UseGuards } from "@nestjs/co
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
+import { RequireStepUp } from "src/auth/step-up.decorator";
 import { CurrentUser } from "src/auth/current-user.decorator";
 import { AggregationService } from "src/aggregation/aggregation.service";
 import { AggregationPoolStatus } from "@matsrc/db";
@@ -29,6 +30,7 @@ export class AdminAggregationController {
   }
 
   @Post("pools/:id/override-close")
+  @RequireStepUp(300)
   overrideClose(
     @CurrentUser() user: any,
     @Param("id") id: string,

@@ -3,17 +3,25 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { allMenus, DEFAULT_ADMIN_MENUS, type AdminMenu } from "@/lib/rbac";
 import { revokeAllAdminSessions } from "@/lib/admin-session";
+import { verifyNextStepUpAccess } from "@/lib/step-up";
 
 export async function PATCH(
   request: NextRequest,
   { params }: { params: { userId: string } }
 ) {
   const session = await auth();
-  if (!session?.user?.email) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
+  const stepUp = await verifyNextStepUpAccess(session?.user as any, {
+    requireSuperAdmin: true,
+    prisma: prisma as any,
+  });
+  if (!stepUp.ok) {
+    return NextResponse.json(
+      { message: stepUp.body.message, code: stepUp.body.code },
+      { status: stepUp.status }
+    );
   }
 
-  const actor = await prisma.user.findUnique({ where: { email: session.user.email } });
+  const actor = await prisma.user.findUnique({ where: { email: stepUp.user.email! } });
   if (!actor || actor.role !== "SUPER_ADMIN") {
     return NextResponse.json({ message: "Only super admin can assign permissions" }, { status: 403 });
   }

@@ -70,6 +70,10 @@ function handleMissingSessionTable(error: unknown, env: NodeJS.ProcessEnv = proc
 export type AdminSessionRecord = {
   id: string;
   userId: string;
+  ipHash?: string | null;
+  userAgentHash?: string | null;
+  mfaVerifiedAt?: Date | null;
+  lastStepUpAt?: Date | null;
   lastActivityAt: Date;
   idleExpiresAt: Date;
   expiresAt: Date;
@@ -80,10 +84,53 @@ export type AdminSessionPrisma = {
   adminSession?: {
     create: (args: any) => Promise<AdminSessionRecord>;
     findUnique: (args: any) => Promise<AdminSessionRecord | null>;
+    findFirst?: (args: any) => Promise<{ id: string } | null>;
+    count?: (args: any) => Promise<number>;
     update: (args: any) => Promise<AdminSessionRecord>;
     updateMany: (args: any) => Promise<{ count: number }>;
   };
 };
+
+function toNullableDate(value: number | Date | null | undefined): Date | null {
+  if (value instanceof Date) return value;
+  if (typeof value === "number" && Number.isFinite(value)) return new Date(value);
+  return null;
+}
+
+export async function isUnseenAdminDevice(
+  prisma: AdminSessionPrisma,
+  params: {
+    userId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+    env?: NodeJS.ProcessEnv;
+  }
+): Promise<boolean> {
+  if (!prisma.adminSession?.count || !prisma.adminSession?.findFirst) return false;
+  const env = params.env ?? process.env;
+  const ipHash = hashSessionContextValue(params.ip, env);
+  const userAgentHash = hashSessionContextValue(params.userAgent, env);
+  if (!ipHash && !userAgentHash) return false;
+
+  try {
+    const priorCount = await prisma.adminSession.count({
+      where: { userId: params.userId },
+    });
+    if (priorCount === 0) return false;
+
+    const match = await prisma.adminSession.findFirst({
+      where: {
+        userId: params.userId,
+        ...(ipHash ? { ipHash } : {}),
+        ...(userAgentHash ? { userAgentHash } : {}),
+      },
+      select: { id: true },
+    });
+    return !match;
+  } catch {
+    return false;
+  }
+}
 
 export async function createAdminSessionRecord(
   prisma: AdminSessionPrisma,
@@ -92,6 +139,8 @@ export async function createAdminSessionRecord(
     ip?: string | null;
     userAgent?: string | null;
     rotatedFromId?: string | null;
+    mfaVerifiedAt?: number | Date | null;
+    lastStepUpAt?: number | Date | null;
     now?: number;
     env?: NodeJS.ProcessEnv;
   }
@@ -113,6 +162,8 @@ export async function createAdminSessionRecord(
         userId: params.userId,
         ipHash: hashSessionContextValue(params.ip, env),
         userAgentHash: hashSessionContextValue(params.userAgent, env),
+        mfaVerifiedAt: toNullableDate(params.mfaVerifiedAt),
+        lastStepUpAt: toNullableDate(params.lastStepUpAt),
         lastActivityAt: new Date(now),
         idleExpiresAt: new Date(idleExpiresAt),
         expiresAt: new Date(absExpiresAt),
@@ -133,20 +184,41 @@ export async function validateAndTouchAdminSession(
   sessionId: string | null | undefined,
   now = Date.now(),
   env: NodeJS.ProcessEnv = process.env
-): Promise<{ valid: true; idleExpiresAt: number; absExpiresAt: number } | { valid: false; reason: string }> {
+): Promise<
+  | {
+      valid: true;
+      idleExpiresAt: number;
+      absExpiresAt: number;
+      mfaVerifiedAt: number | null;
+      lastStepUpAt: number | null;
+    }
+  | { valid: false; reason: string }
+> {
   if (!sessionId) {
     if (env.ADMIN_REVOCABLE_SESSIONS === "true") {
       return { valid: false, reason: "Missing server session ID" };
     }
     const idleMs = getAdminIdleTimeoutMs(env);
     const absMs = getAdminAbsoluteTimeoutMs(env);
-    return { valid: true, idleExpiresAt: now + idleMs, absExpiresAt: now + absMs };
+    return {
+      valid: true,
+      idleExpiresAt: now + idleMs,
+      absExpiresAt: now + absMs,
+      mfaVerifiedAt: null,
+      lastStepUpAt: null,
+    };
   }
 
   if (!prisma.adminSession) {
     return env.ADMIN_REVOCABLE_SESSIONS === "true"
       ? { valid: false, reason: "AdminSession delegate missing" }
-      : { valid: true, idleExpiresAt: now + getAdminIdleTimeoutMs(env), absExpiresAt: now + getAdminAbsoluteTimeoutMs(env) };
+      : {
+          valid: true,
+          idleExpiresAt: now + getAdminIdleTimeoutMs(env),
+          absExpiresAt: now + getAdminAbsoluteTimeoutMs(env),
+          mfaVerifiedAt: null,
+          lastStepUpAt: null,
+        };
   }
 
   let record: AdminSessionRecord | null = null;
@@ -156,6 +228,8 @@ export async function validateAndTouchAdminSession(
       select: {
         id: true,
         userId: true,
+        mfaVerifiedAt: true,
+        lastStepUpAt: true,
         lastActivityAt: true,
         idleExpiresAt: true,
         expiresAt: true,
@@ -168,6 +242,8 @@ export async function validateAndTouchAdminSession(
         valid: true,
         idleExpiresAt: now + getAdminIdleTimeoutMs(env),
         absExpiresAt: now + getAdminAbsoluteTimeoutMs(env),
+        mfaVerifiedAt: null,
+        lastStepUpAt: null,
       };
     }
     throw error;
@@ -206,6 +282,8 @@ export async function validateAndTouchAdminSession(
     valid: true,
     idleExpiresAt: nextIdleExpiresAt,
     absExpiresAt,
+    mfaVerifiedAt: record.mfaVerifiedAt ? record.mfaVerifiedAt.getTime() : null,
+    lastStepUpAt: record.lastStepUpAt ? record.lastStepUpAt.getTime() : null,
   };
 }
 
@@ -217,20 +295,38 @@ export async function rotateAdminSession(
     reason: string;
     ip?: string | null;
     userAgent?: string | null;
+    mfaVerifiedAt?: number | Date | null;
+    lastStepUpAt?: number | Date | null;
     now?: number;
     env?: NodeJS.ProcessEnv;
   }
 ): Promise<{ sessionId: string | null; idleExpiresAt: number; absExpiresAt: number }> {
   const now = params.now ?? Date.now();
   const env = params.env ?? process.env;
+  let inheritedMfaAt: Date | null | undefined = toNullableDate(params.mfaVerifiedAt);
+  let inheritedStepUpAt: Date | null | undefined = toNullableDate(params.lastStepUpAt);
+
   if (params.oldSessionId && prisma.adminSession) {
+    if (params.mfaVerifiedAt === undefined || params.lastStepUpAt === undefined) {
+      const prev = await prisma.adminSession
+        .findUnique({
+          where: { id: params.oldSessionId },
+          select: { mfaVerifiedAt: true, lastStepUpAt: true },
+        })
+        .catch(() => null);
+      if (params.mfaVerifiedAt === undefined) inheritedMfaAt = prev?.mfaVerifiedAt ?? null;
+      if (params.lastStepUpAt === undefined) inheritedStepUpAt = prev?.lastStepUpAt ?? null;
+    }
     await revokeAdminSessionById(prisma, params.oldSessionId, params.reason, now, env);
   }
+
   return createAdminSessionRecord(prisma, {
     userId: params.userId,
     ip: params.ip,
     userAgent: params.userAgent,
     rotatedFromId: params.oldSessionId ?? null,
+    mfaVerifiedAt: inheritedMfaAt,
+    lastStepUpAt: inheritedStepUpAt,
     now,
     env,
   });

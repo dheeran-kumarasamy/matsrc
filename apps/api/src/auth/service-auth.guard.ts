@@ -69,6 +69,12 @@ export class ServiceAuthGuard implements CanActivate {
         name: result.user.name,
         phone: result.user.phone,
         serviceName: result.user.serviceName,
+        ...(result.user.serviceName === "admin"
+          ? {
+              mfaVerifiedAt: result.user.mfaVerifiedAt ?? null,
+              stepUpVerifiedAt: result.user.stepUpVerifiedAt ?? null,
+            }
+          : {}),
       };
       request.__serviceAuthVerified = true;
     }

@@ -32,6 +32,11 @@ export async function getCurrentAdminAccess() {
     name?: string | null;
     role?: string;
     menus?: string[];
+    mfaEnrolled?: boolean;
+    mfaPending?: boolean;
+    mfaVerifiedAt?: number | null;
+    stepUpVerifiedAt?: number | null;
+    mustRotatePassword?: boolean;
   };
 
   if (user.role !== "ADMIN" && user.role !== "SUPER_ADMIN") {
@@ -46,6 +51,11 @@ export async function getCurrentAdminAccess() {
     name: user.name || null,
     role: user.role as string,
     menus: menus.length > 0 ? menus : DEFAULT_ADMIN_MENUS,
+    mfaEnrolled: Boolean(user.mfaEnrolled),
+    mfaPending: Boolean(user.mfaPending),
+    mfaVerifiedAt: user.mfaVerifiedAt ?? null,
+    stepUpVerifiedAt: user.stepUpVerifiedAt ?? null,
+    mustRotatePassword: Boolean(user.mustRotatePassword),
   };
 }
 

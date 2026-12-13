@@ -13,6 +13,7 @@ import {
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
+import { RequireStepUp } from "src/auth/step-up.decorator";
 import { CurrentUser } from "src/auth/current-user.decorator";
 import { CatalogEntity, CatalogService } from "./catalog.service";
 import { CreateCatalogItemDto } from "./dto/create-catalog-item.dto";
@@ -88,6 +89,7 @@ export class CatalogController {
   }
 
   @Delete(":entity/:id")
+  @RequireStepUp(300)
   deactivate(@Param("entity") entity: string, @Param("id") id: string, @CurrentUser() user: any) {
     return this.catalogService.deactivate(assertEntity(entity), id, user?.userId ?? "system");
   }

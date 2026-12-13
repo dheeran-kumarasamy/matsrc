@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
+import { verifyNextStepUpAccess } from "@/lib/step-up";
 import {
   AdminOrderCancellationError,
   cancelOrderByAdmin,
@@ -9,30 +10,25 @@ import {
 
 export const dynamic = "force-dynamic";
 
-async function requireAdmin() {
-  const session = await auth();
-  const user = session?.user as { id?: string; email?: string | null; name?: string | null; role?: string } | undefined;
-  if (!user?.email || (user.role !== "ADMIN" && user.role !== "SUPER_ADMIN")) {
-    return null;
-  }
-  return user;
-}
-
 // POST /api/admin/orders/[orderId]/cancel
 //
 // Intentional admin-initiated order cancellation allowed at any active stage
 // (including after PO issuance, payment verification, or dispatch). Enforces
 // explicit multi-step confirmation server-side via cancelOrderByAdmin.
 export async function POST(request: Request, { params }: { params: { orderId: string } }) {
-  const user = await requireAdmin();
-  if (!user?.email) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const session = await auth();
+  const stepUp = await verifyNextStepUpAccess(session?.user as any, {
+    prisma: prisma as any,
+  });
+  if (!stepUp.ok) {
+    return NextResponse.json(stepUp.body, { status: stepUp.status });
   }
+  const user = stepUp.user;
 
   try {
     const body = await request.json().catch(() => ({}));
-    const adminUserId = user.id || user.email;
-    const adminLabel = user.name || user.email;
+    const adminUserId = user.id || user.email || "admin";
+    const adminLabel = user.name || user.email || "Admin";
 
     const result = await cancelOrderByAdmin(prisma, {
       orderId: params.orderId,

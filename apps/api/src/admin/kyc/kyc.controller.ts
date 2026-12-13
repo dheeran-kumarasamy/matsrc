@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Patch, UseGuards } from "@nestjs/common";
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
+import { RequireStepUp } from "src/auth/step-up.decorator";
 import { CurrentUser } from "src/auth/current-user.decorator";
 import { KycService } from "./kyc.service";
 import { ReviewKycDocumentDto } from "./dto/review-kyc-document.dto";
@@ -18,6 +19,7 @@ export class KycController {
   }
 
   @Patch(":documentId")
+  @RequireStepUp(300)
   review(
     @Param("documentId") documentId: string,
     @Body() dto: ReviewKycDocumentDto,

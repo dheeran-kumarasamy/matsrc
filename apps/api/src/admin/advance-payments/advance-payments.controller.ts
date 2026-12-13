@@ -3,6 +3,7 @@ import type { Response } from "express";
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
+import { RequireStepUp } from "src/auth/step-up.decorator";
 import { CurrentUser } from "src/auth/current-user.decorator";
 import { AdvancePaymentsService } from "./advance-payments.service";
 import { RejectAdvancePaymentDto } from "./dto/reject-advance-payment.dto";
@@ -71,6 +72,7 @@ export class AdvancePaymentsController {
   }
 
   @Patch(":id/approve")
+  @RequireStepUp(300)
   approve(@Param("id") id: string, @CurrentUser() user: any) {
     return this.advancePaymentsService.approve(id, user.userId);
   }

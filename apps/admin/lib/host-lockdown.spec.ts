@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildAdminCspHeaders, isAllowedAdminHost } from "./host-lockdown";
+import { buildAdminCspHeaders, getValidatedAdminOrigin, isAllowedAdminHost } from "./host-lockdown";
 
 test("apps/admin host lockdown", async (t) => {
   await t.test("allows admin.buildohub.in in production", () => {
@@ -69,6 +69,15 @@ test("apps/admin host lockdown", async (t) => {
     assert.equal(enforced.cspReportOnly, null);
     assert.match(enforced.csp, /'nonce-xyz789'/);
     assert.equal(enforced.csp.includes("'unsafe-inline'"), false);
+  });
+
+  await t.test("preserves validated custom admin host origin instead of NextAuth fallback URL", () => {
+    const origin = getValidatedAdminOrigin(
+      new Headers({ host: "admin.buildohub.in", "x-forwarded-proto": "https" }),
+      "https://matsrc-admin.vercel.app/orders",
+      { NODE_ENV: "production", VERCEL_ENV: "production" } as NodeJS.ProcessEnv
+    );
+    assert.equal(origin, "https://admin.buildohub.in");
   });
 });
 

@@ -3,6 +3,7 @@ import type { Response } from "express";
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
+import { RequireStepUp } from "src/auth/step-up.decorator";
 import { CurrentUser } from "src/auth/current-user.decorator";
 import { InvoicesService } from "./invoices.service";
 import { renderInvoicePdf } from "./invoice-pdf.util";
@@ -96,6 +97,7 @@ export class AdminInvoicesBulkController {
   }
 
   @Get("bulk-export")
+  @RequireStepUp(300)
   async downloadBulkExport(
     @Res() res: Response,
     @Query("buyerId") buyerId?: string,

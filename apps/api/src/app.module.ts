@@ -7,6 +7,7 @@ import { PrismaModule } from "./prisma/prisma.module";
 import { AuthModule } from "./auth/auth.module";
 import { ServiceAuthGuard } from "./auth/service-auth.guard";
 import { RoleGuard } from "./auth/role.guard";
+import { StepUpGuard } from "./auth/step-up.guard";
 import { ListingsModule } from "./supplier/listings/listings.module";
 import { OrdersModule } from "./supplier/orders/orders.module";
 import { RfqsModule } from "./supplier/rfqs/rfqs.module";
@@ -112,8 +113,10 @@ import { AdminNotificationEngineModule } from "./notification-engine/admin/admin
 
   providers: [
     RoleGuard,
+    StepUpGuard,
     { provide: APP_GUARD, useClass: ServiceAuthGuard },
     { provide: APP_GUARD, useClass: RoleGuard },
+    { provide: APP_GUARD, useClass: StepUpGuard },
   ],
 })
 export class AppModule {}

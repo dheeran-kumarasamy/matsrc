@@ -4,6 +4,7 @@ import {
   ADMIN_SESSION_IDLE_TIMEOUT_SECONDS,
   ADMIN_SESSION_MAX_AGE_SECONDS,
 } from "./admin-session-constants";
+import { getAdminMfaEnforcementMode } from "./mfa-constants";
 import { allMenus, DEFAULT_ADMIN_MENUS } from "./rbac-shared";
 
 export {
@@ -20,6 +21,12 @@ export type AdminJwtToken = {
   name?: string | null;
   menus?: string[];
   sessionId?: string | null;
+  mfaEnrolled?: boolean;
+  mfaPending?: boolean;
+  mfaVerifiedAt?: number | null;
+  stepUpVerifiedAt?: number | null;
+  mustRotatePassword?: boolean;
+  isBreakGlass?: boolean;
   idleExpiresAt?: number;
   absExpiresAt?: number;
   refreshedAt?: number;
@@ -30,7 +37,16 @@ export type AdminJwtSessionOps = {
   validateAndTouch: (
     sessionId: string | null | undefined,
     now: number
-  ) => Promise<{ valid: true; idleExpiresAt: number; absExpiresAt: number } | { valid: false; reason: string }>;
+  ) => Promise<
+    | {
+        valid: true;
+        idleExpiresAt: number;
+        absExpiresAt: number;
+        mfaVerifiedAt?: number | null;
+        lastStepUpAt?: number | null;
+      }
+    | { valid: false; reason: string }
+  >;
   rotate: (params: {
     oldSessionId?: string | null;
     userId: string;
@@ -42,21 +58,18 @@ export type AdminJwtSessionOps = {
 
 export type AdminJwtPrisma = {
   user: {
-    findUnique: (args: {
-      where: { id?: string; email?: string };
-      select: {
-        id: true;
-        email: true;
-        name: true;
-        role: true;
-        adminMenuPermissions: { select: { menu: true } };
-      };
-    }) => Promise<{
+    findUnique: (args: any) => Promise<{
       id: string;
       email: string | null;
       name: string | null;
       role: string;
       adminMenuPermissions: Array<{ menu: string }>;
+      adminCredential?: {
+        mustRotatePassword?: boolean;
+        mfaEnrolledAt?: Date | null;
+        totpEnabledAt?: Date | null;
+      } | null;
+      adminPasskeys?: Array<{ id: string }>;
     } | null>;
   };
 };
@@ -85,11 +98,19 @@ export async function refreshAdminJwtToken(
       absExpiresAt?: number;
     } | null;
     trigger?: string;
-    now?: number;
-  }
+  session?: {
+    mfaVerifiedAt?: number | null;
+    stepUpVerifiedAt?: number | null;
+    mfaPending?: boolean;
+    mfaEnrolled?: boolean;
+    mustRotatePassword?: boolean;
+    rotateSessionReason?: string;
+  };
+  now?: number;
+}
 ): Promise<AdminJwtToken | null> {
   const now = params.now ?? Date.now();
-  const { token, user, trigger } = params;
+  const { token, user, trigger, session } = params;
 
   if (user) {
     const absExpiresAt =
@@ -109,6 +130,12 @@ export async function refreshAdminJwtToken(
       name: user.name ?? null,
       menus: Array.isArray(user.menus) && user.menus.length > 0 ? user.menus : [...DEFAULT_ADMIN_MENUS],
       sessionId: user.sessionId ?? null,
+      mfaEnrolled: Boolean((user as any).mfaEnrolled),
+      mfaPending: Boolean((user as any).mfaPending),
+      mfaVerifiedAt: (user as any).mfaVerifiedAt ?? null,
+      stepUpVerifiedAt: (user as any).stepUpVerifiedAt ?? null,
+      mustRotatePassword: Boolean((user as any).mustRotatePassword),
+      isBreakGlass: Boolean((user as any).isBreakGlass),
       idleExpiresAt,
       absExpiresAt,
       refreshedAt: now,
@@ -132,6 +159,11 @@ export async function refreshAdminJwtToken(
       : now + ADMIN_SESSION_ABSOLUTE_TIMEOUT_SECONDS * 1000;
   let nextSessionId = token.sessionId ?? null;
 
+  let nextMfaVerifiedAt =
+    typeof token.mfaVerifiedAt === "number" ? token.mfaVerifiedAt : null;
+  let nextStepUpVerifiedAt =
+    typeof token.stepUpVerifiedAt === "number" ? token.stepUpVerifiedAt : null;
+
   if (deps.sessionOps) {
     const check = await deps.sessionOps.validateAndTouch(token.sessionId, now);
     if (!check.valid) {
@@ -139,13 +171,34 @@ export async function refreshAdminJwtToken(
     }
     nextIdleExpiresAt = check.idleExpiresAt;
     nextAbsExpiresAt = check.absExpiresAt;
+    if (typeof check.mfaVerifiedAt === "number") {
+      nextMfaVerifiedAt = check.mfaVerifiedAt;
+    }
+    if (typeof check.lastStepUpAt === "number") {
+      nextStepUpVerifiedAt = check.lastStepUpAt;
+    }
   }
+
+  if (trigger === "update" && session) {
+    if (session.mfaVerifiedAt !== undefined) nextMfaVerifiedAt = session.mfaVerifiedAt;
+    if (session.stepUpVerifiedAt !== undefined) nextStepUpVerifiedAt = session.stepUpVerifiedAt;
+  }
+
+  const nextMfaPending =
+    nextMfaVerifiedAt !== null
+      ? false
+      : trigger === "update" && session?.mfaPending !== undefined
+        ? session.mfaPending
+        : Boolean(token.mfaPending);
 
   const lastRefreshedAt = typeof token.refreshedAt === "number" ? token.refreshedAt : 0;
   const needsRefresh = trigger === "update" || now - lastRefreshedAt >= ADMIN_ROLE_REFRESH_INTERVAL_MS;
   if (!needsRefresh) {
     return {
       ...token,
+      mfaVerifiedAt: nextMfaVerifiedAt,
+      stepUpVerifiedAt: nextStepUpVerifiedAt,
+      mfaPending: nextMfaPending,
       idleExpiresAt: nextIdleExpiresAt,
       absExpiresAt: nextAbsExpiresAt,
     };
@@ -165,6 +218,10 @@ export async function refreshAdminJwtToken(
       name: true,
       role: true,
       adminMenuPermissions: { select: { menu: true } },
+      adminCredential: {
+        select: { mustRotatePassword: true, mfaEnrolledAt: true, totpEnabledAt: true },
+      },
+      adminPasskeys: { select: { id: true }, take: 1 },
     },
   });
 
@@ -185,17 +242,36 @@ export async function refreshAdminJwtToken(
     (typeof token.role === "string" && token.role !== dbUser.role) ||
     normalizeMenuSignature(token.menus) !== normalizeMenuSignature(resolvedMenus);
 
-  if (privilegeChanged && deps.sessionOps) {
+  const rotateReason =
+    privilegeChanged
+      ? "PRIVILEGE_CHANGED"
+      : trigger === "update" && session?.rotateSessionReason
+        ? session.rotateSessionReason
+        : null;
+
+  if (rotateReason && deps.sessionOps) {
     const rotated = await deps.sessionOps.rotate({
       oldSessionId: nextSessionId,
       userId: dbUser.id,
-      reason: "PRIVILEGE_CHANGED",
+      reason: rotateReason,
       now,
     });
     nextSessionId = rotated.sessionId;
     nextIdleExpiresAt = rotated.idleExpiresAt;
     nextAbsExpiresAt = rotated.absExpiresAt;
   }
+
+  const dbMfaEnrolled =
+    Boolean(dbUser.adminCredential?.mfaEnrolledAt || dbUser.adminCredential?.totpEnabledAt) ||
+    Boolean(dbUser.adminPasskeys && dbUser.adminPasskeys.length > 0) ||
+    Boolean(session?.mfaEnrolled);
+  const enforcement = getAdminMfaEnforcementMode();
+  const effectiveMfaPending =
+    nextMfaVerifiedAt !== null
+      ? false
+      : enforcement === "required" || (enforcement === "grace" && dbMfaEnrolled)
+        ? true
+        : nextMfaPending;
 
   return {
     ...token,
@@ -205,6 +281,14 @@ export async function refreshAdminJwtToken(
     role: dbUser.role,
     menus: resolvedMenus,
     sessionId: nextSessionId,
+    mfaEnrolled: dbMfaEnrolled,
+    mfaPending: effectiveMfaPending,
+    mfaVerifiedAt: nextMfaVerifiedAt,
+    stepUpVerifiedAt: nextStepUpVerifiedAt,
+    mustRotatePassword:
+      session?.mustRotatePassword !== undefined
+        ? session.mustRotatePassword
+        : Boolean(dbUser.adminCredential?.mustRotatePassword),
     idleExpiresAt: nextIdleExpiresAt,
     absExpiresAt: nextAbsExpiresAt,
     refreshedAt: now,

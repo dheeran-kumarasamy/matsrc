@@ -11,6 +11,8 @@ export interface ServiceUserIdentity {
   name?: string | null;
   role?: string | null;
   phone?: string | null;
+  mfaVerifiedAt?: number | null;
+  stepUpVerifiedAt?: number | null;
 }
 
 export interface VerifiedServiceUser {
@@ -21,6 +23,8 @@ export interface VerifiedServiceUser {
   phone?: string;
   serviceName: ServiceName;
   issuer: ServiceIssuer;
+  mfaVerifiedAt?: number | null;
+  stepUpVerifiedAt?: number | null;
 }
 
 export const SERVICE_AUDIENCE = "matsrc-api";
@@ -185,6 +189,12 @@ export function signServiceUserAssertion(
     name: user.name ?? undefined,
     phone: user.phone ?? undefined,
     role,
+    ...(service === "admin" && typeof user.mfaVerifiedAt === "number"
+      ? { mfaVerifiedAt: user.mfaVerifiedAt }
+      : {}),
+    ...(service === "admin" && typeof user.stepUpVerifiedAt === "number"
+      ? { stepUpVerifiedAt: user.stepUpVerifiedAt }
+      : {}),
     jti: randomUUID(),
     iss: def.issuer,
     aud: SERVICE_AUDIENCE,
@@ -409,6 +419,14 @@ export function verifyServiceRequestHeadersWithJti(
       phone: typeof parsedPayload.phone === "string" ? parsedPayload.phone : undefined,
       serviceName: verifiedService,
       issuer: def.issuer,
+      mfaVerifiedAt:
+        verifiedService === "admin" && typeof parsedPayload.mfaVerifiedAt === "number"
+          ? parsedPayload.mfaVerifiedAt
+          : null,
+      stepUpVerifiedAt:
+        verifiedService === "admin" && typeof parsedPayload.stepUpVerifiedAt === "number"
+          ? parsedPayload.stepUpVerifiedAt
+          : null,
     },
   };
 }

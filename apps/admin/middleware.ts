@@ -11,7 +11,7 @@ import {
   shouldUseSecureAdminCookies,
   verifyCsrfDoubleSubmit,
 } from "@/lib/csrf";
-import { buildAdminCspHeaders, isAllowedAdminHost } from "@/lib/host-lockdown";
+import { buildAdminCspHeaders, getValidatedAdminOrigin, isAllowedAdminHost } from "@/lib/host-lockdown";
 
 const { auth } = NextAuth(adminAuthEdgeConfig);
 
@@ -111,19 +111,31 @@ export default auth(async (req) => {
     }
   }
 
-  const user = req.auth?.user as { email?: string | null; role?: string | null } | undefined;
+  const user = req.auth?.user as
+    | {
+        email?: string | null;
+        role?: string | null;
+        mfaEnrolled?: boolean;
+        mfaPending?: boolean;
+        mustRotatePassword?: boolean;
+      }
+    | undefined;
   const decision = evaluateAdminRequest(pathname, user, req.method);
 
   if (decision.action === "json") {
     return applyAdminSecurityHeaders(
-      NextResponse.json({ error: decision.message }, { status: decision.status }),
+      NextResponse.json(
+        { error: decision.message, ...(decision.code ? { code: decision.code } : {}) },
+        { status: decision.status }
+      ),
       cspHeaders,
       csrfSetup
     );
   }
 
   if (decision.action === "redirect") {
-    const target = new URL(decision.pathname, req.url);
+    const origin = getValidatedAdminOrigin(req.headers, req.url);
+    const target = new URL(decision.pathname, origin);
     if (decision.callbackUrl) {
       target.searchParams.set("callbackUrl", decision.callbackUrl);
     }

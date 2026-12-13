@@ -96,6 +96,30 @@ export function isAllowedAdminHost(
   return true;
 }
 
+/**
+ * Resolves the external request origin from already-validated request headers so
+ * middleware redirects never fall back to a stale NEXTAUTH_URL / *.vercel.app host.
+ */
+export function getValidatedAdminOrigin(
+  headers: HeaderLike,
+  fallbackUrl: string,
+  env: NodeJS.ProcessEnv = process.env
+): string {
+  const rawHost = (readHeader(headers, "x-forwarded-host") || readHeader(headers, "host") || "")
+    .split(",")[0]
+    .trim();
+  const normalized = normalizeAdminHostname(rawHost);
+
+  if (rawHost && normalized && isAllowedAdminHost(headers, env)) {
+    const rawProto = (readHeader(headers, "x-forwarded-proto") || "").split(",")[0].trim().toLowerCase();
+    const isLocal = normalized === "localhost" || normalized === "127.0.0.1" || normalized === "[::1]";
+    const proto = rawProto === "http" && isLocal ? "http" : "https";
+    return `${proto}://${rawHost}`;
+  }
+
+  return new URL(fallbackUrl).origin;
+}
+
 export function buildAdminCspHeaders(params: {
   nonce: string;
   isDev: boolean;

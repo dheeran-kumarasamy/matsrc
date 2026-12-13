@@ -81,6 +81,12 @@ export const adminAuthEdgeConfig: NextAuthConfig = {
         token.name = user.name;
         token.menus = u.menus || DEFAULT_ADMIN_MENUS;
         token.sessionId = u.sessionId ?? null;
+        token.mfaEnrolled = Boolean(u.mfaEnrolled);
+        token.mfaPending = Boolean(u.mfaPending);
+        token.mfaVerifiedAt = u.mfaVerifiedAt ?? null;
+        token.stepUpVerifiedAt = u.stepUpVerifiedAt ?? null;
+        token.mustRotatePassword = Boolean(u.mustRotatePassword);
+        token.isBreakGlass = Boolean(u.isBreakGlass);
         token.idleExpiresAt = u.idleExpiresAt;
         token.absExpiresAt = u.absExpiresAt;
         token.refreshedAt = Date.now();
@@ -104,6 +110,12 @@ export const adminAuthEdgeConfig: NextAuthConfig = {
         (session.user as any).role = token.role as string;
         (session.user as any).menus = (token.menus as string[]) || DEFAULT_ADMIN_MENUS;
         (session.user as any).sessionId = token.sessionId ?? null;
+        (session.user as any).mfaEnrolled = Boolean(token.mfaEnrolled);
+        (session.user as any).mfaPending = Boolean(token.mfaPending);
+        (session.user as any).mfaVerifiedAt = (token.mfaVerifiedAt as number | null) ?? null;
+        (session.user as any).stepUpVerifiedAt = (token.stepUpVerifiedAt as number | null) ?? null;
+        (session.user as any).mustRotatePassword = Boolean(token.mustRotatePassword);
+        (session.user as any).isBreakGlass = Boolean(token.isBreakGlass);
       }
       return session;
     },

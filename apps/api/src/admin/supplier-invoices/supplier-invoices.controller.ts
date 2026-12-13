@@ -3,6 +3,7 @@ import type { Response } from "express";
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
+import { RequireStepUp } from "src/auth/step-up.decorator";
 import { CurrentUser } from "src/auth/current-user.decorator";
 import { SupplierInvoicesService } from "./supplier-invoices.service";
 import { RejectSupplierInvoiceDto } from "./dto/reject-supplier-invoice.dto";
@@ -44,6 +45,7 @@ export class SupplierInvoicesController {
   }
 
   @Get("bulk-export")
+  @RequireStepUp(300)
   async downloadBulkExport(
     @Res() res: Response,
     @Query("supplierId") supplierId?: string,
@@ -102,6 +104,7 @@ export class SupplierInvoicesController {
   }
 
   @Post(":id/payments")
+  @RequireStepUp(300)
   recordPayment(@Param("id") id: string, @Body() dto: RecordSupplierPaymentDto, @CurrentUser() user: any) {
     return this.supplierInvoicesService.recordPayment(id, user.userId, dto);
   }

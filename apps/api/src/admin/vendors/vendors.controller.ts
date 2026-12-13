@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post, UseGuards } from "@nestjs/co
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
+import { RequireStepUp } from "src/auth/step-up.decorator";
 import { CurrentUser } from "src/auth/current-user.decorator";
 import { VendorsService } from "./vendors.service";
 import { UpdateVendorKycDto } from "./dto/update-vendor-kyc.dto";
@@ -24,6 +25,7 @@ export class VendorsController {
   }
 
   @Patch(":id/kyc")
+  @RequireStepUp(300)
   updateKyc(@Param("id") id: string, @Body() dto: UpdateVendorKycDto, @CurrentUser() user: any) {
     return this.vendorsService.updateKyc(id, dto.status, user.userId, dto.note);
   }

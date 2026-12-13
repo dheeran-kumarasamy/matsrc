@@ -39,6 +39,9 @@ export async function POST(req: NextRequest) {
 
     const rateLimit = await checkSupplierOtpVerifyRateLimit(identifier);
     if (!rateLimit.allowed) {
+      if (rateLimit.unavailable) {
+        return NextResponse.json({ message: "Verification service temporarily unavailable." }, { status: 503 });
+      }
       return NextResponse.json({ message: "Too many attempts. Please try again later." }, { status: 429 });
     }
 

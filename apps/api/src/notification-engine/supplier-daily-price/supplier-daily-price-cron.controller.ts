@@ -1,4 +1,5 @@
 import { Controller, Get, Logger, UseGuards } from "@nestjs/common";
+import { Public } from "src/auth/public.decorator";
 import { CronSecretGuard } from "src/pricing/cron-secret.guard";
 import { SupplierDailyPriceReminderService } from "./supplier-daily-price-reminder.service";
 
@@ -14,6 +15,7 @@ import { SupplierDailyPriceReminderService } from "./supplier-daily-price-remind
  *   { "path": "/api/notification-engine/cron/supplier-daily-price", "schedule": "30 3 * * 1" }
  * (once a week on Monday at 03:30 UTC / 09:00 AM IST).
  */
+@Public()
 @Controller("notification-engine/cron")
 @UseGuards(CronSecretGuard)
 export class SupplierDailyPriceCronController {

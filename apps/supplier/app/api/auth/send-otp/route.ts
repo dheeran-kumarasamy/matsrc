@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, Role, findIdentity } from "@matsrc/db";
+import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
 import {
   issueSupplierOtpChallenge,
   deliverSupplierOtpViaWhatsApp,
@@ -30,13 +31,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Parity correction with apps/web/app/api/auth/send-otp/route.ts's
-    // identical checkOtpSendRateLimit(ip) call — see the doc comment on
-    // checkSupplierOtpSendRateLimit() in lib/otp-service.ts.
-    const forwardedFor = req.headers.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : null;
+    const ip = getTrustedClientIp(req.headers);
     const ipLimit = await checkSupplierOtpSendRateLimit(ip);
     if (!ipLimit.allowed) {
+      if (ipLimit.unavailable) {
+        return NextResponse.json({ message: "Verification service temporarily unavailable." }, { status: 503 });
+      }
       return NextResponse.json({ message: "Too many OTP requests. Please try again later." }, { status: 429 });
     }
 

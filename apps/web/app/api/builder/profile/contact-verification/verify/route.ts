@@ -35,6 +35,9 @@ export async function POST(request: Request) {
     // often this endpoint can be hit at all for a given user+channel.
     const rateLimit = await checkVerifyRateLimit(user.id, channel);
     if (!rateLimit.allowed) {
+      if (rateLimit.unavailable) {
+        return NextResponse.json({ message: "Verification service temporarily unavailable." }, { status: 503 });
+      }
       return NextResponse.json(
         { message: "Too many attempts. Please try again shortly.", code: "RATE_LIMITED", retryAfterMs: rateLimit.retryAfterMs },
         { status: 429 }

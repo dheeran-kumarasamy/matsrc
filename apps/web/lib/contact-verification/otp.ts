@@ -13,7 +13,7 @@ import { randomInt, randomBytes, scryptSync, timingSafeEqual } from "crypto";
 //    returned once (to be sent to the user) and never logged or stored.
 //  - Comparison uses timingSafeEqual to avoid timing side-channels.
 
-/** OTP length — 6 digits, matching the existing verify-otp/verify-mfa UI convention. */
+/** OTP length — 6 digits, matching the existing verify-otp UI convention. */
 export const OTP_LENGTH = 6;
 
 /** OTP validity window. */

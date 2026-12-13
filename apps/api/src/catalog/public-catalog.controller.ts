@@ -1,6 +1,7 @@
 import { BadRequestException, Controller, Get, Param, UseGuards } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
-import { ApiThrottlerGuard } from "../../common/redis-throttler.storage";
+import { Public } from "src/auth/public.decorator";
+import { ApiThrottlerGuard } from "src/common/redis-throttler.storage";
 import { PrismaService } from "src/prisma/prisma.service";
 
 const VALID_ENTITIES = ["category", "brand", "grade", "unit"] as const;
@@ -8,7 +9,8 @@ type Entity = (typeof VALID_ENTITIES)[number];
 
 // Public, unauthenticated read endpoint so the supplier and builder apps can populate
 // their Category/Brand/Grade/Unit dropdowns from the same admin-managed master data.
-// Read-only — no guards, only active rows are returned.
+// Read-only — @Public() exempts from user/role auth; throttled by ApiThrottlerGuard.
+@Public()
 @UseGuards(ApiThrottlerGuard)
 @Throttle({ default: { limit: 60, ttl: 60_000 } })
 @Controller("public/catalog")
@@ -45,3 +47,4 @@ export class PublicCatalogController {
     }
   }
 }
+

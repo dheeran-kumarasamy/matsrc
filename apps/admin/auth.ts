@@ -1,6 +1,7 @@
 import NextAuth, { NextAuthConfig } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { prisma } from "@matsrc/db";
+import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
 import { consumeSlidingWindowRateLimit } from "@matsrc/db/lib/redis-rate-limit";
 import { adminAuthEdgeConfig } from "@/auth.config";
 import { refreshAdminJwtToken, type AdminJwtToken } from "@/lib/admin-jwt";
@@ -28,17 +29,27 @@ export const authConfig: NextAuthConfig = {
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
       },
-      async authorize(credentials) {
+      async authorize(credentials, req) {
         const email = String(credentials?.email || "").trim().toLowerCase();
         const password = String(credentials?.password || "");
         if (!email || !password) return null;
 
-        const rateLimit = await consumeSlidingWindowRateLimit({
-          key: `admin:login:${email}`,
-          limit: 10,
-          windowMs: 15 * 60_000,
-        });
-        if (!rateLimit.allowed) {
+        const clientIp = getTrustedClientIp((req as any)?.headers) ?? "unknown";
+        const [accountLimit, ipLimit] = await Promise.all([
+          consumeSlidingWindowRateLimit({
+            key: `admin:login:${email}`,
+            limit: 10,
+            windowMs: 15 * 60_000,
+            failClosedOnOutage: true,
+          }),
+          consumeSlidingWindowRateLimit({
+            key: `admin:login:ip:${clientIp}`,
+            limit: 25,
+            windowMs: 15 * 60_000,
+            failClosedOnOutage: true,
+          }),
+        ]);
+        if (!accountLimit.allowed || !ipLimit.allowed) {
           return null;
         }
 

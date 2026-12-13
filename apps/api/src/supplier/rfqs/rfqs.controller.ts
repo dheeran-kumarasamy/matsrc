@@ -2,10 +2,13 @@ import { Body, Controller, Get, Param, Post, UseGuards } from "@nestjs/common";
 import { CreateQuoteDto } from "./dto/create-quote.dto";
 import { RfqsService } from "./rfqs.service";
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
+import { RoleGuard } from "src/auth/role.guard";
+import { Roles } from "src/auth/roles.decorator";
 import { CurrentUser } from "src/auth/current-user.decorator";
 
 @Controller("supplier/rfqs")
-@UseGuards(ServiceAuthGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
+@Roles("SUPPLIER")
 export class RfqsController {
   constructor(private readonly rfqsService: RfqsService) {}
 

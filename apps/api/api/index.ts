@@ -22,6 +22,7 @@ const { AppModule } = require('../dist/app.module');
 const { createCorsOptions } = require('../dist/common/cors');
 
 const server = express();
+server.set("trust proxy", 1);
 
 let nestReady: Promise<void> | null = null;
 

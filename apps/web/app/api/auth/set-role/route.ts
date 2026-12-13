@@ -3,21 +3,22 @@ import { prisma, getOrCreateBuilder, resolveUserCtx } from "@/lib/builder-db";
 
 export const dynamic = "force-dynamic";
 
-// Backs the registration flow's "Select Role" + "Contact" steps
-// (apps/web/app/(auth)/auth/register/page.tsx): persists the chosen
-// BUILDER/SUPPLIER role plus the optional WhatsApp number/consent captured
-// right after OTP sign-in. Uses resolveUserCtx (falls back to the NextAuth
-// session cookie) since this is a plain browser fetch() right after
-// signIn("credentials", ...), not an authenticated builderApi* call.
+// Backs the registration flow's onboarding step
+// (apps/web/app/(auth)/auth/register/page.tsx): pins the Customer portal
+// account role strictly to "BUILDER" (never permitting self-escalation to
+// SUPPLIER or ADMIN) and saves optional WhatsApp number/consent.
 export async function POST(request: Request) {
   try {
     const ctx = await resolveUserCtx(request);
     const user = await getOrCreateBuilder(ctx.userId, ctx.email, ctx.name);
     const body = await request.json().catch(() => ({}));
 
-    const role = body?.role;
-    if (role !== "BUILDER" && role !== "SUPPLIER") {
-      return NextResponse.json({ message: "Choose Builder or Supplier." }, { status: 400 });
+    const requestedRole = body?.role;
+    if (requestedRole !== undefined && requestedRole !== "BUILDER") {
+      return NextResponse.json({ message: "Invalid portal role." }, { status: 403 });
+    }
+    if (user.role && user.role !== "BUILDER") {
+      return NextResponse.json({ message: "Invalid portal account role." }, { status: 403 });
     }
 
     const whatsappNumber: string | null = typeof body?.whatsappNumber === "string" ? body.whatsappNumber.trim() || null : null;
@@ -26,7 +27,7 @@ export async function POST(request: Request) {
     await prisma.user.update({
       where: { id: user.id },
       data: {
-        role,
+        role: "BUILDER",
         whatsappNumber,
       },
     });

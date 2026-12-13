@@ -9,6 +9,7 @@ import {
   Req,
   UseGuards,
 } from "@nestjs/common";
+import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
@@ -56,7 +57,7 @@ export class PurchaseOrdersController {
     @Body() dto: ApprovePurchaseOrderDto,
     @Req() req: any
   ) {
-    const ip = (req?.headers?.["x-forwarded-for"] as string) || req?.ip;
+    const ip = getTrustedClientIp(req?.headers, req?.ip) ?? "unknown";
     const userAgent = req?.headers?.["user-agent"];
     return this.purchaseOrdersService.approve(user, id, dto, { ip, userAgent });
   }

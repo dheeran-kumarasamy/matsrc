@@ -3,6 +3,7 @@ import { prisma } from "@/lib/builder-db";
 import { normalizeEmail, isValidEmailFormat, normalizePhone } from "@/lib/contact-verification/validation";
 import { issueOtpChallenge, deliverOtp, deliverOtpViaWhatsApp, checkOtpSendRateLimit } from "@/lib/otp-service";
 import { OtpPurpose, Role, findIdentity } from "@matsrc/db";
+import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
 
 export const dynamic = "force-dynamic";
 
@@ -49,10 +50,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const forwardedFor = req.headers.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : null;
+    const ip = getTrustedClientIp(req.headers);
     const ipLimit = await checkOtpSendRateLimit(ip);
     if (!ipLimit.allowed) {
+      if (ipLimit.unavailable) {
+        return NextResponse.json({ message: "Verification service temporarily unavailable." }, { status: 503 });
+      }
       return NextResponse.json({ message: "Too many OTP requests. Please try again later." }, { status: 429 });
     }
 

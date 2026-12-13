@@ -9,6 +9,7 @@ export const VERIFY_RATE_LIMIT_WINDOW_MS = 5 * 60_000;
 
 export type RateLimitResult = {
   allowed: boolean;
+  unavailable?: boolean;
   remaining: number;
   retryAfterMs: number;
 };
@@ -23,13 +24,14 @@ export async function checkVerifyRateLimit(
   channel: string,
   now = Date.now()
 ): Promise<RateLimitResult> {
-  const { allowed, remaining, retryAfterMs } = await consumeSlidingWindowRateLimit({
+  const { allowed, unavailable, remaining, retryAfterMs } = await consumeSlidingWindowRateLimit({
     key: key(userId, channel),
     limit: MAX_VERIFY_CALLS_PER_WINDOW,
     windowMs: VERIFY_RATE_LIMIT_WINDOW_MS,
     now,
+    failClosedOnOutage: true,
   });
-  return { allowed, remaining, retryAfterMs };
+  return { allowed, unavailable, remaining, retryAfterMs };
 }
 
 /** Test helper — clears in-memory fallback buckets. */

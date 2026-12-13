@@ -17,24 +17,23 @@ const SEND_IP_WINDOW_MS = 15 * 60_000;
 const MAX_VERIFY_CALLS_PER_WINDOW = 10;
 const VERIFY_WINDOW_MS = 5 * 60_000;
 
-export type OtpRateLimitResult = { allowed: boolean; remaining: number; retryAfterMs: number };
+export type OtpRateLimitResult = { allowed: boolean; unavailable?: boolean; remaining: number; retryAfterMs: number };
 
 /** Distributed per-IP send-rate throttle backed by Upstash Redis via `@matsrc/db`. */
 export async function checkSupplierOtpSendRateLimit(
   ip: string | null,
   now = Date.now()
 ): Promise<OtpRateLimitResult> {
-  if (!ip) {
-    return { allowed: true, remaining: MAX_SEND_CALLS_PER_IP_WINDOW, retryAfterMs: 0 };
-  }
+  const tracker = ip?.trim() || "unknown";
 
-  const { allowed, remaining, retryAfterMs } = await consumeSlidingWindowRateLimit({
-    key: `supplier:otp:send-ip:${ip}`,
+  const { allowed, unavailable, remaining, retryAfterMs } = await consumeSlidingWindowRateLimit({
+    key: `supplier:otp:send-ip:${tracker}`,
     limit: MAX_SEND_CALLS_PER_IP_WINDOW,
     windowMs: SEND_IP_WINDOW_MS,
     now,
+    failClosedOnOutage: true,
   });
-  return { allowed, remaining, retryAfterMs };
+  return { allowed, unavailable, remaining, retryAfterMs };
 }
 
 /** Distributed verify-attempt throttle per supplier identifier backed by Upstash Redis. */
@@ -42,13 +41,14 @@ export async function checkSupplierOtpVerifyRateLimit(
   identifier: string,
   now = Date.now()
 ): Promise<OtpRateLimitResult> {
-  const { allowed, remaining, retryAfterMs } = await consumeSlidingWindowRateLimit({
+  const { allowed, unavailable, remaining, retryAfterMs } = await consumeSlidingWindowRateLimit({
     key: `supplier:otp:verify:${identifier}`,
     limit: MAX_VERIFY_CALLS_PER_WINDOW,
     windowMs: VERIFY_WINDOW_MS,
     now,
+    failClosedOnOutage: true,
   });
-  return { allowed, remaining, retryAfterMs };
+  return { allowed, unavailable, remaining, retryAfterMs };
 }
 
 // apps/supplier's thin OTP service wrapper — NEW Supplier login OTP

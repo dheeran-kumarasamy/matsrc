@@ -1,4 +1,6 @@
-import { createHash, createHmac, timingSafeEqual } from "crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "crypto";
+
+export const DEFAULT_SERVICE_ASSERTION_TTL_SECONDS = 60;
 
 export type ServiceName = "admin" | "web" | "supplier";
 export type ServiceIssuer = "matsrc-admin" | "matsrc-web" | "matsrc-supplier";
@@ -70,8 +72,17 @@ export function isProductionRuntime(env: NodeJS.ProcessEnv = process.env): boole
   return env.NODE_ENV === "production" || env.VERCEL_ENV === "production";
 }
 
-function resolveEnvSecret(keys: readonly string[], env: NodeJS.ProcessEnv = process.env): string | null {
-  for (const key of keys) {
+function shouldAllowSharedFallback(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.ALLOW_SHARED_SERVICE_SECRETS !== "false";
+}
+
+function resolveEnvSecret(
+  keys: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  isolatedOnly = !shouldAllowSharedFallback(env)
+): string | null {
+  const candidates = isolatedOnly ? keys.slice(0, 1) : keys;
+  for (const key of candidates) {
     const raw = env[key];
     if (typeof raw !== "string") continue;
     const trimmed = raw.trim();
@@ -165,7 +176,7 @@ export function signServiceUserAssertion(
 
   const role = normalizeAndValidateRole(service, user.role);
   const now = options?.nowSeconds ?? Math.floor(Date.now() / 1000);
-  const expiresIn = options?.expiresInSeconds ?? 300;
+  const expiresIn = options?.expiresInSeconds ?? DEFAULT_SERVICE_ASSERTION_TTL_SECONDS;
   const def = SERVICE_AUTH_DEFINITIONS[service];
 
   const payload = {
@@ -174,6 +185,7 @@ export function signServiceUserAssertion(
     name: user.name ?? undefined,
     phone: user.phone ?? undefined,
     role,
+    jti: randomUUID(),
     iss: def.issuer,
     aud: SERVICE_AUDIENCE,
     iat: now,
@@ -253,16 +265,17 @@ export type VerifyServiceRequestResult =
   | { ok: true; user: VerifiedServiceUser }
   | { ok: false; reason: string };
 
+export type VerifyServiceRequestWithJtiResult =
+  | { ok: true; user: VerifiedServiceUser; jti: string; exp: number }
+  | { ok: false; reason: string };
+
 /**
- * Verifies an inbound request to the NestJS API:
- *  1. Requires a valid X-Service-Key matched in constant time.
- *  2. Verifies the signed HS256 X-User-Assertion (signature, iss, aud, exp, role).
- *  3. Completely ignores X-User-* headers and unverified Authorization Bearer tokens.
+ * Verifies an inbound request to the NestJS API and returns the verified user + replay `jti` metadata.
  */
-export function verifyServiceRequestHeaders(
+export function verifyServiceRequestHeadersWithJti(
   headers: HeaderBag | Headers,
   options?: { nowSeconds?: number; env?: NodeJS.ProcessEnv }
-): VerifyServiceRequestResult {
+): VerifyServiceRequestWithJtiResult {
   const env = options?.env ?? process.env;
   const providedKey = readHeader(headers, "x-service-key");
   if (!providedKey) {
@@ -370,9 +383,14 @@ export function verifyServiceRequestHeaders(
   const sub = typeof parsedPayload.sub === "string" ? parsedPayload.sub.trim() : "";
   const email = typeof parsedPayload.email === "string" ? parsedPayload.email.trim() : "";
   const role = typeof parsedPayload.role === "string" ? parsedPayload.role.trim() : "";
+  const jti = typeof parsedPayload.jti === "string" ? parsedPayload.jti.trim() : "";
 
   if (!sub || !email) {
     return { ok: false, reason: "Missing user identity claims in assertion" };
+  }
+
+  if (jti.length < 8) {
+    return { ok: false, reason: "Missing identity assertion jti" };
   }
 
   if (!def.allowedRoles.includes(role)) {
@@ -381,6 +399,8 @@ export function verifyServiceRequestHeaders(
 
   return {
     ok: true,
+    jti,
+    exp: parsedPayload.exp,
     user: {
       userId: sub,
       email,
@@ -391,4 +411,19 @@ export function verifyServiceRequestHeaders(
       issuer: def.issuer,
     },
   };
+}
+
+/**
+ * Verifies an inbound request to the NestJS API:
+ *  1. Requires a valid X-Service-Key matched in constant time.
+ *  2. Verifies the signed HS256 X-User-Assertion (signature, iss, aud, exp, jti, role).
+ *  3. Completely ignores X-User-* headers and unverified Authorization Bearer tokens.
+ */
+export function verifyServiceRequestHeaders(
+  headers: HeaderBag | Headers,
+  options?: { nowSeconds?: number; env?: NodeJS.ProcessEnv }
+): VerifyServiceRequestResult {
+  const res = verifyServiceRequestHeadersWithJti(headers, options);
+  if (!res.ok) return res;
+  return { ok: true, user: res.user };
 }

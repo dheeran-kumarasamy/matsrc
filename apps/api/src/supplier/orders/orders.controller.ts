@@ -2,10 +2,13 @@ import { Body, Controller, Get, Param, Patch, UseGuards } from "@nestjs/common";
 import { UpdateOrderStatusDto } from "./dto/update-order-status.dto";
 import { OrdersService } from "./orders.service";
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
+import { RoleGuard } from "src/auth/role.guard";
+import { Roles } from "src/auth/roles.decorator";
 import { CurrentUser } from "src/auth/current-user.decorator";
 
 @Controller("supplier/orders")
-@UseGuards(ServiceAuthGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
+@Roles("SUPPLIER")
 export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
 

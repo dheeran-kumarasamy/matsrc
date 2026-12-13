@@ -106,5 +106,43 @@ describe("redis-rate-limit (Upstash Redis + memory fallback)", () => {
     expect(r2).toEqual({ ok: true });
     expect(executions).toBe(1);
   });
+
+  it("fails closed in production when RATE_LIMIT_FAIL_CLOSED=true and Redis is unavailable", async () => {
+    const prodEnv = {
+      NODE_ENV: "production",
+      RATE_LIMIT_FAIL_CLOSED: "true",
+    } as NodeJS.ProcessEnv;
+
+    const sw = await consumeSlidingWindowRateLimit({
+      key: "otp:ip:1.2.3.4",
+      limit: 5,
+      windowMs: 60_000,
+      env: prodEnv,
+      failClosedOnOutage: true,
+    });
+    expect(sw.allowed).toBe(false);
+    expect(sw.unavailable).toBe(true);
+    expect(sw.backend).toBe("unavailable");
+
+    const fw = await incrementFixedWindowCounter("throttler:test", 60_000, prodEnv, {
+      failClosedOnOutage: true,
+    });
+    expect(fw.unavailable).toBe(true);
+    expect(fw.backend).toBe("unavailable");
+  });
+
+  it("evicts only oldest memory key when capacity is reached instead of resetting all buckets", async () => {
+    const env = { NODE_ENV: "test" } as NodeJS.ProcessEnv;
+    const now = 1_700_000_000_000;
+
+    // Exhaust key-1
+    await consumeSlidingWindowRateLimit({ key: "k0", limit: 1, windowMs: 60_000, now, env });
+    // Fill remaining capacity up to MAX_MEMORY_KEYS-1 with newer keys, plus overflow k0 out only if 5000+ inserted.
+    for (let i = 1; i < 4999; i++) {
+      await consumeSlidingWindowRateLimit({ key: `k${i}`, limit: 1, windowMs: 60_000, now, env });
+    }
+    const stillBlocked = await consumeSlidingWindowRateLimit({ key: "k0", limit: 1, windowMs: 60_000, now, env });
+    expect(stillBlocked.allowed).toBe(false);
+  });
 });
 

@@ -16,15 +16,14 @@ export async function checkOtpVerifyRateLimit(identifier: string, purpose: strin
  * per-scope limit enforced inside issueOtpChallenge()). Backed by Upstash Redis.
  */
 export async function checkOtpSendRateLimit(ip: string | null, now = Date.now()): Promise<OtpRateLimitResult> {
-  if (!ip) {
-    return { allowed: true, remaining: MAX_SEND_CALLS_PER_IP_WINDOW, retryAfterMs: 0 };
-  }
+  const tracker = ip?.trim() || "unknown";
 
-  const { allowed, remaining, retryAfterMs } = await consumeSlidingWindowRateLimit({
-    key: `web:otp:send-ip:${ip}`,
+  const { allowed, unavailable, remaining, retryAfterMs } = await consumeSlidingWindowRateLimit({
+    key: `web:otp:send-ip:${tracker}`,
     limit: MAX_SEND_CALLS_PER_IP_WINDOW,
     windowMs: SEND_IP_WINDOW_MS,
     now,
+    failClosedOnOutage: true,
   });
-  return { allowed, remaining, retryAfterMs };
+  return { allowed, unavailable, remaining, retryAfterMs };
 }

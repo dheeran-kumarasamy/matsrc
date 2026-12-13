@@ -1,14 +1,16 @@
 export type RateLimitCheckResult = {
   allowed: boolean;
+  unavailable?: boolean;
   remaining: number;
   retryAfterMs: number;
-  backend: "redis" | "memory";
+  backend: "redis" | "memory" | "unavailable";
 };
 
 export type FixedWindowResult = {
   totalHits: number;
   timeToExpireMs: number;
-  backend: "redis" | "memory";
+  unavailable?: boolean;
+  backend: "redis" | "memory" | "unavailable";
 };
 
 export function consumeSlidingWindowRateLimit(params: {
@@ -17,12 +19,14 @@ export function consumeSlidingWindowRateLimit(params: {
   windowMs: number;
   now?: number;
   env?: NodeJS.ProcessEnv;
+  failClosedOnOutage?: boolean;
 }): Promise<RateLimitCheckResult>;
 
 export function incrementFixedWindowCounter(
   key: string,
   ttlMs: number,
-  env?: NodeJS.ProcessEnv
+  env?: NodeJS.ProcessEnv,
+  options?: { failClosedOnOutage?: boolean }
 ): Promise<FixedWindowResult>;
 
 export function runWithDistributedIdempotency<T>(
@@ -33,4 +37,3 @@ export function runWithDistributedIdempotency<T>(
 ): Promise<T>;
 
 export function resetMemoryRateLimitStore(): void;
-

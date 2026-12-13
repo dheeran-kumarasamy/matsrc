@@ -1,10 +1,13 @@
 import { Controller, Get, Param, Query, UseGuards } from "@nestjs/common";
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
+import { RoleGuard } from "src/auth/role.guard";
+import { Roles } from "src/auth/roles.decorator";
 import { CurrentUser } from "src/auth/current-user.decorator";
 import { SupplierReportsService } from "./reports.service";
 
 @Controller("supplier/reports")
-@UseGuards(ServiceAuthGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
+@Roles("SUPPLIER")
 export class ReportsController {
   constructor(private readonly reportsService: SupplierReportsService) {}
 

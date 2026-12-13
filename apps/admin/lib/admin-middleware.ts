@@ -15,9 +15,14 @@ export type AdminMiddlewareDecision =
  */
 export function evaluateAdminRequest(
   pathname: string,
-  user: AdminSessionUser | null | undefined
+  user: AdminSessionUser | null | undefined,
+  method = "GET"
 ): AdminMiddlewareDecision {
   if (pathname.startsWith("/api/auth")) {
+    return { action: "allow" };
+  }
+
+  if (pathname === "/api/csp-report" && method.toUpperCase() === "POST") {
     return { action: "allow" };
   }
 

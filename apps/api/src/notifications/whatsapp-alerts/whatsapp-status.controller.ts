@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import { Body, Controller, Headers, HttpCode, HttpStatus, Logger, Post } from "@nestjs/common";
+import { Public } from "src/auth/public.decorator";
 import { PrismaService } from "src/prisma/prisma.service";
 import { WhatsAppAlertConfigService } from "./whatsapp-alert-config.service";
 
@@ -20,6 +21,7 @@ import { WhatsAppAlertConfigService } from "./whatsapp-alert-config.service";
  * `WhatsAppAlertService.recordAttempt` — whose `idempotencyKey` already encodes
  * `whatsapp-alert:${templateKey}:${sourceReferenceId}:${userId}`.
  */
+@Public()
 @Controller("whatsapp-alerts/status")
 export class WhatsAppStatusController {
   private readonly logger = new Logger(WhatsAppStatusController.name);

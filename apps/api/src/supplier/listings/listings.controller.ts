@@ -4,10 +4,13 @@ import { UpdateListingDto } from "./dto/update-listing.dto";
 import { UpdateAggregationSettingsDto } from "./dto/update-aggregation-settings.dto";
 import { ListingsService } from "./listings.service";
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
+import { RoleGuard } from "src/auth/role.guard";
+import { Roles } from "src/auth/roles.decorator";
 import { CurrentUser } from "src/auth/current-user.decorator";
 
 @Controller("supplier/listings")
-@UseGuards(ServiceAuthGuard)
+@UseGuards(ServiceAuthGuard, RoleGuard)
+@Roles("SUPPLIER")
 export class ListingsController {
   constructor(private readonly listingsService: ListingsService) {}
 

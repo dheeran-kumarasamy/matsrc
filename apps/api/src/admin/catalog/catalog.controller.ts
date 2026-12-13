@@ -17,6 +17,8 @@ import { CurrentUser } from "src/auth/current-user.decorator";
 import { CatalogEntity, CatalogService } from "./catalog.service";
 import { CreateCatalogItemDto } from "./dto/create-catalog-item.dto";
 import { UpdateCatalogItemDto } from "./dto/update-catalog-item.dto";
+import { UpdateOrderSplittingConfigDto } from "./dto/update-order-splitting-config.dto";
+import { UpdateCatalogProductDto } from "./dto/update-catalog-product.dto";
 
 const VALID_ENTITIES: CatalogEntity[] = ["category", "brand", "grade", "unit"];
 
@@ -40,7 +42,7 @@ export class CatalogController {
 
   @Put("order-splitting-config")
   updateOrderSplittingConfig(
-    @Body() dto: { allowMultiSupplierSplitting?: boolean; splitOnlyAcrossCategories?: boolean },
+    @Body() dto: UpdateOrderSplittingConfigDto,
     @CurrentUser() user: any
   ) {
     return this.catalogService.updateOrderSplittingConfig(dto, user?.userId ?? "system");
@@ -54,7 +56,7 @@ export class CatalogController {
   @Patch("products/:id")
   updateProduct(
     @Param("id") id: string,
-    @Body() dto: { isOrderable?: boolean; isActive?: boolean },
+    @Body() dto: UpdateCatalogProductDto,
     @CurrentUser() user: any
   ) {
     return this.catalogService.updateProduct(id, dto, user?.userId ?? "system");

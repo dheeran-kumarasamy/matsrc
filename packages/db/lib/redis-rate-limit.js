@@ -81,9 +81,26 @@ async function getIoRedisClient(env = process.env) {
   return client;
 }
 
+function isProductionRateLimitEnv(env = process.env) {
+  return env.VERCEL_ENV === "production" || (env.NODE_ENV === "production" && env.VERCEL_ENV !== "preview");
+}
+
+function shouldFailClosed(failClosedOnOutage, env = process.env) {
+  if (!failClosedOnOutage) return false;
+  if (env.RATE_LIMIT_FAIL_CLOSED !== "true") return false;
+  return isProductionRateLimitEnv(env);
+}
+
+function evictOldestIfFull(map, maxKeys = MAX_MEMORY_KEYS) {
+  while (map.size >= maxKeys) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
+
 function maybeWarnIfNoRedis(env = process.env) {
-  const isProd = env.VERCEL_ENV === "production" || (env.NODE_ENV === "production" && env.VERCEL_ENV !== "preview");
-  if (isProd && !warnedMissingRedisInProd) {
+  if (isProductionRateLimitEnv(env) && !warnedMissingRedisInProd) {
     warnedMissingRedisInProd = true;
     console.warn("[rate-limit] Neither REDIS_URL nor UPSTASH_REDIS_REST_URL/TOKEN is configured; falling back to per-instance memory.");
   }
@@ -186,9 +203,17 @@ async function consumeSlidingWindowRateLimit(params) {
     maybeWarnIfNoRedis(env);
   }
 
-  if (memorySlidingBuckets.size > MAX_MEMORY_KEYS) {
-    memorySlidingBuckets.clear();
+  if (shouldFailClosed(params.failClosedOnOutage, env)) {
+    return {
+      allowed: false,
+      unavailable: true,
+      remaining: 0,
+      retryAfterMs: 60_000,
+      backend: "unavailable",
+    };
   }
+
+  evictOldestIfFull(memorySlidingBuckets);
   const bucket = memorySlidingBuckets.get(redisKey) ?? { timestamps: [] };
   const recent = bucket.timestamps.filter((t) => t > windowStart);
 
@@ -216,7 +241,7 @@ async function consumeSlidingWindowRateLimit(params) {
 /**
  * Distributed fixed-window counter backed by Upstash Redis (for `@nestjs/throttler` storage).
  */
-async function incrementFixedWindowCounter(key, ttlMs, env = process.env) {
+async function incrementFixedWindowCounter(key, ttlMs, env = process.env, options = {}) {
   const now = Date.now();
   const safeTtlMs = Math.max(1000, ttlMs);
   const redisKey = `rl:fw:${key}`;
@@ -253,11 +278,20 @@ async function incrementFixedWindowCounter(key, ttlMs, env = process.env) {
     } catch {
       // fallback below
     }
+  } else if (!rest) {
+    maybeWarnIfNoRedis(env);
   }
 
-  if (memoryFixedBuckets.size > MAX_MEMORY_KEYS) {
-    memoryFixedBuckets.clear();
+  if (shouldFailClosed(options.failClosedOnOutage, env)) {
+    return {
+      totalHits: 0,
+      timeToExpireMs: 60_000,
+      unavailable: true,
+      backend: "unavailable",
+    };
   }
+
+  evictOldestIfFull(memoryFixedBuckets);
   const existing = memoryFixedBuckets.get(redisKey);
   if (!existing || existing.expiresAt <= now) {
     const created = { totalHits: 1, expiresAt: now + safeTtlMs };

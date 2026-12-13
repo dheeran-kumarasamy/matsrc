@@ -226,5 +226,80 @@ describe("service-auth", () => {
       })
     ).not.toThrow();
   });
+
+  it("enforces per-service isolated secrets when ALLOW_SHARED_SERVICE_SECRETS=false and rejects missing jti", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const isolatedEnv: NodeJS.ProcessEnv = {
+      NODE_ENV: "production",
+      JWT_SECRET: "prod-jwt-secret",
+      ALLOW_SHARED_SERVICE_SECRETS: "false",
+      INTERNAL_SERVICE_KEY: "shared-key-should-be-ignored",
+      IDENTITY_ASSERTION_SECRET: "shared-assert-should-be-ignored",
+      ADMIN_SERVICE_SECRET: "admin-only-key",
+      ADMIN_ASSERTION_SECRET: "admin-only-assert",
+      WEB_SERVICE_SECRET: "web-only-key",
+      WEB_ASSERTION_SECRET: "web-only-assert",
+      SUPPLIER_SERVICE_SECRET: "supplier-only-key",
+      SUPPLIER_ASSERTION_SECRET: "supplier-only-assert",
+    };
+
+    const webHeaders = buildServiceAuthHeaders(
+      "web",
+      { id: "b1", email: "b1@example.com", role: "BUILDER" },
+      { env: isolatedEnv }
+    );
+    expect(verifyServiceRequestHeaders(webHeaders, { env: isolatedEnv })).toMatchObject({ ok: true });
+
+    // Attacker holding WEB_SERVICE_SECRET + WEB_ASSERTION_SECRET cannot forge an admin request
+    const forgedAdminAssertion = signRawJwt(
+      { alg: "HS256", typ: "JWT" },
+      {
+        sub: "evil",
+        email: "evil@example.com",
+        role: "SUPER_ADMIN",
+        jti: "12345678-abcd",
+        iss: "matsrc-admin",
+        aud: "matsrc-api",
+        iat: now,
+        exp: now + 60,
+      },
+      isolatedEnv.WEB_ASSERTION_SECRET!
+    );
+    expect(
+      verifyServiceRequestHeaders(
+        {
+          "x-service-name": "admin",
+          "x-service-key": isolatedEnv.WEB_SERVICE_SECRET!,
+          "x-user-assertion": forgedAdminAssertion,
+        },
+        { env: isolatedEnv, nowSeconds: now }
+      )
+    ).toEqual({ ok: false, reason: "Invalid X-Service-Key" });
+
+    // Missing jti rejected
+    const noJtiToken = signRawJwt(
+      { alg: "HS256", typ: "JWT" },
+      {
+        sub: "a1",
+        email: "a1@buildohub.in",
+        role: "ADMIN",
+        iss: "matsrc-admin",
+        aud: "matsrc-api",
+        iat: now,
+        exp: now + 60,
+      },
+      isolatedEnv.ADMIN_ASSERTION_SECRET!
+    );
+    expect(
+      verifyServiceRequestHeaders(
+        {
+          "x-service-name": "admin",
+          "x-service-key": isolatedEnv.ADMIN_SERVICE_SECRET!,
+          "x-user-assertion": noJtiToken,
+        },
+        { env: isolatedEnv, nowSeconds: now }
+      )
+    ).toEqual({ ok: false, reason: "Missing identity assertion jti" });
+  });
 });
 

@@ -11,6 +11,11 @@ async function bootstrap() {
   // sent — not a re-serialized JSON body. It does not change body parsing behavior for
   // any other route.
   const app = await NestFactory.create(AppModule, { rawBody: true });
+  const httpAdapter = app.getHttpAdapter();
+  const instance = httpAdapter?.getInstance?.();
+  if (typeof instance?.set === "function") {
+    instance.set("trust proxy", 1);
+  }
 
   app.setGlobalPrefix("api");
   app.use(helmet());

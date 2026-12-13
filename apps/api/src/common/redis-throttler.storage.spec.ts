@@ -34,5 +34,17 @@ describe("RedisThrottlerStorage & ApiThrottlerGuard", () => {
     const key = (guard as any).generateKey(ctx, "203.0.113.9", "default");
     expect(key).toBe("default:PublicCatalogController:getCatalog:203.0.113.9");
   });
+
+  it("prefers x-vercel-forwarded-for over x-forwarded-for in ApiThrottlerGuard", async () => {
+    const guard = new ApiThrottlerGuard({} as any, {} as any, {} as any);
+    const tracker = await (guard as any).getTracker({
+      headers: {
+        "x-forwarded-for": "1.2.3.4",
+        "x-vercel-forwarded-for": "198.51.100.44",
+      },
+      ip: "127.0.0.1",
+    });
+    expect(tracker).toBe("198.51.100.44");
+  });
 });
 

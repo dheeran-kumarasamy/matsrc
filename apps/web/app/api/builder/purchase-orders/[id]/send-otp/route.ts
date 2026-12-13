@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { PurchaseOrderStatus, OtpPurpose } from "@matsrc/db";
+import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
 import { prisma, getOrCreateBuilder, getUserCtx } from "@/lib/builder-db";
 import { normalizePhone } from "@/lib/contact-verification/validation";
 import { issueOtpChallenge, deliverOtp, deliverOtpViaWhatsApp, checkOtpSendRateLimit } from "@/lib/otp-service";
@@ -47,10 +48,12 @@ export async function POST(request: Request, { params }: { params: { id: string 
     const ctx = getUserCtx(request);
     const user = await getOrCreateBuilder(ctx.userId, ctx.email, ctx.name);
 
-    const forwardedFor = request.headers.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : null;
+    const ip = getTrustedClientIp(request.headers);
     const ipLimit = await checkOtpSendRateLimit(ip);
     if (!ipLimit.allowed) {
+      if (ipLimit.unavailable) {
+        return NextResponse.json({ error: "Verification service temporarily unavailable." }, { status: 503 });
+      }
       return NextResponse.json({ error: "Too many OTP requests. Please try again later." }, { status: 429 });
     }
 

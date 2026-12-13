@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "crypto";
 import { Controller, Get, Headers, HttpCode, HttpStatus, Inject, Logger, Post, Query, RawBodyRequest, Req, Res, UseGuards } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import type { Request, Response } from "express";
+import { Public } from "src/auth/public.decorator";
 import { ApiThrottlerGuard } from "../common/redis-throttler.storage";
 import { WhatsAppRouterService } from "./whatsapp-router.service";
 import { WhatsAppSessionService } from "./whatsapp-session.service";
@@ -75,6 +76,7 @@ type MetaWebhookPayload = {
  *  - A simplified `{phone, text}` mock shape for local/dev/test use with
  *    `MockWhatsAppSendAdapter`, where no signature is present/required.
  */
+@Public()
 @UseGuards(ApiThrottlerGuard)
 @Throttle({ default: { limit: 120, ttl: 60_000 } })
 @Controller("whatsapp/webhook")

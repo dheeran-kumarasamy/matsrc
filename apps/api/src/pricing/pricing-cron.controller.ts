@@ -1,4 +1,5 @@
 import { Controller, Get, Logger, Query, UseGuards } from "@nestjs/common";
+import { Public } from "src/auth/public.decorator";
 import { CronSecretGuard } from "./cron-secret.guard";
 import { PricingSchedulerService } from "./pricing-scheduler.service";
 
@@ -6,6 +7,7 @@ import { PricingSchedulerService } from "./pricing-scheduler.service";
  * HTTP-triggerable equivalents of PricingSchedulerService's cron methods,
  * invoked by Vercel Cron Jobs (see apps/api/vercel.json's `crons` array).
  */
+@Public()
 @Controller("pricing/cron")
 @UseGuards(CronSecretGuard)
 export class PricingCronController {

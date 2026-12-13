@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { PurchaseOrderStatus, notifySupplierPoReceived, OtpPurpose } from "@matsrc/db";
+import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
 import { prisma, getOrCreateBuilder, getUserCtx } from "@/lib/builder-db";
 import { serializePurchaseOrder, purchaseOrderInclude } from "@/lib/purchase-order-utils";
 import { verifyOtpChallenge, checkOtpVerifyRateLimit } from "@/lib/otp-service";
@@ -67,6 +68,9 @@ export async function POST(request: Request, { params }: { params: { id: string 
 
       const verifyRateLimit = await checkOtpVerifyRateLimit(`${user.id}:${po.id}`, OtpPurpose.PO_APPROVAL_OTP);
       if (!verifyRateLimit.allowed) {
+        if (verifyRateLimit.unavailable) {
+          return NextResponse.json({ error: "Verification service temporarily unavailable." }, { status: 503 });
+        }
         return NextResponse.json({ error: "Too many attempts. Please try again later." }, { status: 429 });
       }
 
@@ -102,8 +106,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
       include: purchaseOrderInclude,
     });
 
-    const forwardedFor = request.headers.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : null;
+    const ip = getTrustedClientIp(request.headers);
     const userAgent = request.headers.get("user-agent");
 
     // Non-repudiable audit trail entry — feeds the Admin Audit module immediately on issuance.

@@ -1,9 +1,11 @@
 import { Module } from "@nestjs/common";
+import { APP_GUARD } from "@nestjs/core";
 import { ConfigModule } from "@nestjs/config";
 import { ThrottlerModule } from "@nestjs/throttler";
 import { RedisThrottlerStorage } from "./common/redis-throttler.storage";
 import { PrismaModule } from "./prisma/prisma.module";
 import { AuthModule } from "./auth/auth.module";
+import { ServiceAuthGuard } from "./auth/service-auth.guard";
 import { RoleGuard } from "./auth/role.guard";
 import { ListingsModule } from "./supplier/listings/listings.module";
 import { OrdersModule } from "./supplier/orders/orders.module";
@@ -108,6 +110,10 @@ import { AdminNotificationEngineModule } from "./notification-engine/admin/admin
     AdminNotificationEngineModule,
   ],
 
-  providers: [RoleGuard],
+  providers: [
+    RoleGuard,
+    { provide: APP_GUARD, useClass: ServiceAuthGuard },
+    { provide: APP_GUARD, useClass: RoleGuard },
+  ],
 })
 export class AppModule {}

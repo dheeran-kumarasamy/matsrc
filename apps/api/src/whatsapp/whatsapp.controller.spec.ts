@@ -331,4 +331,51 @@ describe("WhatsAppController", () => {
       expect(true).toBe(true);
     });
   });
+
+  describe("Production fail-closed webhook secret enforcement", () => {
+    it("rejects GET verify requests using the dev fallback token when WHATSAPP_WEBHOOK_VERIFY_TOKEN is missing in production", () => {
+      const prevVercel = process.env.VERCEL_ENV;
+      const prevNodeEnv = process.env.NODE_ENV;
+      delete process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
+      process.env.VERCEL_ENV = "production";
+      process.env.NODE_ENV = "production";
+
+      try {
+        const res = makeMockResponse();
+        controller.verify("subscribe", "matsrc-dev-verify-token", "challenge-1", res);
+        expect(res.status).toHaveBeenCalledWith(HttpStatus.FORBIDDEN);
+        expect(res.send).toHaveBeenCalledWith("verification_failed");
+      } finally {
+        if (prevVercel === undefined) delete process.env.VERCEL_ENV;
+        else process.env.VERCEL_ENV = prevVercel;
+        if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = prevNodeEnv;
+      }
+    });
+
+    it("rejects POST webhook requests with 401 when WHATSAPP_APP_SECRET is missing in production", async () => {
+      const prevVercel = process.env.VERCEL_ENV;
+      const prevNodeEnv = process.env.NODE_ENV;
+      delete process.env.WHATSAPP_APP_SECRET;
+      process.env.VERCEL_ENV = "production";
+      process.env.NODE_ENV = "production";
+
+      try {
+        const payload = makeInboundMessagePayload("wamid.PROD_MISSING_SECRET", "919876543210", "MENU");
+        const req = makeReq(payload);
+        const res = makeMockResponse();
+
+        await controller.receive(req, undefined, res);
+
+        expect(res.status).toHaveBeenCalledWith(HttpStatus.UNAUTHORIZED);
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
+        expect(router.handleInboundMessage).not.toHaveBeenCalled();
+      } finally {
+        if (prevVercel === undefined) delete process.env.VERCEL_ENV;
+        else process.env.VERCEL_ENV = prevVercel;
+        if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = prevNodeEnv;
+      }
+    });
+  });
 });

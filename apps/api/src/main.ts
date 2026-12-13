@@ -1,6 +1,7 @@
 import { ValidationPipe } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module";
+import { createCorsOptions } from "./common/cors";
 
 async function bootstrap() {
   // `rawBody: true` preserves `req.rawBody` (a Buffer) alongside the normally-parsed
@@ -11,7 +12,7 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule, { rawBody: true });
 
   app.setGlobalPrefix("api");
-  app.enableCors();
+  app.enableCors(createCorsOptions());
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

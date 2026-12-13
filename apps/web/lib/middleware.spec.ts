@@ -232,5 +232,63 @@ describe("apps/web/middleware.ts — Edge Identity Hardening & Anti-Spoofing", (
       expect(outgoingHeaders.get("x-user-role")).toBe("BUILDER");
     });
   });
+
+  describe("Scenario 6: /api/proxy protection & .png/.svg/.ico header stripping", () => {
+    it("rejects unauthenticated requests to /api/proxy/builder/* and /api/proxy/admin/* with 401", async () => {
+      for (const path of ["/api/proxy/builder/orders", "/api/proxy/admin/users", "/api/proxy/foo.png"]) {
+        const req = createMockRequest(`https://buildohub.in${path}`, {
+          headers: { "x-user-id": "spoofed", "x-user-role": "SUPER_ADMIN" },
+          auth: null,
+        });
+        const response = (await (middleware as any)(req)) as NextResponse;
+        expect(response.status).toBe(401);
+      }
+    });
+
+    it("still allows unauthenticated /api/proxy/public/* while stripping spoofed X-User-* headers", async () => {
+      const nextSpy = vi.spyOn(NextResponse, "next");
+      const req = createMockRequest("https://buildohub.in/api/proxy/public/ticker", {
+        headers: {
+          "x-user-id": "spoofed",
+          "x-user-email": "spoofed@buildohub.in",
+          "x-user-role": "ADMIN",
+        },
+        auth: null,
+      });
+
+      await (middleware as any)(req);
+
+      expect(nextSpy).toHaveBeenCalled();
+      const outgoingHeaders: Headers = (nextSpy.mock.calls[0][0] as any).request.headers;
+      expect(outgoingHeaders.get("x-user-id")).toBeNull();
+      expect(outgoingHeaders.get("x-user-email")).toBeNull();
+      expect(outgoingHeaders.get("x-user-role")).toBeNull();
+    });
+
+    it("strips spoofed X-User-* headers on URLs ending in .png, .svg, or .ico and matches them in matcher", async () => {
+      const { config } = await import("../middleware");
+      const matcherRegex = new RegExp(`^${config.matcher[0]}$`);
+      expect(matcherRegex.test("/api/proxy/test.png")).toBe(true);
+      expect(matcherRegex.test("/products/logo.svg")).toBe(true);
+      expect(matcherRegex.test("/api/builder/export.ico")).toBe(true);
+      expect(matcherRegex.test("/favicon.ico")).toBe(false);
+
+      const nextSpy = vi.spyOn(NextResponse, "next");
+      const req = createMockRequest("https://buildohub.in/products/avatar.png", {
+        headers: {
+          "x-user-id": "spoofed-id",
+          "x-user-role": "SUPER_ADMIN",
+        },
+        auth: null,
+      });
+
+      await (middleware as any)(req);
+
+      expect(nextSpy).toHaveBeenCalled();
+      const outgoingHeaders: Headers = (nextSpy.mock.calls[0][0] as any).request.headers;
+      expect(outgoingHeaders.get("x-user-id")).toBeNull();
+      expect(outgoingHeaders.get("x-user-role")).toBeNull();
+    });
+  });
 });
 

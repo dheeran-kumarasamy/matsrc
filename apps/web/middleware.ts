@@ -33,8 +33,12 @@ export default auth((req) => {
 
   const isProtected = isProtectedRoute(pathname);
 
-  // Protect the builder-facing user-data API routes as well.
-  const isProtectedApi = pathname.startsWith("/api/builder");
+  // Protect the builder-facing user-data and authenticated proxy API routes.
+  // Public proxy endpoints (/api/proxy/public/*) remain accessible for
+  // catalogue/ticker reads while still having client X-User-* headers stripped.
+  const isProtectedApi =
+    pathname.startsWith("/api/builder") ||
+    (pathname.startsWith("/api/proxy") && !pathname.startsWith("/api/proxy/public"));
 
   if ((isProtected || isProtectedApi) && !isLoggedIn) {
     if (isProtectedApi) {
@@ -68,5 +72,5 @@ export default auth((req) => {
 });
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.png$|.*\\.svg$|.*\\.ico$).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon\\.ico$).*)"],
 };

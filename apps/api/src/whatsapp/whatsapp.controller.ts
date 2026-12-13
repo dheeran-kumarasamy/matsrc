@@ -86,6 +86,13 @@ export class WhatsAppController {
   ) {}
 
 
+  private isProductionRuntime(): boolean {
+    return (
+      process.env.VERCEL_ENV === "production" ||
+      (process.env.NODE_ENV === "production" && process.env.VERCEL_ENV !== "preview")
+    );
+  }
+
   /** WhatsApp Cloud API verification handshake. */
   @Get()
   verify(
@@ -94,7 +101,13 @@ export class WhatsAppController {
     @Query("hub.challenge") challenge: string | undefined,
     @Res() res: Response
   ) {
-    const expectedToken = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN ?? "matsrc-dev-verify-token";
+    const configuredToken = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN?.trim();
+    const expectedToken = configuredToken || (this.isProductionRuntime() ? "" : "matsrc-dev-verify-token");
+    if (!expectedToken) {
+      this.logger.error("[WhatsApp Webhook] Rejecting verification handshake: WHATSAPP_WEBHOOK_VERIFY_TOKEN is not configured in production");
+      res.status(HttpStatus.FORBIDDEN).send("verification_failed");
+      return;
+    }
     if (mode === "subscribe" && token === expectedToken) {
       res.status(HttpStatus.OK).send(challenge ?? "");
       return;
@@ -140,11 +153,18 @@ export class WhatsAppController {
     res: Response
   ): Promise<void> {
     const body = req.body as MetaWebhookPayload;
-    const appSecret = process.env.WHATSAPP_APP_SECRET;
+    const appSecret = process.env.WHATSAPP_APP_SECRET?.trim();
 
-    // Only enforce signature verification when an app secret is configured — this keeps
-    // the mock/dev/test flow (no signature header, no secret configured) working
-    // unchanged, while requiring valid signatures whenever a real secret is present.
+    if (this.isProductionRuntime() && !appSecret) {
+      this.logger.error(
+        "[WhatsApp Webhook] Rejecting webhook request: WHATSAPP_APP_SECRET is not configured in production"
+      );
+      res.status(HttpStatus.UNAUTHORIZED).json({ ok: false, error: "Webhook signature secret is not configured" });
+      return;
+    }
+
+    // Outside production (dev/test/preview without a secret), allow mock flows;
+    // whenever a secret is present (or always in production), verify X-Hub-Signature-256.
     if (appSecret) {
       if (!this.isValidSignature(req.rawBody, signatureHeader, appSecret)) {
         this.logger.warn(

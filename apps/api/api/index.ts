@@ -16,6 +16,8 @@ const express = require('express');
 // swc/nest build, so requiring it here avoids the issue entirely.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { AppModule } = require('../dist/app.module');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { createCorsOptions } = require('../dist/common/cors');
 
 const server = express();
 
@@ -28,7 +30,7 @@ function initNest(): Promise<void> {
       rawBody: true,
     }).then(async (app) => {
       app.setGlobalPrefix('api');
-      app.enableCors();
+      app.enableCors(createCorsOptions());
       app.useGlobalPipes(
         new ValidationPipe({
           whitelist: true,

@@ -1,37 +1,12 @@
 import NextAuth, { NextAuthConfig } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { prisma } from "@matsrc/db";
-import { allMenus, DEFAULT_ADMIN_MENUS } from "@/lib/rbac";
+import { adminAuthEdgeConfig } from "@/auth.config";
+import { allMenus, DEFAULT_ADMIN_MENUS } from "@/lib/rbac-shared";
 import { verifyPassword } from "@/lib/password";
 
 export const authConfig: NextAuthConfig = {
-  secret: process.env.NEXTAUTH_SECRET || process.env.AUTH_SECRET,
-  pages: {
-    signIn: "/sign-in",
-    error: "/sign-in",
-  },
-  session: { strategy: "jwt" },
-  callbacks: {
-    async jwt({ token, user }) {
-      if (user) {
-        token.id = user.id;
-        token.email = user.email;
-        token.role = (user as any).role || "ADMIN";
-        token.name = user.name;
-        token.menus = (user as any).menus || DEFAULT_ADMIN_MENUS;
-      }
-      return token;
-    },
-    async session({ session, token }) {
-      if (session.user) {
-        (session.user as any).id = token.id as string;
-        session.user.email = token.email as string;
-        (session.user as any).role = token.role as string;
-        (session.user as any).menus = (token.menus as string[]) || DEFAULT_ADMIN_MENUS;
-      }
-      return session;
-    },
-  },
+  ...adminAuthEdgeConfig,
   providers: [
     Credentials({
       credentials: {

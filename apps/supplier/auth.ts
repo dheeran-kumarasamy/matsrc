@@ -87,7 +87,7 @@ export const authConfig: NextAuthConfig = {
     Google({
       clientId: process.env.GOOGLE_CLIENT_ID || "",
       clientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
-      allowDangerousEmailAccountLinking: true,
+      allowDangerousEmailAccountLinking: false,
       // Without this, Google silently reuses the browser's existing Google
       // session and signs the user straight into whichever account was last
       // active, never showing the account chooser — surprising when a

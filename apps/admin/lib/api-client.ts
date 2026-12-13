@@ -5,6 +5,8 @@
 // + `X-User-Assertion`) server-side so no secret keys are ever exposed to the
 // browser.
 
+import { attachAdminCsrfHeader } from "./csrf-client";
+
 const PROXY_BASE_PATH = "/api/admin/proxy";
 
 function buildProxyUrl(path: string): string {
@@ -43,11 +45,14 @@ export async function adminApiGet<T>(path: string): Promise<T> {
 }
 
 export async function adminApiPatch<T>(path: string, body: unknown): Promise<T> {
-  const response = await fetch(buildProxyUrl(path), {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const response = await fetch(
+    buildProxyUrl(path),
+    attachAdminCsrfHeader({
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  );
 
   if (!response.ok) {
     throw new Error(await extractApiError(response, `Admin API patch failed: ${response.status}`));
@@ -57,11 +62,14 @@ export async function adminApiPatch<T>(path: string, body: unknown): Promise<T> 
 }
 
 export async function adminApiPost<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(buildProxyUrl(path), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  const response = await fetch(
+    buildProxyUrl(path),
+    attachAdminCsrfHeader({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    })
+  );
 
   if (!response.ok) {
     throw new Error(await extractApiError(response, `Admin API post failed: ${response.status}`));
@@ -71,11 +79,14 @@ export async function adminApiPost<T>(path: string, body?: unknown): Promise<T> 
 }
 
 export async function adminApiPut<T>(path: string, body: unknown): Promise<T> {
-  const response = await fetch(buildProxyUrl(path), {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const response = await fetch(
+    buildProxyUrl(path),
+    attachAdminCsrfHeader({
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  );
 
   if (!response.ok) {
     const data = await response.json().catch(() => null);
@@ -86,9 +97,12 @@ export async function adminApiPut<T>(path: string, body: unknown): Promise<T> {
 }
 
 export async function adminApiDelete<T>(path: string): Promise<T> {
-  const response = await fetch(buildProxyUrl(path), {
-    method: "DELETE",
-  });
+  const response = await fetch(
+    buildProxyUrl(path),
+    attachAdminCsrfHeader({
+      method: "DELETE",
+    })
+  );
 
   if (!response.ok) {
     throw new Error(await extractApiError(response, `Admin API delete failed: ${response.status}`));

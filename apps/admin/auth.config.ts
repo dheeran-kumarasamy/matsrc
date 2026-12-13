@@ -1,11 +1,14 @@
 import type { NextAuthConfig } from "next-auth";
-import { ADMIN_SESSION_MAX_AGE_SECONDS } from "@/lib/admin-jwt";
-import { DEFAULT_ADMIN_MENUS } from "@/lib/rbac-shared";
+import { ADMIN_SESSION_MAX_AGE_SECONDS } from "./lib/admin-session-constants";
+import { shouldUseSecureAdminCookies } from "./lib/csrf";
+import { DEFAULT_ADMIN_MENUS } from "./lib/rbac-shared";
+
+const secureCookies = shouldUseSecureAdminCookies();
 
 /**
  * Edge-safe Auth.js configuration shared with `apps/admin/middleware.ts`.
- * Node-only credential verification & periodic DB role/menu refresh live in
- * `apps/admin/auth.ts` so Edge Middleware never pulls Prisma or Node crypto.
+ * Uses host-locked `__Host-` + `HttpOnly` + `Secure` + `SameSite=Strict`
+ * session cookies (no `Domain` attribute) and checks idle/absolute expiration.
  */
 export const adminAuthEdgeConfig: NextAuthConfig = {
   secret: process.env.NEXTAUTH_SECRET || process.env.AUTH_SECRET,
@@ -16,23 +19,83 @@ export const adminAuthEdgeConfig: NextAuthConfig = {
   session: {
     strategy: "jwt",
     maxAge: ADMIN_SESSION_MAX_AGE_SECONDS,
-    updateAge: 5 * 60,
+    updateAge: 60,
+  },
+  cookies: {
+    sessionToken: {
+      name: secureCookies ? "__Host-buildohub.admin.session" : "buildohub.admin.session",
+      options: {
+        httpOnly: true,
+        sameSite: "strict",
+        path: "/",
+        secure: secureCookies,
+      },
+    },
+    callbackUrl: {
+      name: secureCookies ? "__Host-buildohub.admin.callback" : "buildohub.admin.callback",
+      options: {
+        httpOnly: true,
+        sameSite: "strict",
+        path: "/",
+        secure: secureCookies,
+      },
+    },
+    csrfToken: {
+      name: secureCookies ? "__Host-buildohub.admin.nextauth-csrf" : "buildohub.admin.nextauth-csrf",
+      options: {
+        httpOnly: true,
+        sameSite: "strict",
+        path: "/",
+        secure: secureCookies,
+      },
+    },
+    pkceCodeVerifier: {
+      name: secureCookies ? "__Host-buildohub.admin.pkce" : "buildohub.admin.pkce",
+      options: {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        secure: secureCookies,
+        maxAge: 60 * 15,
+      },
+    },
+    state: {
+      name: secureCookies ? "__Host-buildohub.admin.state" : "buildohub.admin.state",
+      options: {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        secure: secureCookies,
+        maxAge: 60 * 15,
+      },
+    },
   },
   providers: [],
   callbacks: {
     async jwt({ token, user }) {
       if (user) {
+        const u = user as any;
         token.id = user.id;
         token.email = user.email;
-        token.role = (user as any).role || "ADMIN";
+        token.role = u.role || "ADMIN";
         token.name = user.name;
-        token.menus = (user as any).menus || DEFAULT_ADMIN_MENUS;
+        token.menus = u.menus || DEFAULT_ADMIN_MENUS;
+        token.sessionId = u.sessionId ?? null;
+        token.idleExpiresAt = u.idleExpiresAt;
+        token.absExpiresAt = u.absExpiresAt;
         token.refreshedAt = Date.now();
       }
       return token;
     },
     async session({ session, token }) {
+      const now = Date.now();
       if (!token?.email || (token.role !== "ADMIN" && token.role !== "SUPER_ADMIN")) {
+        return { ...session, user: undefined as any };
+      }
+      if (typeof token.absExpiresAt === "number" && now >= token.absExpiresAt) {
+        return { ...session, user: undefined as any };
+      }
+      if (typeof token.idleExpiresAt === "number" && now >= token.idleExpiresAt) {
         return { ...session, user: undefined as any };
       }
       if (session.user) {
@@ -40,9 +103,9 @@ export const adminAuthEdgeConfig: NextAuthConfig = {
         session.user.email = token.email as string;
         (session.user as any).role = token.role as string;
         (session.user as any).menus = (token.menus as string[]) || DEFAULT_ADMIN_MENUS;
+        (session.user as any).sessionId = token.sessionId ?? null;
       }
       return session;
     },
   },
 };
-

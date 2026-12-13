@@ -129,5 +129,76 @@ describe("refreshAdminJwtToken (Admin role/menu periodic refresh)", () => {
     );
     assert.equal(res2, null);
   });
+
+  it("rotates sessionId when menus/role change and returns null when server session is revoked or idle expired", async () => {
+    const { prisma } = makePrisma({
+      id: "adm-1",
+      email: "ops@buildohub.in",
+      name: "Ops",
+      role: "ADMIN",
+      adminMenuPermissions: [{ menu: "vendors" }, { menu: "kyc" }],
+    });
+    const base = 1_700_000_000_000;
+    let rotatedCalls = 0;
+
+    const rotated = await refreshAdminJwtToken(
+      {
+        prisma,
+        sessionOps: {
+          validateAndTouch: async () => ({
+            valid: true,
+            idleExpiresAt: base + 20 * 60_000,
+            absExpiresAt: base + 8 * 60 * 60_000,
+          }),
+          rotate: async () => {
+            rotatedCalls += 1;
+            return {
+              sessionId: "sess-rotated-2",
+              idleExpiresAt: base + 25 * 60_000,
+              absExpiresAt: base + 8 * 60 * 60_000,
+            };
+          },
+          revokeAll: async () => {},
+        },
+      },
+      {
+        token: {
+          id: "adm-1",
+          email: "ops@buildohub.in",
+          role: "ADMIN",
+          menus: ["dashboard"],
+          sessionId: "sess-1",
+          refreshedAt: base,
+        },
+        now: base + ADMIN_ROLE_REFRESH_INTERVAL_MS,
+      }
+    );
+
+    assert.equal(rotatedCalls, 1);
+    assert.equal(rotated?.sessionId, "sess-rotated-2");
+
+    const revoked = await refreshAdminJwtToken(
+      {
+        prisma,
+        sessionOps: {
+          validateAndTouch: async () => ({ valid: false, reason: "Session revoked" }),
+          rotate: async () => ({ sessionId: "x", idleExpiresAt: 0, absExpiresAt: 0 }),
+          revokeAll: async () => {},
+        },
+      },
+      {
+        token: {
+          id: "adm-1",
+          email: "ops@buildohub.in",
+          role: "ADMIN",
+          menus: ["vendors", "kyc"],
+          sessionId: "sess-1",
+          refreshedAt: base,
+        },
+        now: base + 1000,
+      }
+    );
+    assert.equal(revoked, null);
+  });
 });
 

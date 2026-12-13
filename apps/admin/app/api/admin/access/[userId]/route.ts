@@ -2,6 +2,7 @@ import { prisma } from "@matsrc/db";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { allMenus, DEFAULT_ADMIN_MENUS, type AdminMenu } from "@/lib/rbac";
+import { revokeAllAdminSessions } from "@/lib/admin-session";
 
 export async function PATCH(
   request: NextRequest,
@@ -43,6 +44,8 @@ export async function PATCH(
       data: finalMenus.map((menu) => ({ userId: target.id, menu })),
     }),
   ]);
+
+  await revokeAllAdminSessions(prisma as any, target.id, "PERMISSIONS_UPDATED");
 
   return NextResponse.json({ ok: true, menus: finalMenus });
 }

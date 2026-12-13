@@ -169,6 +169,7 @@ model User {
   supplierProfile        SupplierProfile?
   adminCredential        AdminCredential?
   adminMenuPermissions   AdminMenuPermission[]
+  adminSessions          AdminSession[]
   sites                  Site[]                  @relation("BuilderSites")
   tallyLedgerMapping     TallyLedgerMapping?
   sourcingSessions       SourcingSession[]       @relation("UserSourcingSessions")
@@ -214,6 +215,27 @@ model AdminMenuPermission {
 
   @@unique([userId, menu])
   @@index([userId])
+}
+
+model AdminSession {
+  id             String    @id @default(cuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ipHash         String?
+  userAgentHash  String?
+  mfaVerifiedAt  DateTime?
+  lastStepUpAt   DateTime?
+  lastActivityAt DateTime  @default(now())
+  idleExpiresAt  DateTime
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  revokeReason   String?
+  rotatedFromId  String?
+  createdAt      DateTime  @default(now())
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@index([idleExpiresAt])
 }
 
 enum ContactVerificationChannel {

@@ -35,12 +35,13 @@ export class OtpInternalController {
       deliveryTarget?: string | null;
       userId?: string | null;
       purchaseOrderId?: string | null;
+      clientIp?: string | null;
     },
     @Req() req: any
   ) {
     return this.otpService.sendOtp({
       ...body,
-      ip: getTrustedClientIp(req?.headers, req?.ip),
+      ip: body.clientIp?.trim() || getTrustedClientIp(req?.headers, req?.ip),
       userAgent: typeof req?.headers?.["user-agent"] === "string" ? req.headers["user-agent"] : null,
     });
   }
@@ -55,12 +56,13 @@ export class OtpInternalController {
       otp: string;
       userId?: string | null;
       purchaseOrderId?: string | null;
+      clientIp?: string | null;
     },
     @Req() req: any
   ) {
     return this.otpService.verifyOtp({
       ...body,
-      ip: getTrustedClientIp(req?.headers, req?.ip),
+      ip: body.clientIp?.trim() || getTrustedClientIp(req?.headers, req?.ip),
       userAgent: typeof req?.headers?.["user-agent"] === "string" ? req.headers["user-agent"] : null,
     });
   }

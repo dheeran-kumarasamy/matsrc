@@ -21,6 +21,7 @@ export const MENU_CONFIG = [
   { key: "gst", href: "/gst", label: "GST & Advance Configuration", group: "admin" },
   { key: "pricing", href: "/pricing", label: "Price Intelligence", group: "admin" },
   { key: "notifications", href: "/notifications", label: "Notification Engine", group: "admin" },
+  { key: "approvals", href: "/approvals", label: "Approvals (4-Eyes)", group: "admin" },
   { key: "whatsapp-alerts", href: "/whatsapp-alerts", label: "WhatsApp Alerts (Test)", group: "admin" },
   { key: "audit", href: "/audit", label: "Audit Logs", group: "admin" },
   { key: "access", href: "/access", label: "Access Control", group: "admin" },

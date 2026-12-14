@@ -306,4 +306,45 @@ describe("POST /api/auth/verify-otp (Supplier) — Unified Account Identity", ()
     // Replay fails
     expect(await authorizeSupplierCredentials({ loginToken: data.loginToken })).toBeNull();
   });
+
+  it("forwards send-otp and verify-otp through /internal/otp/* when OTP_V2_CENTRALIZED_ENGINE=true", async () => {
+    const prevFlag = process.env.OTP_V2_CENTRALIZED_ENGINE;
+    const prevKey = process.env.INTERNAL_SERVICE_KEY;
+    const prevSecret = process.env.IDENTITY_ASSERTION_SECRET;
+    process.env.OTP_V2_CENTRALIZED_ENGINE = "true";
+    process.env.INTERNAL_SERVICE_KEY = "sup-test-internal-service-key-012345";
+    process.env.IDENTITY_ASSERTION_SECRET = "sup-test-identity-assertion-secret-012345";
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      if (String(url).endsWith("/internal/otp/send")) {
+        return new Response(JSON.stringify({ ok: true, challengeId: "ch-sup-1", maskedTarget: "******0000" }), { status: 200 });
+      }
+      if (String(url).endsWith("/internal/otp/verify")) {
+        return new Response(JSON.stringify({ ok: true, userId: "sup-user-1", identifier: "+919000000000" }), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    try {
+      userFindFirst.mockResolvedValue({ id: "sup-user-1", email: "sup@example.com", whatsappNumber: "+919000000000", phone: "+919000000000" });
+      userFindUnique.mockResolvedValue({ id: "sup-user-1", role: "SUPPLIER", email: "sup@example.com" });
+      userFindUniqueOrThrow.mockResolvedValue({ id: "sup-user-1", email: "sup@example.com", name: "Acme Steel" });
+
+      const { POST: sendPost } = await import("@/app/api/auth/send-otp/route");
+      const sendRes = await sendPost(makeRequest({ channel: "whatsapp", identifier: "9000000000" }));
+      expect(sendRes.status).toBe(200);
+      expect(issueSupplierOtpChallenge).not.toHaveBeenCalled();
+
+      const { POST: verifyPost } = await import("@/app/api/auth/verify-otp/route");
+      const verifyRes = await verifyPost(makeRequest({ channel: "whatsapp", identifier: "9000000000", otp: "123456" }));
+      expect(verifyRes.status).toBe(200);
+      expect(verifySupplierOtpChallenge).not.toHaveBeenCalled();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      fetchSpy.mockRestore();
+      process.env.OTP_V2_CENTRALIZED_ENGINE = prevFlag;
+      process.env.INTERNAL_SERVICE_KEY = prevKey;
+      process.env.IDENTITY_ASSERTION_SECRET = prevSecret;
+    }
+  });
 });

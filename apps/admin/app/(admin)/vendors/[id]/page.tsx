@@ -10,13 +10,24 @@ import {
   type VendorBuyerRatingItem,
   type VendorOrderOption,
 } from "@/components/admin/AdminVendorReviewPanel";
+import { RevealPiiCard } from "@/components/admin/RevealPiiCard";
 import { VendorDecisionActions } from "@/components/admin/VendorDecisionActions";
 import { requireMenu } from "@/lib/rbac";
 
 type VendorDetailResponse = {
   id: string;
   name: string | null;
-  supplierProfile: { id: string; companyName: string } | null;
+  email?: string | null;
+  phone?: string | null;
+  whatsappNumber?: string | null;
+  gstin?: string | null;
+  piiMasked?: boolean;
+  supplierProfile: {
+    id: string;
+    companyName: string;
+    gstin?: string | null;
+    bisLicenceNo?: string | null;
+  } | null;
   kycDocuments: Array<{ id: string; type: string; fileUrl: string }>;
   consolidatedRating: ConsolidatedVendorRating | null;
   buyerRatings: VendorBuyerRatingItem[];
@@ -53,6 +64,19 @@ export default async function VendorReviewPage({ params }: Props) {
           <VendorDecisionActions vendorId={params.id} />
         </aside>
       </div>
+
+      <RevealPiiCard
+        targetType="vendor"
+        targetId={vendor?.id ?? params.id}
+        initialMasked={Boolean(vendor?.piiMasked)}
+        initialData={{
+          email: vendor?.email ?? null,
+          phone: vendor?.phone ?? null,
+          whatsappNumber: vendor?.whatsappNumber ?? null,
+          gstin: vendor?.gstin ?? vendor?.supplierProfile?.gstin ?? null,
+          bisLicenceNo: vendor?.supplierProfile?.bisLicenceNo ?? null,
+        }}
+      />
 
       <AdminVendorReviewPanel
         vendorId={vendor?.id ?? params.id}

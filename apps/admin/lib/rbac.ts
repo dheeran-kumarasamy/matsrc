@@ -73,6 +73,15 @@ export async function requireAdminAccess() {
 
 export async function requireMenu(menu: AdminMenu) {
   const access = await requireAdminAccess();
+  if (menu === "approvals") {
+    if (
+      access.role === "SUPER_ADMIN" ||
+      access.menus.includes("approvals") ||
+      access.menus.includes("supplier-invoices")
+    ) {
+      return access;
+    }
+  }
   if (!access.menus.includes(menu)) {
     redirect("/forbidden");
   }

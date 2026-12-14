@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
-import { adminApiGet, adminApiPost } from "@/lib/api-client";
+import { AdminApiError, adminApiGet, adminApiPost } from "@/lib/api-client";
 import { formatCurrency } from "@/lib/currency";
+import { StepUpModal } from "./StepUpModal";
 
 type SupplierPayment = {
   id: string;
@@ -52,13 +54,27 @@ export function SupplierPaymentPanel({ supplierInvoiceId }: { supplierInvoiceId:
   const [remarks, setRemarks] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [fourEyesNotice, setFourEyesNotice] = useState<{ approvalId: string; thresholdInr?: number; message: string } | null>(null);
+  const [approvedRequests, setApprovedRequests] = useState<Array<{ id: string; amountInr: number | string | null; payload: Record<string, unknown> }>>([]);
+  const [stepUpOpen, setStepUpOpen] = useState(false);
+  const [pendingApprovalRetry, setPendingApprovalRetry] = useState<string | undefined>(undefined);
 
   async function load() {
     setLoading(true);
     setError(null);
     try {
-      const data = await adminApiGet<PaymentSummary>(`/admin/supplier-invoices/${supplierInvoiceId}/payments`);
+      const [data, approvals] = await Promise.all([
+        adminApiGet<PaymentSummary>(`/admin/supplier-invoices/${supplierInvoiceId}/payments`),
+        adminApiGet<Array<{ id: string; action: string; entityType: string; entityId: string; amountInr: number | string | null; payload: Record<string, unknown> }>>(
+          "/admin/approvals?status=APPROVED"
+        ).catch(() => []),
+      ]);
       setSummary(data);
+      setApprovedRequests(
+        approvals.filter(
+          (a) => a.action === "SUPPLIER_PAYOUT" && a.entityType === "SupplierInvoice" && a.entityId === supplierInvoiceId
+        )
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load payment summary");
     } finally {
@@ -71,14 +87,15 @@ export function SupplierPaymentPanel({ supplierInvoiceId }: { supplierInvoiceId:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supplierInvoiceId]);
 
-  async function submitPayment() {
+  async function submitPayment(overrideApprovalId?: string, overridePayload?: Record<string, unknown>) {
     setFormError(null);
-    const parsedAmount = parseFloat(amount);
+    const parsedAmount = overridePayload ? Number(overridePayload.amount ?? 0) : parseFloat(amount);
+    const effectiveDate = typeof overridePayload?.paymentDate === "string" ? overridePayload.paymentDate : paymentDate;
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       setFormError("Enter a valid payment amount greater than zero");
       return;
     }
-    if (!paymentDate) {
+    if (!effectiveDate) {
       setFormError("Enter a payment date");
       return;
     }
@@ -87,21 +104,33 @@ export function SupplierPaymentPanel({ supplierInvoiceId }: { supplierInvoiceId:
     try {
       await adminApiPost(`/admin/supplier-invoices/${supplierInvoiceId}/payments`, {
         amount: parsedAmount,
-        paymentDate,
-        paymentMethod: paymentMethod || undefined,
-        paymentReference: paymentReference.trim() || undefined,
-        remarks: remarks.trim() || undefined,
+        paymentDate: effectiveDate,
+        paymentMethod: typeof overridePayload?.paymentMethod === "string" ? overridePayload.paymentMethod : paymentMethod || undefined,
+        paymentReference: typeof overridePayload?.paymentReference === "string" ? overridePayload.paymentReference : paymentReference.trim() || undefined,
+        remarks: typeof overridePayload?.remarks === "string" ? overridePayload.remarks : remarks.trim() || undefined,
+        approvalId: overrideApprovalId || undefined,
       });
       setAmount("");
       setPaymentReference("");
       setRemarks("");
+      setFourEyesNotice(null);
+      setPendingApprovalRetry(undefined);
       // Refresh the balance/history from the server — never computed
       // client-side from the just-submitted form values, so the displayed
       // outstanding balance always reflects the authoritative server state
       // (including any concurrent payment recorded by another admin).
       await load();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Failed to record payment");
+      if (err instanceof AdminApiError && err.code === "STEP_UP_REQUIRED") {
+        setPendingApprovalRetry(overrideApprovalId);
+        setStepUpOpen(true);
+      } else if (err instanceof AdminApiError && err.code === "FOUR_EYES_APPROVAL_REQUIRED") {
+        const approvalId = typeof err.data?.approvalId === "string" ? err.data.approvalId : "";
+        const thresholdInr = typeof err.data?.thresholdInr === "number" ? err.data.thresholdInr : undefined;
+        setFourEyesNotice({ approvalId, thresholdInr, message: err.message });
+      } else {
+        setFormError(err instanceof Error ? err.message : "Failed to record payment");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -151,6 +180,40 @@ export function SupplierPaymentPanel({ supplierInvoiceId }: { supplierInvoiceId:
       </div>
 
       {formError ? <p className="mt-3 text-sm font-semibold text-red-700">{formError}</p> : null}
+
+      {fourEyesNotice ? (
+        <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+          <p className="font-bold">{fourEyesNotice.message}</p>
+          <p className="mt-1">
+            Approval Request ID: <span className="font-mono">{fourEyesNotice.approvalId || "created"}</span>. A second admin must approve it on{" "}
+            <Link href="/approvals" className="font-bold underline">
+              Four-Eyes Approvals →
+            </Link>
+          </p>
+        </div>
+      ) : null}
+
+      {approvedRequests.length > 0 ? (
+        <div className="mt-3 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+          <p className="font-bold">Approved Four-Eyes Payout Request Ready</p>
+          {approvedRequests.map((req) => (
+            <div key={req.id} className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                Request <span className="font-mono">{req.id}</span> ·{" "}
+                {formatCurrency(Number(req.payload?.amount ?? req.amountInr ?? 0))}
+              </span>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void submitPayment(req.id, req.payload)}
+                className="rounded-lg bg-emerald-700 px-3 py-1 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                {submitting ? "…" : "Execute Approved Payout"}
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
 
       {remainingBalance > 0.009 ? (
         <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -245,6 +308,18 @@ export function SupplierPaymentPanel({ supplierInvoiceId }: { supplierInvoiceId:
           </ul>
         )}
       </div>
+      <StepUpModal
+        open={stepUpOpen}
+        title="Verify Identity to Record Supplier Payout"
+        onClose={() => setStepUpOpen(false)}
+        onSuccess={() => {
+          setStepUpOpen(false);
+          const matchingReq = pendingApprovalRetry
+            ? approvedRequests.find((r) => r.id === pendingApprovalRetry)
+            : undefined;
+          void submitPayment(pendingApprovalRetry, matchingReq?.payload);
+        }}
+      />
     </section>
   );
 }

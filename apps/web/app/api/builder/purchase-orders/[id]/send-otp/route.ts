@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { PurchaseOrderStatus, OtpPurpose } from "@matsrc/db";
+import { PurchaseOrderStatus, OtpPurpose, isCentralizedOtpEngineEnabled, callCentralizedOtpEndpoint } from "@matsrc/db";
 import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
 import { prisma, getOrCreateBuilder, getUserCtx } from "@/lib/builder-db";
 import { normalizePhone } from "@/lib/contact-verification/validation";
 import { issueOtpChallenge, deliverOtp, deliverOtpViaWhatsApp, checkOtpSendRateLimit } from "@/lib/otp-service";
 import { isPoApprovalOtpRequired } from "@/lib/po-approval-config";
+import { getBackendApiUrl } from "@/lib/service-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -78,6 +79,76 @@ export async function POST(request: Request, { params }: { params: { id: string 
         { error: "No registered WhatsApp number or email on file to send the approval OTP to." },
         { status: 400 }
       );
+    }
+
+    if (isCentralizedOtpEngineEnabled()) {
+      const backendUrl = getBackendApiUrl();
+      if (whatsappTarget) {
+        const waRes = await callCentralizedOtpEndpoint({
+          service: "web",
+          backendUrl,
+          action: "send",
+          clientIp: ip,
+          user: { id: user.id, email: po.builder.email, name: user.name },
+          body: {
+            purpose: OtpPurpose.PO_APPROVAL_OTP,
+            channel: "whatsapp",
+            identifier: po.builder.email,
+            deliveryTarget: whatsappTarget,
+            userId: user.id,
+            purchaseOrderId: po.id,
+          },
+        });
+        if (waRes.ok && waRes.data?.ok) {
+          return NextResponse.json({
+            ok: true,
+            channel: "WHATSAPP",
+            maskedTarget: waRes.data.maskedTarget,
+            message: `OTP sent via WhatsApp to ${waRes.data.maskedTarget}.`,
+          });
+        }
+        if (waRes.data?.code === "COOLDOWN" || waRes.data?.code === "RATE_LIMITED" || waRes.status === 429) {
+          return NextResponse.json(
+            { error: waRes.data?.message || "Too many OTP requests. Please try again later." },
+            { status: 429 }
+          );
+        }
+        if (!realEmail) {
+          return NextResponse.json(
+            { error: waRes.data?.message || "Unable to send OTP via WhatsApp." },
+            { status: 503 }
+          );
+        }
+      }
+
+      const emailRes = await callCentralizedOtpEndpoint({
+        service: "web",
+        backendUrl,
+        action: "send",
+        clientIp: ip,
+        user: { id: user.id, email: po.builder.email, name: user.name },
+        body: {
+          purpose: OtpPurpose.PO_APPROVAL_OTP,
+          channel: "email",
+          identifier: po.builder.email,
+          deliveryTarget: realEmail,
+          userId: user.id,
+          purchaseOrderId: po.id,
+        },
+      });
+      if (!emailRes.ok || !emailRes.data?.ok) {
+        const status = emailRes.data?.code === "COOLDOWN" || emailRes.data?.code === "RATE_LIMITED" || emailRes.status === 429 ? 429 : 503;
+        return NextResponse.json(
+          { error: emailRes.data?.message || "Unable to send approval OTP." },
+          { status }
+        );
+      }
+      return NextResponse.json({
+        ok: true,
+        channel: "EMAIL",
+        maskedTarget: emailRes.data.maskedTarget,
+        message: `OTP sent to your registered email (${emailRes.data.maskedTarget}).`,
+      });
     }
 
     // Scoped to (purpose, identifier=po.builder.email, purchaseOrderId) — matches

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { RatingStarsInput } from "./RatingStarsInput";
+import { RevealPiiCard } from "./RevealPiiCard";
 
 export type BuyerRiskTierValue = "PREFERRED" | "STANDARD" | "WATCHLIST" | "HIGH_RISK";
 
@@ -50,6 +51,7 @@ export type BuyerProfileDetail = {
   billingState: string | null;
   billingPincode: string | null;
   paymentDueDays: number;
+  piiMasked?: boolean;
   creditProfile?: {
     bankGuaranteeEnabled: boolean;
     bankGuaranteeStatus: string;
@@ -283,6 +285,18 @@ export function BuyerBehaviorRepository({
           </p>
         </div>
       </div>
+
+      <RevealPiiCard
+        targetType="buyer"
+        targetId={buyer.id}
+        initialMasked={Boolean(buyer.piiMasked)}
+        title="Buyer Contact & Compliance PII"
+        initialData={{
+          email: buyer.email ?? null,
+          phone: buyer.phone ?? null,
+          gstin: buyer.gstin ?? null,
+        }}
+      />
 
       <section className="panel p-5">
         <h2 className="text-sm font-bold uppercase tracking-wide text-slate-700">

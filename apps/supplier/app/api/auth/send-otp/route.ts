@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma, Role, findIdentity } from "@matsrc/db";
+import { prisma, Role, findIdentity, OtpPurpose, isCentralizedOtpEngineEnabled, callCentralizedOtpEndpoint } from "@matsrc/db";
 import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
+import { getBackendApiUrl } from "@/lib/service-auth";
 import {
   issueSupplierOtpChallenge,
   deliverSupplierOtpViaWhatsApp,
@@ -77,6 +78,50 @@ export async function POST(req: NextRequest) {
       : channel === "email"
         ? await prisma.user.findUnique({ where: { email: identifier } })
         : await prisma.user.findFirst({ where: { phone: identifier, role: Role.SUPPLIER } });
+
+    if (isCentralizedOtpEngineEnabled()) {
+      const deliveryTarget =
+        channel === "whatsapp"
+          ? existingUser?.whatsappNumber?.trim() || existingUser?.phone?.trim() || identifier
+          : identifier;
+      const upstream = await callCentralizedOtpEndpoint({
+        service: "supplier",
+        backendUrl: getBackendApiUrl(),
+        action: "send",
+        clientIp: ip,
+        user: existingUser?.email ? { id: existingUser.id, email: existingUser.email, name: existingUser.name } : null,
+        body: {
+          purpose: OtpPurpose.LOGIN_OTP,
+          channel,
+          identifier,
+          deliveryTarget,
+          userId: existingUser?.id ?? null,
+        },
+      });
+      if (!upstream.ok || !upstream.data?.ok) {
+        const code = upstream.data?.code;
+        if (code === "COOLDOWN" || code === "RATE_LIMITED" || upstream.status === 429) {
+          return NextResponse.json(
+            { message: upstream.data?.message || "Too many OTP requests. Please try again later." },
+            { status: 429 }
+          );
+        }
+        return NextResponse.json(
+          { message: upstream.data?.message || "Verification service temporarily unavailable.", code },
+          { status: 503 }
+        );
+      }
+      const upstreamChannel = channel === "whatsapp" ? "WHATSAPP" : "EMAIL";
+      return NextResponse.json({
+        ok: true,
+        channel: upstreamChannel,
+        maskedTarget: upstream.data.maskedTarget,
+        message:
+          upstreamChannel === "WHATSAPP"
+            ? "We've sent your OTP to WhatsApp."
+            : `We've sent your OTP to your registered email address (${upstream.data.maskedTarget}).`,
+      });
+    }
 
     const issued = await issueSupplierOtpChallenge({
       identifier,

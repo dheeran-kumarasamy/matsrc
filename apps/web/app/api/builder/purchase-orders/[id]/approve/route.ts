@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { PurchaseOrderStatus, notifySupplierPoReceived, OtpPurpose } from "@matsrc/db";
+import { PurchaseOrderStatus, notifySupplierPoReceived, OtpPurpose, isCentralizedOtpEngineEnabled, callCentralizedOtpEndpoint } from "@matsrc/db";
 import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
 import { prisma, getOrCreateBuilder, getUserCtx } from "@/lib/builder-db";
 import { serializePurchaseOrder, purchaseOrderInclude } from "@/lib/purchase-order-utils";
@@ -66,31 +66,54 @@ export async function POST(request: Request, { params }: { params: { id: string 
         return NextResponse.json({ error: "No registered email on file for this account" }, { status: 400 });
       }
 
-      const verifyRateLimit = await checkOtpVerifyRateLimit(`${user.id}:${po.id}`, OtpPurpose.PO_APPROVAL_OTP);
-      if (!verifyRateLimit.allowed) {
-        if (verifyRateLimit.unavailable) {
-          return NextResponse.json({ error: "Verification service temporarily unavailable." }, { status: 503 });
+      if (isCentralizedOtpEngineEnabled()) {
+        const upstream = await callCentralizedOtpEndpoint({
+          service: "web",
+          backendUrl: getBackendApiUrl(),
+          action: "verify",
+          clientIp: getTrustedClientIp(request.headers),
+          user: { id: user.id, email: po.builder.email, name: user.name },
+          body: {
+            purpose: OtpPurpose.PO_APPROVAL_OTP,
+            identifier: po.builder.email,
+            otp,
+            userId: user.id,
+            purchaseOrderId: po.id,
+          },
+        });
+        if (!upstream.ok || !upstream.data?.ok) {
+          const status = upstream.status === 503 ? 503 : upstream.status === 429 || upstream.data?.status === 429 ? 429 : 401;
+          return NextResponse.json(
+            { error: upstream.data?.message || "Invalid or expired verification code." },
+            { status }
+          );
         }
-        return NextResponse.json({ error: "Too many attempts. Please try again later." }, { status: 429 });
-      }
+      } else {
+        const verifyRateLimit = await checkOtpVerifyRateLimit(`${user.id}:${po.id}`, OtpPurpose.PO_APPROVAL_OTP);
+        if (!verifyRateLimit.allowed) {
+          if (verifyRateLimit.unavailable) {
+            return NextResponse.json({ error: "Verification service temporarily unavailable." }, { status: 503 });
+          }
+          return NextResponse.json({ error: "Too many attempts. Please try again later." }, { status: 429 });
+        }
 
-      // Digital approval gate: real OTP verification, not a shape check.
-      // Scoped to purpose + identifier (the builder's own registered email —
-      // the same identifier /send-otp issued the challenge against) + this
-      // exact purchaseOrderId.
-      const verified = await verifyOtpChallenge(
-        {
-          purpose: OtpPurpose.PO_APPROVAL_OTP,
-          identifier: po.builder.email,
-          userId: user.id,
-          purchaseOrderId: po.id,
-        },
-        otp
-      );
+        // Digital approval gate: real OTP verification, not a shape check.
+        // Scoped to purpose + identifier (the builder's own registered email —
+        // the same identifier /send-otp issued the challenge against) + this
+        // exact purchaseOrderId.
+        const verified = await verifyOtpChallenge(
+          {
+            purpose: OtpPurpose.PO_APPROVAL_OTP,
+            identifier: po.builder.email,
+            userId: user.id,
+            purchaseOrderId: po.id,
+          },
+          otp
+        );
 
-      if (!verified.ok) {
-        const status = verified.code === "NOT_FOUND" || verified.code === "EXPIRED" ? 400 : 401;
-        return NextResponse.json({ error: verified.message }, { status });
+        if (!verified.ok) {
+          return NextResponse.json({ error: "Invalid or expired verification code." }, { status: 401 });
+        }
       }
     }
 

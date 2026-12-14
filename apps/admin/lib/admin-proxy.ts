@@ -248,6 +248,11 @@ export function isAllowedAdminProxyRoute(slug: string, method: string): boolean 
   }
   if (m === 'GET' && slug === 'admin/whatsapp-escalations') return true;
 
+  // 20. Four-Eyes Approvals & Audited PII Reveal
+  if (m === 'GET' && slug === 'admin/approvals') return true;
+  if (m === 'POST' && /^admin\/approvals\/[a-zA-Z0-9_-]+\/(approve|reject)$/.test(slug)) return true;
+  if (m === 'POST' && slug === 'admin/pii/reveal') return true;
+
   // All other routes (including builder/* and arbitrary wildcards) are forbidden
   return false;
 }

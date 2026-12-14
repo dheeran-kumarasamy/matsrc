@@ -53,12 +53,20 @@ export default async function SupplierInvoicesPage({ searchParams }: { searchPar
             </Link>
           ))}
         </div>
-        <Link
-          href="/reports"
-          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
-        >
-          Bulk Export ZIP →
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/approvals"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+          >
+            Four-Eyes Approvals →
+          </Link>
+          <Link
+            href="/reports"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+          >
+            Bulk Export ZIP →
+          </Link>
+        </div>
       </div>
       <SupplierInvoiceQueue items={items} />
     </div>

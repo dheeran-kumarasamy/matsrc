@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/builder-db";
 import { normalizeEmail, isValidEmailFormat, normalizePhone } from "@/lib/contact-verification/validation";
 import { verifyOtpChallenge, checkOtpVerifyRateLimit } from "@/lib/otp-service";
-import { OtpPurpose, issueOtpLoginToken, resolveOrLinkIdentity, detectCrossIdentityConflict, resolveCrossRoleSafeEmail } from "@matsrc/db";
+import { OtpPurpose, issueOtpLoginToken, resolveOrLinkIdentity, detectCrossIdentityConflict, resolveCrossRoleSafeEmail, isCentralizedOtpEngineEnabled, callCentralizedOtpEndpoint } from "@matsrc/db";
 import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
+import { getBackendApiUrl } from "@/lib/service-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -54,18 +55,41 @@ export async function POST(req: NextRequest) {
     }
 
     const ip = getTrustedClientIp(req.headers);
-    const rateLimit = await checkOtpVerifyRateLimit(identifier, OtpPurpose.LOGIN_OTP, ip);
-    if (!rateLimit.allowed) {
-      if (rateLimit.unavailable) {
-        return NextResponse.json({ message: "Verification service temporarily unavailable." }, { status: 503 });
+    if (isCentralizedOtpEngineEnabled()) {
+      const upstream = await callCentralizedOtpEndpoint({
+        service: "web",
+        backendUrl: getBackendApiUrl(),
+        action: "verify",
+        clientIp: ip,
+        body: {
+          purpose: OtpPurpose.LOGIN_OTP,
+          identifier,
+          otp,
+        },
+      });
+      if (!upstream.ok || !upstream.data?.ok) {
+        if (upstream.status === 503) {
+          return NextResponse.json({ message: "Verification service temporarily unavailable." }, { status: 503 });
+        }
+        if (upstream.status === 429 || upstream.data?.status === 429) {
+          return NextResponse.json({ message: "Too many attempts. Please try again later." }, { status: 429 });
+        }
+        return NextResponse.json({ message: "Invalid or expired verification code." }, { status: 401 });
       }
-      return NextResponse.json({ message: "Too many attempts. Please try again later." }, { status: 429 });
-    }
+    } else {
+      const rateLimit = await checkOtpVerifyRateLimit(identifier, OtpPurpose.LOGIN_OTP, ip);
+      if (!rateLimit.allowed) {
+        if (rateLimit.unavailable) {
+          return NextResponse.json({ message: "Verification service temporarily unavailable." }, { status: 503 });
+        }
+        return NextResponse.json({ message: "Too many attempts. Please try again later." }, { status: 429 });
+      }
 
-    const verified = await verifyOtpChallenge({ purpose: OtpPurpose.LOGIN_OTP, identifier }, otp);
+      const verified = await verifyOtpChallenge({ purpose: OtpPurpose.LOGIN_OTP, identifier }, otp);
 
-    if (!verified.ok) {
-      return NextResponse.json({ message: "Invalid or expired verification code." }, { status: 401 });
+      if (!verified.ok) {
+        return NextResponse.json({ message: "Invalid or expired verification code." }, { status: 401 });
+      }
     }
 
     // Unified Account Identity: resolution now goes through AuthIdentity

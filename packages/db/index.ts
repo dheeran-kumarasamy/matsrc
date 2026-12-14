@@ -69,6 +69,7 @@ export * from "./lib/payment-required-notification";
 // there is exactly one OTP table/lifecycle definition shared with apps/web.
 // See packages/db/lib/otp-challenge.ts for full documentation.
 export * from "./lib/otp-challenge";
+export * from "./lib/otp-centralized-client";
 
 // Unified Account Identity — shared identity-resolution layer (AuthIdentity)
 // used by every login method (WhatsApp OTP, Email OTP, Google) in both the

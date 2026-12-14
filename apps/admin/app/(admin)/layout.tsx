@@ -12,8 +12,16 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     access.menus.includes("orders") ||
     access.menus.includes("payments") ||
     access.menus.includes("supplier-invoices");
+  const canSeeApprovals =
+    access.role === "SUPER_ADMIN" ||
+    access.menus.includes("approvals") ||
+    access.menus.includes("supplier-invoices");
   const links = MENU_CONFIG.filter((menu) =>
-    menu.key === "reports" ? canSeeReports : access.menus.includes(menu.key)
+    menu.key === "reports"
+      ? canSeeReports
+      : menu.key === "approvals"
+        ? canSeeApprovals
+        : access.menus.includes(menu.key)
   ).map((menu) => ({
     href: menu.href,
     label: menu.label,

@@ -1,5 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { hashAuditValue } from "@matsrc/db";
+import { dispatchSecurityAlert } from "@matsrc/db/lib/security-alert-webhook";
+import { incrementFixedWindowCounter } from "@matsrc/db/lib/redis-rate-limit";
 import { PrismaService } from "src/prisma/prisma.service";
 
 export type AuditLogEntry = {
@@ -119,8 +121,91 @@ export class AuditService {
           metadata: params.metadata ?? undefined,
         },
       });
+      await this.evaluateSecurityAlertRules(params).catch(() => {});
     } catch {
       // Non-blocking audit emission fallback
+    }
+  }
+
+  private getIstHour(date: Date = new Date()): number {
+    const istMinutes = date.getUTCHours() * 60 + date.getUTCMinutes() + 330;
+    return Math.floor(((istMinutes % 1440) + 1440) % 1440 / 60);
+  }
+
+  async evaluateSecurityAlertRules(params: {
+    actorId: string;
+    action: string;
+    entityType: string;
+    entityId: string;
+    ip?: string | null;
+  }): Promise<void> {
+    const actor = params.actorId || "anonymous";
+    const action = params.action;
+
+    if (action === "ADMIN_LOGIN_FAILED" || action === "ADMIN_LOGIN_LOCKOUT") {
+      const spikes = await incrementFixedWindowCounter("sec:admin-failed:5m", 5 * 60_000, process.env);
+      if (spikes.totalHits === 10) {
+        await dispatchSecurityAlert({
+          source: "matsrc-api",
+          severity: "P1",
+          eventType: "ADMIN_FAILED_LOGIN_SPIKE",
+          actorId: actor,
+          ip: params.ip ?? null,
+          details: { count5m: spikes.totalHits },
+        });
+      }
+    }
+
+    if (
+      action === "ADMIN_VENDOR_DETAIL_VIEWED" ||
+      action === "ADMIN_KYC_LIST_VIEWED" ||
+      action === "ADMIN_PII_REVEALED"
+    ) {
+      const bulkKyc = await incrementFixedWindowCounter(`sec:kyc-view:5m:${actor}`, 5 * 60_000, process.env);
+      if (bulkKyc.totalHits === 15) {
+        await dispatchSecurityAlert({
+          source: "matsrc-api",
+          severity: "P1",
+          eventType: "ADMIN_BULK_KYC_ACCESS_ALERT",
+          actorId: actor,
+          ip: params.ip ?? null,
+          details: { count5m: bulkKyc.totalHits, action },
+        });
+      }
+    }
+
+    if (
+      action === "ADMIN_BUYER_INVOICES_BULK_EXPORT" ||
+      action === "ADMIN_SUPPLIER_INVOICES_BULK_EXPORT" ||
+      action === "ADMIN_SUPPLIER_RATES_EXPORT" ||
+      action === "ADMIN_ROLE_CHANGED" ||
+      action === "ADMIN_INVITE_CREATED"
+    ) {
+      await dispatchSecurityAlert({
+        source: "matsrc-api",
+        severity: "P2",
+        eventType: action,
+        actorId: actor,
+        ip: params.ip ?? null,
+        details: { entityType: params.entityType, entityId: params.entityId },
+      });
+    }
+
+    if (process.env.ADMIN_OFF_HOURS_ALERT === "true" && action.startsWith("ADMIN_")) {
+      const istHour = this.getIstHour();
+      if (istHour >= 22 || istHour < 6) {
+        const oncePerHour = await incrementFixedWindowCounter(`sec:offhours:1h:${actor}`, 60 * 60_000, process.env);
+        if (oncePerHour.totalHits === 1) {
+          await dispatchSecurityAlert({
+            source: "matsrc-api",
+            severity: "P2",
+            eventType: "ADMIN_OFF_HOURS_ACCESS",
+            actorId: actor,
+            ip: params.ip ?? null,
+            details: { istHour, action },
+          });
+        }
+      }
     }
   }
 }

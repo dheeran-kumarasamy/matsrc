@@ -1,6 +1,7 @@
-import { hashSessionContextValue } from "./admin-session";
+import { dispatchSecurityAlert } from "@matsrc/db/lib/security-alert-webhook";
+import type { SecurityAlertSeverity } from "@matsrc/db/lib/security-alert-webhook";
 
-export type SecurityAlertSeverity = "P0" | "P1" | "P2";
+export type { SecurityAlertSeverity };
 
 export type AdminSecurityAlertEvent = {
   eventType:
@@ -29,34 +30,16 @@ export async function emitAdminSecurityAlert(
   event: AdminSecurityAlertEvent,
   env: NodeJS.ProcessEnv = process.env
 ): Promise<void> {
-  const payload = {
-    source: "matsrc-admin",
-    timestamp: new Date().toISOString(),
-    severity: event.severity,
-    eventType: event.eventType,
-    actorEmail: maskEmailForLog(event.email),
-    ipHash: hashSessionContextValue(event.ip ?? null),
-    details: event.details ?? {},
-  };
-
-  console.warn(`[SECURITY ALERT][${payload.severity}] ${payload.eventType}`, JSON.stringify(payload));
-
-  const webhookUrl = env.SECURITY_ALERT_WEBHOOK_URL?.trim();
-  if (!webhookUrl) return;
-
-  try {
-    await fetch(webhookUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: `[${payload.severity}] ${payload.eventType} (${payload.actorEmail})`,
-        ...payload,
-      }),
-      signal: AbortSignal.timeout(2500),
-      cache: "no-store",
-    });
-  } catch {
-    // Non-blocking alert delivery; already logged to stdout/stderr drains.
-  }
+  await dispatchSecurityAlert(
+    {
+      source: "matsrc-admin",
+      severity: event.severity,
+      eventType: event.eventType,
+      actorMasked: maskEmailForLog(event.email),
+      ip: event.ip ?? null,
+      details: event.details,
+    },
+    env
+  );
 }
 

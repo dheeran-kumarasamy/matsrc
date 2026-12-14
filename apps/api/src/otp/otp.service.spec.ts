@@ -9,6 +9,7 @@ import {
   verifyOtpChallenge,
 } from "@matsrc/db";
 import { resetMemoryRateLimitStore } from "@matsrc/db/lib/redis-rate-limit";
+import { AuditService } from "src/admin/audit/audit.service";
 import { OtpService } from "./otp.service";
 import { MockWhatsAppSendAdapter } from "src/whatsapp/adapters/mock-whatsapp-send.adapter";
 import { WhatsAppAuditHelper } from "src/whatsapp/whatsapp-audit.helper";
@@ -205,6 +206,97 @@ describe("OTP Phase 1 Security Controls", () => {
     const auditPayload = JSON.stringify(auditCreate.mock.calls[0][0]);
     expect(auditPayload).not.toContain("+919876543210");
     expect(auditPayload).toContain("recipientPhoneHash");
+  });
+
+  it("PR 8: OtpService blocks non-+91 country codes and avoids provider calls for unknown/unverified LOGIN_OTP", async () => {
+    vi.stubEnv("OTP_ENUMERATION_PARITY", "true");
+    const createFn = vi.fn();
+    const mockPrisma: any = {
+      otpChallenge: {
+        findFirst: vi.fn(),
+        create: createFn,
+        update: vi.fn(),
+        updateMany: vi.fn(),
+      },
+      $transaction: vi.fn(),
+    };
+    const auditService = { recordAudit: vi.fn().mockResolvedValue(undefined) };
+    const otpService = new OtpService(mockPrisma, auditService as any);
+
+    const intl = await otpService.sendOtp({
+      purpose: "LOGIN_OTP" as any,
+      channel: "whatsapp",
+      identifier: "+14155550100",
+      ip: "198.51.100.3",
+    });
+    expect(intl).toMatchObject({ ok: false, status: 400, code: "UNSUPPORTED_COUNTRY" });
+    expect(createFn).not.toHaveBeenCalled();
+
+    const unknownLogin = await otpService.sendOtp({
+      purpose: "LOGIN_OTP" as any,
+      channel: "whatsapp",
+      identifier: "+919876543210",
+      ip: "198.51.100.4",
+      intent: "login",
+      knownUser: false,
+    });
+    expect(unknownLogin).toMatchObject({
+      ok: true,
+      challengeId: null,
+      maskedTarget: null,
+      message: "If this contact is eligible, a verification code has been sent.",
+    });
+    expect(createFn).not.toHaveBeenCalled();
+
+    const unverifiedEmail = await otpService.sendOtp({
+      purpose: "LOGIN_OTP" as any,
+      channel: "email",
+      identifier: "unverified@example.com",
+      ip: "198.51.100.5",
+      intent: "login",
+      knownUser: true,
+      emailVerified: false,
+    });
+    expect(unverifiedEmail).toMatchObject({
+      ok: true,
+      challengeId: null,
+      maskedTarget: null,
+      message: "If this contact is eligible, a verification code has been sent.",
+    });
+    expect(createFn).not.toHaveBeenCalled();
+  });
+
+  it("PR 8 (WS1.10): AuditService triggers security alerts on login failure spikes and bulk KYC views", async () => {
+    const alertSpy = vi.fn(async () => new Response("ok", { status: 200 }));
+    vi.stubGlobal("fetch", alertSpy);
+    vi.stubEnv("SECURITY_ALERT_WEBHOOK_URL", "https://alerts.example.test/hook");
+
+    const prisma: any = {
+      auditLog: { create: vi.fn().mockResolvedValue({}) },
+    };
+    const audit = new AuditService(prisma);
+
+    for (let i = 0; i < 10; i += 1) {
+      await audit.recordAudit({
+        actorId: "admin-1",
+        action: "ADMIN_LOGIN_FAILED",
+        entityType: "User",
+        entityId: "admin-1",
+        ip: "198.51.100.99",
+      });
+    }
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+
+    for (let i = 0; i < 15; i += 1) {
+      await audit.recordAudit({
+        actorId: "reviewer-1",
+        action: "ADMIN_PII_REVEALED",
+        entityType: "User",
+        entityId: `vendor-${i}`,
+        ip: "198.51.100.55",
+      });
+    }
+    expect(alertSpy).toHaveBeenCalledTimes(2);
   });
 });
 

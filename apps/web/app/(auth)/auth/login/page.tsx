@@ -1,8 +1,9 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useCallback, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { TurnstileWidget } from "@matsrc/ui";
 import { signIn } from "@/lib/auth-client";
 import { authErrorMessage } from "@/lib/auth-error-message";
 import GoogleIcon from "@/components/shared/GoogleIcon";
@@ -56,6 +57,9 @@ function LoginPageInner() {
   // previously the page never read this param at all, so a failed Google
   // login looked identical to the page just doing nothing.
   const [error, setError] = useState(() => authErrorMessage(searchParams.get("error")) || "");
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileReset, setTurnstileReset] = useState(0);
+  const handleTurnstileToken = useCallback((token: string) => setTurnstileToken(token), []);
 
   async function sendOtp(requestChannel: "whatsapp" | "email") {
     setError("");
@@ -66,10 +70,17 @@ function LoginPageInner() {
       const res = await fetch("/api/auth/send-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channel: requestChannel, identifier, name }),
+        body: JSON.stringify({
+          channel: requestChannel,
+          identifier,
+          name,
+          intent: "login",
+          turnstileToken: turnstileToken || undefined,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        setTurnstileReset((v) => v + 1);
         if (requestChannel === "whatsapp") {
           // Never silently fall back to email — record the failure and let
           // the user explicitly choose "Use email OTP instead".
@@ -79,10 +90,12 @@ function LoginPageInner() {
         }
         throw new Error(data.message);
       }
+      setTurnstileReset((v) => v + 1);
       // Surface the ACTUAL delivery channel/target — never a generic "OTP sent".
       setDeliveryMessage(typeof data.message === "string" ? data.message : "");
       setStep("otp");
     } catch (err: any) {
+      setTurnstileReset((v) => v + 1);
       setError(err.message ?? "Failed to send OTP");
     } finally {
       setLoading(false);
@@ -115,10 +128,19 @@ function LoginPageInner() {
       const res = await fetch("/api/auth/verify-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channel, identifier, otp, name }),
+        body: JSON.stringify({
+          channel,
+          identifier,
+          otp,
+          name,
+          turnstileToken: turnstileToken || undefined,
+        }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message);
+      if (!res.ok) {
+        setTurnstileReset((v) => v + 1);
+        throw new Error(data.message);
+      }
 
       if (!data.loginToken) {
         throw new Error("Verification succeeded without a login token. Please try again.");
@@ -195,6 +217,7 @@ function LoginPageInner() {
           <p className="text-xs mb-2" style={{ color: "var(--posh-fg-muted)" }}>
             Enter the WhatsApp-enabled mobile number linked to your Buildohub account. We&apos;ll send your OTP to this number on WhatsApp.
           </p>
+          <TurnstileWidget action="send_otp" onToken={handleTurnstileToken} resetSignal={turnstileReset} />
           {error && <p className="text-red-400 text-xs">{error}</p>}
           <button
             type="submit"
@@ -253,6 +276,7 @@ function LoginPageInner() {
               focusRingColor: "var(--posh-primary)",
             } as React.CSSProperties}
           />
+          <TurnstileWidget action="send_otp" onToken={handleTurnstileToken} resetSignal={turnstileReset} />
           {error && <p className="text-red-400 text-xs">{error}</p>}
           <button
             type="submit"
@@ -301,6 +325,7 @@ function LoginPageInner() {
             className="w-full rounded-xl border px-4 py-3 text-base text-center tracking-widest focus:outline-none focus:ring-2"
             style={{ borderColor: "var(--posh-border)", background: "transparent", color: "var(--posh-fg)" }}
           />
+          <TurnstileWidget action="verify_otp" onToken={handleTurnstileToken} resetSignal={turnstileReset} />
           {error && <p className="text-red-400 text-xs">{error}</p>}
           <button
             type="submit"

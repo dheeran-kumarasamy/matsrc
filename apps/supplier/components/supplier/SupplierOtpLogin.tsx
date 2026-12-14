@@ -1,7 +1,8 @@
 "use client";
 
 import { signIn } from "next-auth/react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import { TurnstileWidget } from "@matsrc/ui";
 
 // Supplier portal's new WhatsApp-primary / email-fallback login OTP widget.
 // Calls apps/supplier/app/api/auth/send-otp and /verify-otp (new routes),
@@ -18,6 +19,10 @@ export function SupplierOtpLogin() {
   const [deliveryMessage, setDeliveryMessage] = useState("");
   const [whatsappFailed, setWhatsappFailed] = useState(false);
   const [error, setError] = useState("");
+  const [intent, setIntent] = useState<"login" | "signup">("login");
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileReset, setTurnstileReset] = useState(0);
+  const handleTurnstileToken = useCallback((token: string) => setTurnstileToken(token), []);
 
   async function sendOtp(requestChannel: "whatsapp" | "email") {
     setError("");
@@ -28,10 +33,16 @@ export function SupplierOtpLogin() {
       const res = await fetch("/api/auth/send-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channel: requestChannel, identifier }),
+        body: JSON.stringify({
+          channel: requestChannel,
+          identifier,
+          intent: requestChannel === "email" ? "login" : intent,
+          turnstileToken: turnstileToken || undefined,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        setTurnstileReset((v) => v + 1);
         if (requestChannel === "whatsapp") {
           // Never silently fall back to email.
           setWhatsappFailed(true);
@@ -40,9 +51,11 @@ export function SupplierOtpLogin() {
         }
         throw new Error(data.message);
       }
+      setTurnstileReset((v) => v + 1);
       setDeliveryMessage(typeof data.message === "string" ? data.message : "");
       setStep("otp");
     } catch (err: any) {
+      setTurnstileReset((v) => v + 1);
       setError(err.message ?? "Failed to send OTP");
     } finally {
       setLoading(false);
@@ -70,10 +83,18 @@ export function SupplierOtpLogin() {
       const res = await fetch("/api/auth/verify-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channel, identifier, otp }),
+        body: JSON.stringify({
+          channel,
+          identifier,
+          otp,
+          turnstileToken: turnstileToken || undefined,
+        }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message);
+      if (!res.ok) {
+        setTurnstileReset((v) => v + 1);
+        throw new Error(data.message);
+      }
 
       if (!data.loginToken) {
         throw new Error("Verification succeeded without a login token. Please try again.");
@@ -113,6 +134,7 @@ export function SupplierOtpLogin() {
           required
           className="w-full rounded-lg border border-gray-200 px-4 py-2.5 text-base text-center tracking-widest focus:outline-none focus:ring-2 focus:ring-emerald-500"
         />
+        <TurnstileWidget action="verify_otp" onToken={handleTurnstileToken} resetSignal={turnstileReset} />
         {error && <p className="text-red-500 text-xs">{error}</p>}
         <button
           type="submit"
@@ -145,6 +167,7 @@ export function SupplierOtpLogin() {
           required
           className="w-full rounded-lg border border-gray-200 px-4 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-emerald-500"
         />
+        <TurnstileWidget action="send_otp" onToken={handleTurnstileToken} resetSignal={turnstileReset} />
         {error && <p className="text-red-500 text-xs">{error}</p>}
         <button type="submit" disabled={loading} className="w-full rounded-lg bg-emerald-600 text-white py-2.5 text-sm font-medium disabled:opacity-50 mt-2">
           {loading ? "Sending..." : "Send OTP via email"}
@@ -166,6 +189,22 @@ export function SupplierOtpLogin() {
 
   return (
     <form onSubmit={handleSendOtp} className="space-y-2">
+      <div className="flex rounded-lg border border-gray-200 overflow-hidden mb-1">
+        <button
+          type="button"
+          onClick={() => setIntent("login")}
+          className={`flex-1 py-1.5 text-xs font-semibold ${intent === "login" ? "bg-emerald-600 text-white" : "text-gray-600"}`}
+        >
+          Existing Supplier
+        </button>
+        <button
+          type="button"
+          onClick={() => setIntent("signup")}
+          className={`flex-1 py-1.5 text-xs font-semibold ${intent === "signup" ? "bg-emerald-600 text-white" : "text-gray-600"}`}
+        >
+          New Supplier Sign-Up
+        </button>
+      </div>
       <label className="block text-sm font-medium text-gray-800 mb-1">WhatsApp mobile number</label>
       <input
         type="tel"
@@ -179,6 +218,7 @@ export function SupplierOtpLogin() {
       <p className="text-xs text-gray-500 mb-2">
         Enter the WhatsApp-enabled mobile number linked to your Buildohub account. We&apos;ll send your OTP to this number on WhatsApp.
       </p>
+      <TurnstileWidget action="send_otp" onToken={handleTurnstileToken} resetSignal={turnstileReset} />
       {error && <p className="text-red-500 text-xs">{error}</p>}
       <button type="submit" disabled={loading} className="w-full rounded-lg bg-emerald-600 text-white py-2.5 text-sm font-medium disabled:opacity-50 mt-2">
         {loading ? "Sending..." : "Send OTP on WhatsApp"}

@@ -5,6 +5,7 @@
 // vitest.config.ts include pattern ("lib/**/*.spec.ts").
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { resetMemoryRateLimitStore } from "@matsrc/db/lib/redis-rate-limit";
 
 const userFindUnique = vi.fn();
 const userFindFirst = vi.fn();
@@ -82,7 +83,7 @@ const issueSupplierOtpChallenge = vi.fn();
 const verifySupplierOtpChallenge = vi.fn();
 const deliverSupplierOtpViaWhatsApp = vi.fn();
 const deliverSupplierOtpViaEmail = vi.fn();
-const normalizeSupplierPhone = vi.fn((phone: string) => (phone === "9000000000" ? "+919000000000" : null));
+const normalizeSupplierPhone = vi.fn((phone: string): string | null => (phone === "9000000000" ? "+919000000000" : null));
 const checkSupplierOtpSendRateLimit = vi.fn((..._args: unknown[]) => ({ allowed: true, remaining: 10, retryAfterMs: 0 }));
 const checkSupplierOtpVerifyRateLimit = vi.fn((..._args: unknown[]) => ({ allowed: true, remaining: 10, retryAfterMs: 0 }));
 
@@ -102,6 +103,7 @@ function makeRequest(body: unknown): any {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetMemoryRateLimitStore();
   otpChallengeRows.length = 0;
   process.env.AUTH_SECRET = "supplier-test-auth-secret-value";
   normalizeSupplierPhone.mockImplementation((phone: string) => (phone === "9000000000" ? "+919000000000" : null));
@@ -345,6 +347,40 @@ describe("POST /api/auth/verify-otp (Supplier) — Unified Account Identity", ()
       process.env.OTP_V2_CENTRALIZED_ENGINE = prevFlag;
       process.env.INTERNAL_SERVICE_KEY = prevKey;
       process.env.IDENTITY_ASSERTION_SECRET = prevSecret;
+    }
+  });
+
+  it("PR 8: rejects non-+91 numbers, requires verified email under parity mode, and enforces Turnstile when enabled", async () => {
+    const prevParity = process.env.OTP_ENUMERATION_PARITY;
+    const prevBot = process.env.OTP_BOT_CHALLENGE_ENABLED;
+    const prevSecret = process.env.TURNSTILE_SECRET_KEY;
+
+    try {
+      const { POST } = await import("@/app/api/auth/send-otp/route");
+
+      // Non-+91 number rejected before issuing challenge
+      normalizeSupplierPhone.mockReturnValueOnce("+14155550100");
+      const intlRes = await POST(makeRequest({ channel: "whatsapp", identifier: "+14155550100" }));
+      expect(intlRes.status).toBe(400);
+      expect(issueSupplierOtpChallenge).not.toHaveBeenCalled();
+
+      // Unverified email returns silent generic 200 under OTP_ENUMERATION_PARITY=true
+      process.env.OTP_ENUMERATION_PARITY = "true";
+      userFindUnique.mockResolvedValue({ id: "sup-1", email: "sup@example.com", emailVerifiedAt: null });
+      const emailRes = await POST(makeRequest({ channel: "email", identifier: "sup@example.com" }));
+      expect(emailRes.status).toBe(200);
+      expect(deliverSupplierOtpViaEmail).not.toHaveBeenCalled();
+
+      // Missing Turnstile rejected with 403 when OTP_BOT_CHALLENGE_ENABLED=true
+      resetMemoryRateLimitStore();
+      process.env.OTP_BOT_CHALLENGE_ENABLED = "true";
+      process.env.TURNSTILE_SECRET_KEY = "turnstile-secret";
+      const botRes = await POST(makeRequest({ channel: "whatsapp", identifier: "9000000000" }));
+      expect(botRes.status).toBe(403);
+    } finally {
+      process.env.OTP_ENUMERATION_PARITY = prevParity;
+      process.env.OTP_BOT_CHALLENGE_ENABLED = prevBot;
+      process.env.TURNSTILE_SECRET_KEY = prevSecret;
     }
   });
 });

@@ -6,6 +6,7 @@
 // actual route handlers via the "@/..." alias.
 
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetMemoryRateLimitStore } from "@matsrc/db/lib/redis-rate-limit";
 
 const userFindUnique = vi.fn();
 const userFindFirst = vi.fn();
@@ -116,6 +117,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetMemoryRateLimitStore();
   otpChallengeRows.length = 0;
   process.env.AUTH_SECRET = "c20-test-auth-secret-value";
   checkOtpSendRateLimit.mockReturnValue({ allowed: true, remaining: 10, retryAfterMs: 0 });
@@ -356,6 +358,43 @@ describe("POST /api/auth/verify-otp (C20) — Unified Account Identity", () => {
       process.env.OTP_V2_CENTRALIZED_ENGINE = prevFlag;
       process.env.INTERNAL_SERVICE_KEY = prevKey;
       process.env.IDENTITY_ASSERTION_SECRET = prevSecret;
+    }
+  });
+
+  it("PR 8: rejects non-+91 phones, fails closed on missing Turnstile when enabled, and preserves unknown-account parity", async () => {
+    const prevParity = process.env.OTP_ENUMERATION_PARITY;
+    const prevBot = process.env.OTP_BOT_CHALLENGE_ENABLED;
+    const prevSecret = process.env.TURNSTILE_SECRET_KEY;
+
+    try {
+      const { POST } = await import("@/app/api/auth/send-otp/route");
+
+      // 1. Unsupported country code rejected before DB or provider call
+      const nonInRes = await POST(makeRequest({ channel: "whatsapp", identifier: "+14155550100" }));
+      expect(nonInRes.status).toBe(400);
+      expect(issueOtpChallenge).not.toHaveBeenCalled();
+
+      // 2. Enumeration parity: unknown LOGIN_OTP returns generic 200 without calling provider
+      process.env.OTP_ENUMERATION_PARITY = "true";
+      userFindFirst.mockResolvedValue(null);
+      userFindUnique.mockResolvedValue(null);
+      const parityRes = await POST(makeRequest({ channel: "whatsapp", identifier: "9000000000", intent: "login" }));
+      const parityData = await parityRes.json();
+      expect(parityRes.status).toBe(200);
+      expect(parityData.maskedTarget).toBeNull();
+      expect(issueOtpChallenge).not.toHaveBeenCalled();
+      expect(deliverOtpViaWhatsApp).not.toHaveBeenCalled();
+
+      // 3. Turnstile fail-closed when enabled
+      resetMemoryRateLimitStore();
+      process.env.OTP_BOT_CHALLENGE_ENABLED = "true";
+      process.env.TURNSTILE_SECRET_KEY = "turnstile-secret";
+      const botRes = await POST(makeRequest({ channel: "whatsapp", identifier: "9000000000" }));
+      expect(botRes.status).toBe(403);
+    } finally {
+      process.env.OTP_ENUMERATION_PARITY = prevParity;
+      process.env.OTP_BOT_CHALLENGE_ENABLED = prevBot;
+      process.env.TURNSTILE_SECRET_KEY = prevSecret;
     }
   });
 });

@@ -430,10 +430,35 @@ async function getFixedWindowCount(key, env = process.env, options = {}) {
   };
 }
 
+async function resetFixedWindowCounter(key, env = process.env) {
+  const redisKey = `rl:fw:${key}`;
+  memoryFixedBuckets.delete(redisKey);
+
+  const rest = getUpstashRestConfig(env);
+  if (rest) {
+    try {
+      await runUpstashRestPipeline(rest, [["DEL", redisKey]]);
+      return;
+    } catch {
+      // ignore
+    }
+  }
+
+  const redis = await getIoRedisClient(env);
+  if (redis) {
+    try {
+      await redis.del(redisKey);
+    } catch {
+      // ignore
+    }
+  }
+}
+
 module.exports = {
   consumeSlidingWindowRateLimit,
   incrementFixedWindowCounter,
   getFixedWindowCount,
+  resetFixedWindowCounter,
   runWithDistributedIdempotency,
   resetMemoryRateLimitStore,
 };

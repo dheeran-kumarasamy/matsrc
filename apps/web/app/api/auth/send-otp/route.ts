@@ -2,7 +2,22 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/builder-db";
 import { normalizeEmail, isValidEmailFormat, normalizePhone } from "@/lib/contact-verification/validation";
 import { issueOtpChallenge, deliverOtp, deliverOtpViaWhatsApp, checkOtpSendRateLimit } from "@/lib/otp-service";
-import { OtpPurpose, Role, findIdentity, isCentralizedOtpEngineEnabled, callCentralizedOtpEndpoint } from "@matsrc/db";
+import {
+  OtpPurpose,
+  Role,
+  callCentralizedOtpEndpoint,
+  findIdentity,
+  hashOtpIdentifier,
+  isCentralizedOtpEngineEnabled,
+} from "@matsrc/db";
+import {
+  enforceOtpSendAbuseGuards,
+  ensureConstantResponseFloor,
+  isAllowedOtpPhoneCountry,
+  isOtpEnumerationParityEnabled,
+  resolveOrMintOtpDeviceCookie,
+  verifyTurnstileToken,
+} from "@matsrc/db/lib/otp-abuse-guards";
 import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
 import { getBackendApiUrl } from "@/lib/service-auth";
 
@@ -32,22 +47,39 @@ export const dynamic = "force-dynamic";
 //   5. Return an HONEST delivery result — never claim WhatsApp/SMS was sent
 //      when it wasn't, never a generic success if nothing was delivered.
 export async function POST(req: NextRequest) {
+  const startedAt = Date.now();
+  const device = resolveOrMintOtpDeviceCookie({ cookieHeader: req.headers.get("cookie") });
+  const withDeviceCookie = (res: NextResponse) => {
+    if (device.setCookieValue) {
+      res.cookies.set(device.cookieName, device.setCookieValue, {
+        httpOnly: true,
+        secure: device.isHttps,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 30 * 24 * 60 * 60,
+      });
+    }
+    return res;
+  };
+
   try {
     const body = await req.json().catch(() => null);
     const rawChannel = body?.channel;
-    // "phone" is a legacy alias for "whatsapp" (older client code / the
-    // registration page still sends "phone") — both resolve to a WhatsApp
-    // delivery attempt against the normalized phone identifier.
     const channel: "whatsapp" | "email" = rawChannel === "email" ? "email" : rawChannel === "whatsapp" || rawChannel === "phone" ? "whatsapp" : (null as any);
     const rawIdentifier = typeof body?.identifier === "string" ? body.identifier.trim() : "";
+    const intent: "login" | "signup" = body?.intent === "signup" ? "signup" : "login";
+    const turnstileToken = typeof body?.turnstileToken === "string" ? body.turnstileToken : null;
+    const hostname = req.headers.get("host")?.split(":")[0] ?? null;
 
     if (channel !== "whatsapp" && channel !== "email") {
-      return NextResponse.json({ message: "Choose WhatsApp or email." }, { status: 400 });
+      return withDeviceCookie(NextResponse.json({ message: "Choose WhatsApp or email." }, { status: 400 }));
     }
     if (!rawIdentifier) {
-      return NextResponse.json(
-        { message: channel === "whatsapp" ? "Enter your WhatsApp number." : "Enter your email address." },
-        { status: 400 }
+      return withDeviceCookie(
+        NextResponse.json(
+          { message: channel === "whatsapp" ? "Enter your WhatsApp number." : "Enter your email address." },
+          { status: 400 }
+        )
       );
     }
 
@@ -55,9 +87,13 @@ export async function POST(req: NextRequest) {
     const ipLimit = await checkOtpSendRateLimit(ip);
     if (!ipLimit.allowed) {
       if (ipLimit.unavailable) {
-        return NextResponse.json({ message: "Verification service temporarily unavailable." }, { status: 503 });
+        return withDeviceCookie(
+          NextResponse.json({ message: "Verification service temporarily unavailable." }, { status: 503 })
+        );
       }
-      return NextResponse.json({ message: "Too many OTP requests. Please try again later." }, { status: 429 });
+      return withDeviceCookie(
+        NextResponse.json({ message: "Too many OTP requests. Please try again later." }, { status: 429 })
+      );
     }
 
     let identifier: string | null;
@@ -67,24 +103,23 @@ export async function POST(req: NextRequest) {
       identifier = normalizePhone(rawIdentifier);
     }
     if (!identifier) {
-      return NextResponse.json(
-        { message: channel === "whatsapp" ? "Enter a valid WhatsApp number." : "Enter a valid email address." },
-        { status: 400 }
+      return withDeviceCookie(
+        NextResponse.json(
+          { message: channel === "whatsapp" ? "Enter a valid WhatsApp number." : "Enter a valid email address." },
+          { status: 400 }
+        )
       );
     }
 
-    // Unified Account Identity: prefer the AuthIdentity lookup (provider +
-    // identifier + role=BUILDER) so a previously-linked WhatsApp/email
-    // identity resolves to its User even if that User's legacy `phone`
-    // field was never populated/backfilled. Falls back to the pre-existing
-    // lookups (email unique / phone+role) for Users that haven't been
-    // linked into AuthIdentity yet — this is read-only here (send-otp never
-    // creates or links identities itself; only verify-otp does).
-    //
-    // NOTE: `phone` is intentionally NOT a unique field (see schema.prisma
-    // comment — the same phone number can now legitimately belong to both
-    // a Buyer and a Supplier account, keyed by their distinct portal-scoped
-    // emails) — findFirst(), not findUnique(), is required here.
+    if (channel === "whatsapp" && !isAllowedOtpPhoneCountry(identifier).allowed) {
+      return withDeviceCookie(
+        NextResponse.json(
+          { message: "Verification is currently supported only for approved country codes.", code: "UNSUPPORTED_COUNTRY" },
+          { status: 400 }
+        )
+      );
+    }
+
     const linkedIdentity = await findIdentity(prisma as any, {
       provider: channel === "email" ? "EMAIL" : "WHATSAPP",
       providerIdentifier: identifier,
@@ -95,6 +130,11 @@ export async function POST(req: NextRequest) {
       : channel === "email"
         ? await prisma.user.findUnique({ where: { email: identifier } })
         : await prisma.user.findFirst({ where: { phone: identifier, role: Role.BUILDER } });
+
+    const isPlaceholderEmail = Boolean(existingUser?.email && /@(?:supplier\.)?phone\.buildohub\.in$/i.test(existingUser.email));
+    const hasVerifiedRealEmail = Boolean(existingUser && !isPlaceholderEmail && (existingUser as any).emailVerifiedAt);
+    const alertEmail = hasVerifiedRealEmail ? existingUser!.email : null;
+    const parityEnabled = isOtpEnumerationParityEnabled();
 
     if (isCentralizedOtpEngineEnabled()) {
       const deliveryTarget =
@@ -113,31 +153,97 @@ export async function POST(req: NextRequest) {
           identifier,
           deliveryTarget,
           userId: existingUser?.id ?? null,
+          deviceIdHash: device.deviceIdHash,
+          turnstileToken,
+          hostname,
+          intent,
+          knownUser: Boolean(existingUser),
+          emailVerified: hasVerifiedRealEmail,
+          alertEmail,
         },
       });
       if (!upstream.ok || !upstream.data?.ok) {
         const code = upstream.data?.code;
-        if (code === "COOLDOWN" || code === "RATE_LIMITED" || upstream.status === 429) {
-          return NextResponse.json(
-            { message: upstream.data?.message || "Too many OTP requests. Please try again later." },
-            { status: 429 }
+        if (upstream.status === 400 || code === "UNSUPPORTED_COUNTRY") {
+          return withDeviceCookie(
+            NextResponse.json({ message: upstream.data?.message || "Invalid request.", code }, { status: 400 })
           );
         }
-        return NextResponse.json(
-          { message: upstream.data?.message || "Verification service temporarily unavailable.", code },
-          { status: 503 }
+        if (upstream.status === 403 || code === "BOT_CHALLENGE_REQUIRED" || code === "BOT_CHALLENGE_FAILED") {
+          return withDeviceCookie(
+            NextResponse.json({ message: upstream.data?.message || "Human verification failed.", code }, { status: 403 })
+          );
+        }
+        if (code === "COOLDOWN" || code === "RATE_LIMITED" || upstream.status === 429) {
+          return withDeviceCookie(
+            NextResponse.json(
+              { message: upstream.data?.message || "Too many OTP requests. Please try again later.", code },
+              { status: 429 }
+            )
+          );
+        }
+        return withDeviceCookie(
+          NextResponse.json(
+            { message: upstream.data?.message || "Verification service temporarily unavailable.", code },
+            { status: 503 }
+          )
         );
       }
       const upstreamChannel = channel === "whatsapp" ? "WHATSAPP" : "EMAIL";
-      return NextResponse.json({
-        ok: true,
-        channel: upstreamChannel,
-        maskedTarget: upstream.data.maskedTarget,
-        message:
-          upstreamChannel === "WHATSAPP"
-            ? "We've sent your OTP to WhatsApp."
-            : `We've sent your OTP to your registered email address (${upstream.data.maskedTarget}).`,
-      });
+      return withDeviceCookie(
+        NextResponse.json({
+          ok: true,
+          channel: upstreamChannel,
+          maskedTarget: parityEnabled ? null : upstream.data.maskedTarget,
+          message: parityEnabled
+            ? "If this contact is eligible, a verification code has been sent."
+            : upstreamChannel === "WHATSAPP"
+              ? "We've sent your OTP to WhatsApp."
+              : `We've sent your OTP to your registered email address (${upstream.data.maskedTarget}).`,
+        })
+      );
+    }
+
+    const turnstile = await verifyTurnstileToken({
+      token: turnstileToken,
+      remoteIp: ip,
+      expectedAction: "send_otp",
+      expectedHostname: hostname,
+    });
+    if (!turnstile.ok) {
+      return withDeviceCookie(
+        NextResponse.json({ message: turnstile.message, code: turnstile.code }, { status: turnstile.status })
+      );
+    }
+
+    const accountKey = existingUser
+      ? `uid:${existingUser.id}`
+      : `id:${hashOtpIdentifier(identifier, OtpPurpose.LOGIN_OTP)}`;
+    const abuseGuard = await enforceOtpSendAbuseGuards({
+      accountKey,
+      ip,
+      deviceIdHash: device.deviceIdHash,
+      intent,
+    });
+    if (!abuseGuard.ok) {
+      return withDeviceCookie(
+        NextResponse.json({ message: abuseGuard.message, code: abuseGuard.code }, { status: abuseGuard.status })
+      );
+    }
+
+    if (
+      parityEnabled &&
+      ((intent !== "signup" && !existingUser) || (channel === "email" && !hasVerifiedRealEmail))
+    ) {
+      await ensureConstantResponseFloor(startedAt, 180, 120);
+      return withDeviceCookie(
+        NextResponse.json({
+          ok: true,
+          channel: channel === "whatsapp" ? "WHATSAPP" : "EMAIL",
+          maskedTarget: null,
+          message: "If this contact is eligible, a verification code has been sent.",
+        })
+      );
     }
 
     const issued = await issueOtpChallenge({
@@ -147,49 +253,56 @@ export async function POST(req: NextRequest) {
     });
 
     if (!issued.ok) {
-      return NextResponse.json({ message: issued.message }, { status: 429 });
+      return withDeviceCookie(NextResponse.json({ message: issued.message }, { status: 429 }));
     }
 
     if (channel === "whatsapp") {
-      // Existing Buildohub convention: whatsappNumber -> phone fallback (see
-      // resolveRecipient() in apps/api/src/notifications/notification.service.ts).
-      // The identifier being authenticated IS the number used for delivery —
-      // never a different user's whatsappNumber — falling back to the
-      // account's own `phone` only when no whatsappNumber is on file.
       const whatsappTarget = existingUser?.whatsappNumber?.trim() || existingUser?.phone?.trim() || identifier;
 
       const delivery = await deliverOtpViaWhatsApp(issued.challengeId, whatsappTarget, issued.otp);
 
       if (!delivery.ok) {
-        return NextResponse.json(
-          { message: delivery.message, code: delivery.code },
-          { status: 503 }
+        return withDeviceCookie(
+          NextResponse.json(
+            { message: delivery.message, code: delivery.code },
+            { status: 503 }
+          )
         );
       }
 
-      return NextResponse.json({
-        ok: true,
-        channel: delivery.channel,
-        maskedTarget: delivery.maskedTarget,
-        message: "We've sent your OTP to WhatsApp.",
-      });
+      if (parityEnabled) await ensureConstantResponseFloor(startedAt, 180, 120);
+      return withDeviceCookie(
+        NextResponse.json({
+          ok: true,
+          channel: delivery.channel,
+          maskedTarget: parityEnabled ? null : delivery.maskedTarget,
+          message: parityEnabled
+            ? "If this contact is eligible, a verification code has been sent."
+            : "We've sent your OTP to WhatsApp.",
+        })
+      );
     }
 
     // channel === "email" (explicit fallback)
     const delivery = await deliverOtp(issued.challengeId, { email: identifier }, issued.otp);
 
     if (!delivery.ok) {
-      return NextResponse.json({ message: delivery.message }, { status: 503 });
+      return withDeviceCookie(NextResponse.json({ message: delivery.message }, { status: 503 }));
     }
 
-    return NextResponse.json({
-      ok: true,
-      channel: delivery.channel,
-      maskedTarget: delivery.maskedTarget,
-      message: `We've sent your OTP to your registered email address (${delivery.maskedTarget}).`,
-    });
+    if (parityEnabled) await ensureConstantResponseFloor(startedAt, 180, 120);
+    return withDeviceCookie(
+      NextResponse.json({
+        ok: true,
+        channel: delivery.channel,
+        maskedTarget: parityEnabled ? null : delivery.maskedTarget,
+        message: parityEnabled
+          ? "If this contact is eligible, a verification code has been sent."
+          : `We've sent your OTP to your registered email address (${delivery.maskedTarget}).`,
+      })
+    );
   } catch (error) {
     console.error("send-otp error:", error);
-    return NextResponse.json({ message: "Failed to send OTP" }, { status: 400 });
+    return withDeviceCookie(NextResponse.json({ message: "Failed to send OTP" }, { status: 400 }));
   }
 }

@@ -16,10 +16,19 @@ import {
   recordOtpDeliveryAttempt,
   verifyOtpChallenge,
 } from "@matsrc/db";
+import {
+  checkAndRecordOtpDeviceIp,
+  clearOtpCooldown,
+  enforceOtpSendAbuseGuards,
+  ensureConstantResponseFloor,
+  isAllowedOtpPhoneCountry,
+  isOtpEnumerationParityEnabled,
+  verifyTurnstileToken,
+} from "@matsrc/db/lib/otp-abuse-guards";
 import { getFixedWindowCount, incrementFixedWindowCounter } from "@matsrc/db/lib/redis-rate-limit";
 import { AuditService } from "src/admin/audit/audit.service";
 import { PrismaService } from "src/prisma/prisma.service";
-import { sendOtpEmailViaSmtp } from "./smtp-send.util";
+import { sendOtpEmailViaSmtp, sendPlainTextEmailViaSmtp } from "./smtp-send.util";
 
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const LOCKOUT_15M_MS = 15 * 60 * 1000;
@@ -57,9 +66,19 @@ export class OtpService implements OnModuleInit {
     purchaseOrderId?: string | null;
     ip?: string | null;
     userAgent?: string | null;
+    deviceIdHash?: string | null;
+    turnstileToken?: string | null;
+    hostname?: string | null;
+    intent?: "login" | "signup";
+    knownUser?: boolean | null;
+    emailVerified?: boolean | null;
+    alertEmail?: string | null;
   }) {
+    const startedAt = Date.now();
     const maskedId = maskOtpIdentifier(params.identifier);
     const idHash = hashOtpIdentifier(params.identifier, params.purpose);
+    const parityEnabled = isOtpEnumerationParityEnabled();
+    const accountKey = params.userId ? `uid:${params.userId}` : `id:${idHash}`;
 
     await this.auditService?.recordAudit({
       actorId: params.userId ?? "anonymous",
@@ -68,8 +87,58 @@ export class OtpService implements OnModuleInit {
       entityId: idHash.slice(0, 24),
       ip: params.ip ?? null,
       userAgent: params.userAgent ?? null,
-      metadata: { purpose: params.purpose, channel: params.channel, identifierMasked: maskedId },
+      metadata: {
+        purpose: params.purpose,
+        channel: params.channel,
+        intent: params.intent ?? "login",
+        identifierMasked: maskedId,
+      },
     });
+
+    const turnstile = await verifyTurnstileToken({
+      token: params.turnstileToken,
+      remoteIp: params.ip,
+      expectedAction: "send_otp",
+      expectedHostname: params.hostname,
+    });
+    if (!turnstile.ok) {
+      await this.auditService?.recordAudit({
+        actorId: params.userId ?? "anonymous",
+        action: "OTP_BOT_CHALLENGE_FAILED",
+        entityType: "OtpChallenge",
+        entityId: idHash.slice(0, 24),
+        ip: params.ip ?? null,
+        userAgent: params.userAgent ?? null,
+        metadata: { purpose: params.purpose, channel: params.channel, code: turnstile.code },
+      });
+      return {
+        ok: false as const,
+        status: turnstile.status,
+        code: turnstile.code,
+        message: turnstile.message,
+      };
+    }
+
+    if (params.channel === "whatsapp") {
+      const countryCheck = isAllowedOtpPhoneCountry(params.identifier);
+      if (!countryCheck.allowed) {
+        await this.auditService?.recordAudit({
+          actorId: params.userId ?? "anonymous",
+          action: "OTP_COUNTRY_BLOCKED",
+          entityType: "OtpChallenge",
+          entityId: idHash.slice(0, 24),
+          ip: params.ip ?? null,
+          userAgent: params.userAgent ?? null,
+          metadata: { purpose: params.purpose, channel: params.channel, identifierMasked: maskedId },
+        });
+        return {
+          ok: false as const,
+          status: 400,
+          code: "UNSUPPORTED_COUNTRY" as const,
+          message: "Verification is currently supported only for approved country codes.",
+        };
+      }
+    }
 
     const lockCheck = await getFixedWindowCount(
       `otp:locked:${params.purpose}:${idHash}`,
@@ -91,9 +160,60 @@ export class OtpService implements OnModuleInit {
       });
       return {
         ok: false as const,
+        status: 429,
         code: "RATE_LIMITED" as const,
         message: "Too many verification attempts. Please try again later.",
         retryAfterMs: lockCheck.timeToExpireMs,
+      };
+    }
+
+    const sendGuard = await enforceOtpSendAbuseGuards({
+      accountKey,
+      ip: params.ip,
+      deviceIdHash: params.deviceIdHash,
+      intent: params.intent ?? "login",
+    });
+    if (!sendGuard.ok) {
+      await this.auditService?.recordAudit({
+        actorId: params.userId ?? "anonymous",
+        action: sendGuard.code === "OTP_CIRCUIT_OPEN" || sendGuard.code === "OTP_DAILY_CAP_REACHED" ? "OTP_CIRCUIT_OPEN" : "OTP_RATE_LIMITED",
+        entityType: "OtpChallenge",
+        entityId: idHash.slice(0, 24),
+        ip: params.ip ?? null,
+        userAgent: params.userAgent ?? null,
+        metadata: { purpose: params.purpose, channel: params.channel, code: sendGuard.code },
+      });
+      if (sendGuard.status === 503) {
+        throw new ServiceUnavailableException(sendGuard.message);
+      }
+      return {
+        ok: false as const,
+        status: sendGuard.status,
+        code: sendGuard.code,
+        message: sendGuard.message,
+        retryAfterMs: sendGuard.retryAfterMs,
+      };
+    }
+
+    const isUnknownLogin =
+      parityEnabled &&
+      params.purpose === OtpPurpose.LOGIN_OTP &&
+      params.intent !== "signup" &&
+      params.knownUser === false;
+    const isUnverifiedEmailLogin =
+      parityEnabled &&
+      params.purpose === OtpPurpose.LOGIN_OTP &&
+      params.channel === "email" &&
+      params.emailVerified === false;
+
+    if (isUnknownLogin || isUnverifiedEmailLogin) {
+      await ensureConstantResponseFloor(startedAt, 180, 120);
+      return {
+        ok: true as const,
+        challengeId: null,
+        maskedTarget: null,
+        expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+        message: "If this contact is eligible, a verification code has been sent.",
       };
     }
 
@@ -121,7 +241,7 @@ export class OtpService implements OnModuleInit {
         userAgent: params.userAgent ?? null,
         metadata: { purpose: params.purpose, channel: params.channel, code: issued.code },
       });
-      return issued;
+      return { ...issued, status: 429 };
     }
 
     const target = (params.deliveryTarget || params.identifier).trim();
@@ -147,6 +267,7 @@ export class OtpService implements OnModuleInit {
       if (!waResult.success) {
         return {
           ok: false as const,
+          status: 503,
           code: "DELIVERY_FAILED",
           message: "Unable to deliver OTP via WhatsApp at the moment.",
         };
@@ -163,9 +284,24 @@ export class OtpService implements OnModuleInit {
       if (!emailResult.ok) {
         return {
           ok: false as const,
+          status: 503,
           code: "DELIVERY_FAILED",
           message: "Unable to deliver OTP via email at the moment.",
         };
+      }
+    }
+
+    if (params.userId && params.alertEmail) {
+      const { isNewIp } = await checkAndRecordOtpDeviceIp({ accountKey, ip: params.ip });
+      if (isNewIp) {
+        await sendPlainTextEmailViaSmtp({
+          toEmail: params.alertEmail,
+          subject: "New sign-in verification requested on BuildOHub",
+          lines: [
+            "A new login verification code was requested for your BuildOHub account from an unfamiliar network or device.",
+            "If this was not you, do not share any OTP and contact BuildOHub support immediately.",
+          ],
+        }).catch(() => {});
       }
     }
 
@@ -179,11 +315,16 @@ export class OtpService implements OnModuleInit {
       metadata: { purpose: params.purpose, channel: params.channel, identifierMasked: maskedId },
     });
 
+    if (parityEnabled) {
+      await ensureConstantResponseFloor(startedAt, 180, 120);
+    }
+
     return {
       ok: true as const,
       challengeId: issued.challengeId,
-      maskedTarget: maskedId,
+      maskedTarget: parityEnabled ? null : maskedId,
       expiresAt: issued.expiresAt.toISOString(),
+      message: parityEnabled ? "If this contact is eligible, a verification code has been sent." : undefined,
     };
   }
 
@@ -195,10 +336,28 @@ export class OtpService implements OnModuleInit {
     purchaseOrderId?: string | null;
     ip?: string | null;
     userAgent?: string | null;
+    turnstileToken?: string | null;
+    hostname?: string | null;
   }) {
+    const startedAt = Date.now();
     const idHash = hashOtpIdentifier(params.identifier, params.purpose);
     const maskedId = maskOtpIdentifier(params.identifier);
     const ipTracker = (params.ip || "unknown").trim();
+
+    const turnstile = await verifyTurnstileToken({
+      token: params.turnstileToken,
+      remoteIp: params.ip,
+      expectedAction: "verify_otp",
+      expectedHostname: params.hostname,
+    });
+    if (!turnstile.ok) {
+      return {
+        ok: false as const,
+        status: turnstile.status,
+        code: turnstile.code,
+        message: turnstile.message,
+      };
+    }
 
     const [idLimit, ipLimit] = await Promise.all([
       incrementFixedWindowCounter(`otp:vlimit:id:${params.purpose}:${idHash}`, ONE_HOUR_MS, process.env, {
@@ -252,6 +411,9 @@ export class OtpService implements OnModuleInit {
         userAgent: params.userAgent ?? null,
         metadata: { purpose: params.purpose, identifierMasked: maskedId },
       });
+      if (isOtpEnumerationParityEnabled()) {
+        await ensureConstantResponseFloor(startedAt, 180, 120);
+      }
       return {
         ok: false as const,
         status: 401,
@@ -286,6 +448,9 @@ export class OtpService implements OnModuleInit {
         userAgent: params.userAgent ?? null,
         metadata: { purpose: params.purpose, identifierMasked: maskedId },
       });
+      if (isOtpEnumerationParityEnabled()) {
+        await ensureConstantResponseFloor(startedAt, 180, 120);
+      }
       return {
         ok: false as const,
         status: 401,
@@ -303,6 +468,15 @@ export class OtpService implements OnModuleInit {
       userAgent: params.userAgent ?? null,
       metadata: { purpose: params.purpose, identifierMasked: maskedId },
     });
+
+    await Promise.all([
+      clearOtpCooldown(`id:${idHash}`),
+      ...(result.userId ? [clearOtpCooldown(`uid:${result.userId}`)] : []),
+    ]);
+
+    if (isOtpEnumerationParityEnabled()) {
+      await ensureConstantResponseFloor(startedAt, 180, 120);
+    }
 
     return {
       ok: true as const,

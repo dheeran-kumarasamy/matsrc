@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { TurnstileWidget } from "@matsrc/ui";
 import { signIn } from "@/lib/auth-client";
 import GoogleIcon from "@/components/shared/GoogleIcon";
 
@@ -35,6 +36,9 @@ export default function RegisterPage() {
   const [whatsappConsent, setWhatsappConsent] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileReset, setTurnstileReset] = useState(0);
+  const handleTurnstileToken = useCallback((token: string) => setTurnstileToken(token), []);
 
   async function handleSendOtp(e: React.FormEvent) {
     e.preventDefault();
@@ -44,11 +48,22 @@ export default function RegisterPage() {
       const res = await fetch("/api/auth/send-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channel, identifier, name }),
+        body: JSON.stringify({
+          channel,
+          identifier,
+          name,
+          intent: "signup",
+          turnstileToken: turnstileToken || undefined,
+        }),
       });
-      if (!res.ok) throw new Error((await res.json()).message);
+      if (!res.ok) {
+        setTurnstileReset((v) => v + 1);
+        throw new Error((await res.json()).message);
+      }
+      setTurnstileReset((v) => v + 1);
       setStep("otp");
     } catch (err: any) {
+      setTurnstileReset((v) => v + 1);
       setError(err.message ?? "Failed to send OTP");
     } finally {
       setLoading(false);
@@ -63,10 +78,19 @@ export default function RegisterPage() {
       const res = await fetch("/api/auth/verify-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channel, identifier, otp, name }),
+        body: JSON.stringify({
+          channel,
+          identifier,
+          otp,
+          name,
+          turnstileToken: turnstileToken || undefined,
+        }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message);
+      if (!res.ok) {
+        setTurnstileReset((v) => v + 1);
+        throw new Error(data.message);
+      }
 
       if (!data.loginToken) {
         throw new Error("Verification succeeded without a login token. Please try again.");
@@ -204,6 +228,7 @@ export default function RegisterPage() {
             className="w-full rounded-lg border px-4 py-2.5 text-base focus:outline-none focus:ring-2"
             style={{ borderColor: "var(--posh-border)", background: "transparent", color: "var(--posh-fg)" }}
           />
+          <TurnstileWidget action="send_otp" onToken={handleTurnstileToken} resetSignal={turnstileReset} />
           {error && <p className="text-red-400 text-xs">{error}</p>}
           <button type="submit" disabled={loading} className="posh-btn-solid w-full min-h-[44px] rounded-lg py-2.5 text-sm font-medium disabled:opacity-50">
             {loading ? "Sending..." : "Send OTP"}
@@ -225,6 +250,7 @@ export default function RegisterPage() {
             className="w-full rounded-lg border px-4 py-2.5 text-base text-center tracking-widest focus:outline-none focus:ring-2"
             style={{ borderColor: "var(--posh-border)", background: "transparent", color: "var(--posh-fg)" }}
           />
+          <TurnstileWidget action="verify_otp" onToken={handleTurnstileToken} resetSignal={turnstileReset} />
           {error && <p className="text-red-400 text-xs">{error}</p>}
           <button type="submit" disabled={loading || otp.length < 6} className="posh-btn-solid w-full rounded-lg py-2.5 text-sm font-medium disabled:opacity-50">
             {loading ? "Verifying..." : "Verify OTP"}

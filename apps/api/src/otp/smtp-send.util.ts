@@ -102,22 +102,21 @@ async function sendSmtpCommand(
   return resp;
 }
 
-/**
- * Minimal dependency-free SMTP client over TLS (465) or STARTTLS (587)
- * compatible with AWS SES SMTP endpoints. Never logs OTP body or secrets.
- */
-export async function sendOtpEmailViaSmtp(
-  toEmail: string,
-  otp: string,
-  env: NodeJS.ProcessEnv = process.env
-): Promise<SmtpSendResult> {
+export async function sendPlainTextEmailViaSmtp(params: {
+  toEmail: string;
+  subject: string;
+  lines: string[];
+  env?: NodeJS.ProcessEnv;
+}): Promise<SmtpSendResult> {
+  const env = params.env ?? process.env;
   const isProd = env.VERCEL_ENV === "production" || (env.NODE_ENV === "production" && env.VERCEL_ENV !== "preview");
   const host = env.SMTP_HOST?.trim();
   const port = Number(env.SMTP_PORT || 587);
   const username = env.SMTP_USERNAME?.trim();
   const password = env.SMTP_PASSWORD?.trim();
   const fromEmail = sanitizeHeaderValue(env.SES_FROM_EMAIL?.trim() || "noreply@buildohub.in");
-  const safeTo = sanitizeHeaderValue(toEmail);
+  const safeTo = sanitizeHeaderValue(params.toEmail);
+  const safeSubject = sanitizeHeaderValue(params.subject);
 
   if (!host || !username || !password) {
     if (isProd) {
@@ -160,12 +159,11 @@ export async function sendOtpEmailViaSmtp(
     const body = [
       `From: BuildOHub <${fromEmail}>`,
       `To: <${safeTo}>`,
-      "Subject: Your BuildOHub verification code",
+      `Subject: ${safeSubject}`,
       "MIME-Version: 1.0",
       "Content-Type: text/plain; charset=UTF-8",
       "",
-      `Your BuildOHub verification code is ${otp}.`,
-      "It expires in 5 minutes. Never share this code with anyone.",
+      ...params.lines.map((line) => (line.startsWith(".") ? `.${line}` : line)),
       ".",
     ].join("\r\n");
 
@@ -184,5 +182,25 @@ export async function sendOtpEmailViaSmtp(
   } finally {
     if (socket) socket.destroy();
   }
+}
+
+/**
+ * Minimal dependency-free SMTP client over TLS (465) or STARTTLS (587)
+ * compatible with AWS SES SMTP endpoints. Never logs OTP body or secrets.
+ */
+export async function sendOtpEmailViaSmtp(
+  toEmail: string,
+  otp: string,
+  env: NodeJS.ProcessEnv = process.env
+): Promise<SmtpSendResult> {
+  return sendPlainTextEmailViaSmtp({
+    toEmail,
+    subject: "Your BuildOHub verification code",
+    lines: [
+      `Your BuildOHub verification code is ${otp}.`,
+      "It expires in 5 minutes. Never share this code with anyone.",
+    ],
+    env,
+  });
 }
 

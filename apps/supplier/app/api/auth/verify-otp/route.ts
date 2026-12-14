@@ -1,5 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma, OtpPurpose, issueOtpLoginToken, resolveOrLinkIdentity, detectCrossIdentityConflict, resolveCrossRoleSafeEmail, isCentralizedOtpEngineEnabled, callCentralizedOtpEndpoint } from "@matsrc/db";
+import {
+  prisma,
+  OtpPurpose,
+  callCentralizedOtpEndpoint,
+  detectCrossIdentityConflict,
+  hashOtpIdentifier,
+  isCentralizedOtpEngineEnabled,
+  issueOtpLoginToken,
+  resolveCrossRoleSafeEmail,
+  resolveOrLinkIdentity,
+} from "@matsrc/db";
+import {
+  clearOtpCooldown,
+  ensureConstantResponseFloor,
+  isAllowedOtpPhoneCountry,
+  isOtpEnumerationParityEnabled,
+  verifyTurnstileToken,
+} from "@matsrc/db/lib/otp-abuse-guards";
 import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
 import { getBackendApiUrl } from "@/lib/service-auth";
 import { verifySupplierOtpChallenge, normalizeSupplierPhone, checkSupplierOtpVerifyRateLimit } from "@/lib/otp-service";
@@ -39,6 +56,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ message: "Invalid phone/email." }, { status: 400 });
     }
 
+    const turnstileToken = typeof body?.turnstileToken === "string" ? body.turnstileToken : null;
+    const hostname = req.headers.get("host")?.split(":")[0] ?? null;
+
+    if (channel === "whatsapp" && !isAllowedOtpPhoneCountry(identifier).allowed) {
+      return NextResponse.json({ message: "Verification is currently supported only for approved country codes.", code: "UNSUPPORTED_COUNTRY" }, { status: 400 });
+    }
+
+    const startedAt = Date.now();
+    const parityEnabled = isOtpEnumerationParityEnabled();
     const ip = getTrustedClientIp(req.headers);
     if (isCentralizedOtpEngineEnabled()) {
       const upstream = await callCentralizedOtpEndpoint({
@@ -50,11 +76,16 @@ export async function POST(req: NextRequest) {
           purpose: OtpPurpose.LOGIN_OTP,
           identifier,
           otp,
+          turnstileToken,
+          hostname,
         },
       });
       if (!upstream.ok || !upstream.data?.ok) {
         if (upstream.status === 503) {
           return NextResponse.json({ message: "Verification service temporarily unavailable." }, { status: 503 });
+        }
+        if (upstream.status === 403) {
+          return NextResponse.json({ message: upstream.data?.message || "Human verification failed.", code: upstream.data?.code }, { status: 403 });
         }
         if (upstream.status === 429 || upstream.data?.status === 429) {
           return NextResponse.json({ message: "Too many attempts. Please try again later." }, { status: 429 });
@@ -62,6 +93,16 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ message: "Invalid or expired verification code." }, { status: 401 });
       }
     } else {
+      const turnstile = await verifyTurnstileToken({
+        token: turnstileToken,
+        remoteIp: ip,
+        expectedAction: "verify_otp",
+        expectedHostname: hostname,
+      });
+      if (!turnstile.ok) {
+        return NextResponse.json({ message: turnstile.message, code: turnstile.code }, { status: turnstile.status });
+      }
+
       const rateLimit = await checkSupplierOtpVerifyRateLimit(identifier, ip);
       if (!rateLimit.allowed) {
         if (rateLimit.unavailable) {
@@ -73,8 +114,15 @@ export async function POST(req: NextRequest) {
       const verified = await verifySupplierOtpChallenge(identifier, otp);
 
       if (!verified.ok) {
+        if (parityEnabled) await ensureConstantResponseFloor(startedAt, 180, 120);
         return NextResponse.json({ message: "Invalid or expired verification code." }, { status: 401 });
       }
+
+      const idHash = hashOtpIdentifier(identifier, OtpPurpose.LOGIN_OTP);
+      await Promise.all([
+        clearOtpCooldown(`id:${idHash}`),
+        ...(verified.userId ? [clearOtpCooldown(`uid:${verified.userId}`)] : []),
+      ]);
     }
 
     // Unified Account Identity: resolution now goes through AuthIdentity

@@ -6,6 +6,8 @@ import {
   getPendingStatus,
 } from "@/lib/contact-verification/service";
 import type { ContactVerificationChannel } from "@matsrc/db";
+import { isAllowedOtpPhoneCountry } from "@matsrc/db/lib/otp-abuse-guards";
+import { normalizePhone } from "@/lib/contact-verification/validation";
 
 export const dynamic = "force-dynamic";
 
@@ -58,6 +60,15 @@ export async function POST(request: Request) {
     }
     if (!value.trim()) {
       return NextResponse.json({ message: "Enter a value" }, { status: 400 });
+    }
+    if (channel === "PHONE") {
+      const normalized = normalizePhone(value);
+      if (!normalized || !isAllowedOtpPhoneCountry(normalized).allowed) {
+        return NextResponse.json(
+          { message: "Phone verification is only available for supported country codes.", code: "UNSUPPORTED_COUNTRY" },
+          { status: 400 }
+        );
+      }
     }
 
     const result = await initiateContactChange(user.id, channel, value);

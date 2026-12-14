@@ -8,4 +8,8 @@ export class ApprovePurchaseOrderDto {
   @IsOptional()
   @IsString()
   approverDesignation?: string;
+
+  @IsOptional()
+  @IsString()
+  otp?: string;
 }

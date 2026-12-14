@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Param, Patch, Post, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from "@nestjs/common";
+import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
+import { AdminRoles } from "src/auth/admin-roles.decorator";
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
@@ -11,6 +13,7 @@ import { CreateAdminSupplierReviewDto } from "./dto/create-admin-supplier-review
 @Controller("admin/vendors")
 @UseGuards(ServiceAuthGuard, RoleGuard)
 @Roles("ADMIN")
+@AdminRoles("KYC_REVIEWER", "OPS_MANAGER", "SUPER_ADMIN")
 export class VendorsController {
   constructor(private readonly vendorsService: VendorsService) {}
 
@@ -20,8 +23,12 @@ export class VendorsController {
   }
 
   @Get(":id")
-  findOne(@Param("id") id: string) {
-    return this.vendorsService.findOne(id);
+  findOne(@Param("id") id: string, @CurrentUser() user: any, @Req() req: any) {
+    return this.vendorsService.findOne(id, {
+      userId: user?.userId,
+      ip: getTrustedClientIp(req?.headers, req?.ip),
+      userAgent: req?.headers?.["user-agent"] ?? null,
+    });
   }
 
   @Patch(":id/kyc")

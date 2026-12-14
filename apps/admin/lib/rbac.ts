@@ -4,22 +4,26 @@ import { auth } from "@/auth";
 import {
   MENU_CONFIG,
   DEFAULT_ADMIN_MENUS,
+  ADMIN_FUNCTIONAL_ROLES,
   allMenus,
   menuHref,
   menuLabel,
   normalizeMenus,
   firstAllowedHref,
   type AdminMenu,
+  type AdminFunctionalRole,
 } from "@/lib/rbac-shared";
 
 export {
   MENU_CONFIG,
   DEFAULT_ADMIN_MENUS,
+  ADMIN_FUNCTIONAL_ROLES,
   allMenus,
   menuHref,
   menuLabel,
   firstAllowedHref,
   type AdminMenu,
+  type AdminFunctionalRole,
 };
 
 export async function getCurrentAdminAccess() {
@@ -32,6 +36,7 @@ export async function getCurrentAdminAccess() {
     name?: string | null;
     role?: string;
     menus?: string[];
+    adminRoles?: string[];
     mfaEnrolled?: boolean;
     mfaPending?: boolean;
     mfaVerifiedAt?: number | null;
@@ -51,6 +56,7 @@ export async function getCurrentAdminAccess() {
     name: user.name || null,
     role: user.role as string,
     menus: menus.length > 0 ? menus : DEFAULT_ADMIN_MENUS,
+    adminRoles: Array.isArray(user.adminRoles) ? user.adminRoles : [],
     mfaEnrolled: Boolean(user.mfaEnrolled),
     mfaPending: Boolean(user.mfaPending),
     mfaVerifiedAt: user.mfaVerifiedAt ?? null,

@@ -368,9 +368,72 @@ function resetMemoryRateLimitStore() {
   memoryIdempotency.clear();
 }
 
+async function getFixedWindowCount(key, env = process.env, options = {}) {
+  const redisKey = `rl:fw:${key}`;
+  const now = Date.now();
+
+  const rest = getUpstashRestConfig(env);
+  if (rest) {
+    try {
+      const results = await runUpstashRestPipeline(rest, [
+        ["GET", redisKey],
+        ["PTTL", redisKey],
+      ]);
+      const raw = results[0] && results[0].result;
+      const totalHits = raw ? Number(raw) : 0;
+      const pttl = Number(results[1] && results[1].result !== undefined ? results[1].result : 0);
+      return {
+        totalHits: Number.isFinite(totalHits) ? totalHits : 0,
+        timeToExpireMs: Math.max(0, Number.isFinite(pttl) ? pttl : 0),
+        backend: "redis",
+      };
+    } catch {
+      // fall through
+    }
+  }
+
+  const redis = await getIoRedisClient(env);
+  if (redis) {
+    try {
+      const raw = await redis.get(redisKey);
+      const pttl = raw !== null ? await redis.pttl(redisKey) : 0;
+      const totalHits = raw ? Number(raw) : 0;
+      return {
+        totalHits: Number.isFinite(totalHits) ? totalHits : 0,
+        timeToExpireMs: Math.max(0, Number.isFinite(pttl) ? pttl : 0),
+        backend: "redis",
+      };
+    } catch {
+      // fall through
+    }
+  } else if (!rest) {
+    maybeWarnIfNoRedis(env);
+  }
+
+  if (shouldFailClosed(options.failClosedOnOutage, env)) {
+    return {
+      totalHits: 0,
+      timeToExpireMs: 60_000,
+      unavailable: true,
+      backend: "unavailable",
+    };
+  }
+
+  const existing = memoryFixedBuckets.get(redisKey);
+  if (!existing || existing.expiresAt <= now) {
+    return { totalHits: 0, timeToExpireMs: 0, backend: "memory" };
+  }
+  return {
+    totalHits: existing.totalHits,
+    timeToExpireMs: Math.max(0, existing.expiresAt - now),
+    backend: "memory",
+  };
+}
+
 module.exports = {
   consumeSlidingWindowRateLimit,
   incrementFixedWindowCounter,
+  getFixedWindowCount,
   runWithDistributedIdempotency,
   resetMemoryRateLimitStore,
 };

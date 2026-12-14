@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import { waitUntil } from "@vercel/functions";
 import {
   resolveSupplierInvoiceLine,
@@ -407,7 +407,12 @@ export class SupplierInvoicesService {
   // SupplierInvoicesService.confirm's authorization/locking pattern
   // exactly (same `SELECT ... FOR UPDATE` row lock, same $transaction +
   // auditLog.create shape).
-  async recordPayment(id: string, actorId: string, dto: RecordSupplierPaymentDto) {
+  async recordPayment(
+    id: string,
+    actorId: string,
+    dto: RecordSupplierPaymentDto,
+    options?: { bypassFourEyesCheck?: boolean }
+  ) {
     const admin = await this.prisma.user.findUnique({ where: { id: actorId } });
     if (!admin || (admin.role !== "ADMIN" && admin.role !== "SUPER_ADMIN")) {
       throw new ForbiddenException("Only an Admin can record a supplier payment");
@@ -424,6 +429,59 @@ export class SupplierInvoicesService {
     const paymentDate = new Date(dto.paymentDate);
     if (Number.isNaN(paymentDate.getTime())) {
       throw new BadRequestException("Invalid payment date");
+    }
+
+    const thresholdInr = Number(process.env.FOUR_EYES_PAYOUT_THRESHOLD_INR || 1000000);
+    const requiresFourEyes =
+      !options?.bypassFourEyesCheck &&
+      Number.isFinite(thresholdInr) &&
+      thresholdInr > 0 &&
+      dto.amount >= thresholdInr;
+
+    if (requiresFourEyes) {
+      if (dto.approvalId) {
+        const approval = await this.prisma.pendingAdminApproval.findUnique({
+          where: { id: dto.approvalId },
+        });
+        if (
+          !approval ||
+          approval.action !== "SUPPLIER_PAYOUT" ||
+          approval.entityId !== id ||
+          approval.status !== "APPROVED" ||
+          !approval.approvedById ||
+          approval.approvedById === approval.requestedById
+        ) {
+          throw new ConflictException({
+            code: "FOUR_EYES_APPROVAL_INVALID",
+            message: "Valid two-person approval is required before settling this payout",
+          });
+        }
+      } else {
+        const createdApproval = await this.prisma.pendingAdminApproval.create({
+          data: {
+            action: "SUPPLIER_PAYOUT",
+            entityType: "SupplierInvoice",
+            entityId: id,
+            amountInr: dto.amount,
+            payload: {
+              supplierInvoiceId: id,
+              amount: dto.amount,
+              paymentDate: paymentDate.toISOString(),
+              paymentMethod: dto.paymentMethod ?? null,
+              paymentReference: dto.paymentReference ?? null,
+              remarks: dto.remarks ?? null,
+            },
+            requestedById: actorId,
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+          },
+        });
+        throw new ConflictException({
+          code: "FOUR_EYES_APPROVAL_REQUIRED",
+          approvalId: createdApproval.id,
+          thresholdInr,
+          message: `Payouts >= INR ${thresholdInr.toLocaleString("en-IN")} require approval from a second admin.`,
+        });
+      }
     }
 
     const payment = await this.prisma.$transaction(async (tx) => {
@@ -498,6 +556,13 @@ export class SupplierInvoicesService {
           },
         },
       });
+
+      if (dto.approvalId) {
+        await tx.pendingAdminApproval.updateMany({
+          where: { id: dto.approvalId, status: "APPROVED" },
+          data: { status: "EXECUTED", executedAt: new Date() },
+        });
+      }
 
       return created;
     });

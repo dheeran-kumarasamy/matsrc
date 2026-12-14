@@ -3,6 +3,7 @@ import { Controller, Get, Headers, HttpCode, HttpStatus, Inject, Logger, Post, Q
 import { Throttle } from "@nestjs/throttler";
 import type { Request, Response } from "express";
 import { Public } from "src/auth/public.decorator";
+import { maskPhone, summarizeInboundMessageForAudit } from "@matsrc/db";
 import { ApiThrottlerGuard } from "../common/redis-throttler.storage";
 import { WhatsAppRouterService } from "./whatsapp-router.service";
 import { WhatsAppSessionService } from "./whatsapp-session.service";
@@ -196,7 +197,7 @@ export class WhatsAppController {
     if (value?.statuses && value.statuses.length > 0) {
       for (const status of value.statuses) {
         this.logger.log(
-          `[WhatsApp Webhook] Status update for message ${status.id}: ${status.status} (recipient ${status.recipient_id})`
+          `[WhatsApp Webhook] Status update for message ${status.id}: ${status.status} (recipient ${maskPhone(status.recipient_id)})`
         );
       }
     }
@@ -214,7 +215,7 @@ export class WhatsAppController {
         firstMessage.interactive?.button_reply?.title ??
         "";
       this.logger.log(
-        `[WhatsApp Webhook] Incoming message from ${firstMessage.from}: ${messageText} (id=${firstMessage.id}, type=${firstMessage.type})`
+        `[WhatsApp Webhook] Incoming message from ${maskPhone(firstMessage.from)} (len=${messageText.length}, id=${firstMessage.id}, type=${firstMessage.type})`
       );
     }
 
@@ -240,11 +241,11 @@ export class WhatsAppController {
         entityType: "WhatsAppMessage",
         entityId: messageId ?? `inbound-${Date.now()}`,
         metadata: {
-          phone,
-          text,
+          phoneMasked: maskPhone(phone),
+          ...summarizeInboundMessageForAudit(text),
           type: firstMessage?.type,
           templateMessageId,
-          templateButtonPayload,
+          hasButtonPayload: Boolean(templateButtonPayload),
         },
       });
     } catch {
@@ -277,7 +278,7 @@ export class WhatsAppController {
           entityType: "WhatsAppMessage",
           entityId: sendResult.externalId || `reply-${Date.now()}`,
           metadata: {
-            recipientPhone: phone,
+            recipientPhoneMasked: maskPhone(phone),
             replyKind: reply.kind,
             provider: sendResult.provider,
             externalId: sendResult.externalId,
@@ -287,7 +288,7 @@ export class WhatsAppController {
         // Best-effort audit
       }
     } catch (error) {
-      this.logger.error(`Failed to send reply to ${phone}`, error as Error);
+      this.logger.error(`Failed to send reply to ${maskPhone(phone)}`, error as Error);
       try {
         await this.auditHelper.record({
           actorId: "system",
@@ -295,7 +296,7 @@ export class WhatsAppController {
           entityType: "WhatsAppMessage",
           entityId: messageId ?? `reply-failed-${Date.now()}`,
           metadata: {
-            recipientPhone: phone,
+            recipientPhoneMasked: maskPhone(phone),
             error: (error as Error).message,
           },
         });

@@ -2,6 +2,7 @@ import { Injectable, CanActivate, ExecutionContext, ForbiddenException } from "@
 import { Reflector } from "@nestjs/core";
 import { IS_PUBLIC_KEY } from "./public.decorator";
 import { ROLES_KEY } from "./roles.decorator";
+import { ADMIN_ROLES_KEY } from "./admin-roles.decorator";
 
 @Injectable()
 export class RoleGuard implements CanActivate {
@@ -47,6 +48,28 @@ export class RoleGuard implements CanActivate {
 
     if (!requiredRoles.includes(user.role)) {
       throw new ForbiddenException("Insufficient permissions");
+    }
+
+    if (
+      process.env.ADMIN_FUNCTIONAL_RBAC_ENFORCED === "true" &&
+      (user.role === "ADMIN" || user.role === "SUPER_ADMIN")
+    ) {
+      const requiredFunctionalRoles =
+        (typeof this.reflector.getAllAndOverride === "function" && controllerClass
+          ? this.reflector.getAllAndOverride<string[]>(ADMIN_ROLES_KEY, [handler, controllerClass])
+          : undefined) ??
+        this.reflector.get<string[]>(ADMIN_ROLES_KEY, handler) ??
+        (controllerClass ? this.reflector.get<string[]>(ADMIN_ROLES_KEY, controllerClass) : undefined);
+
+      if (requiredFunctionalRoles && requiredFunctionalRoles.length > 0) {
+        const assigned = Array.isArray(user.adminRoles) ? user.adminRoles : [];
+        const hasMatch =
+          assigned.includes("SUPER_ADMIN") ||
+          requiredFunctionalRoles.some((r) => assigned.includes(r));
+        if (!hasMatch) {
+          throw new ForbiddenException("Insufficient admin functional role permissions");
+        }
+      }
     }
 
     return true;

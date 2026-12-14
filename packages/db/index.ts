@@ -204,6 +204,9 @@ export * from "./lib/service-auth";
 // Short-lived, single-use DB-backed HMAC tokens for OTP-verified Credentials login.
 export * from "./lib/otp-login-token";
 
+// Deterministic PII masking & salted HMAC hashing for audit logs and message logs.
+export * from "./lib/pii-masking";
+
 import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };

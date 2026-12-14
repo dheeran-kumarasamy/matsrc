@@ -1,13 +1,17 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import {
   BuyerRiskTier,
   computeBuyerBehaviorOverallScore,
   getBuyerBehaviorSummaries,
   getBuyerBehaviorSummary,
+  maskEmail,
+  maskGst,
+  maskPhone,
   Role,
 } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { AdminContextService } from "src/admin/admin-context.service";
+import { AuditService } from "src/admin/audit/audit.service";
 import { CreateBuyerBehaviorReviewDto } from "./dto/create-buyer-behavior-review.dto";
 
 function normalizeTags(tags?: string[]): string[] {
@@ -26,7 +30,8 @@ function normalizeTags(tags?: string[]): string[] {
 export class BuyersService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly adminContext: AdminContextService
+    private readonly adminContext: AdminContextService,
+    @Optional() private readonly auditService?: AuditService
   ) {}
 
   async findAll() {
@@ -56,13 +61,17 @@ export class BuyersService {
       buyers.map((b) => b.id)
     );
 
+    const maskPii = process.env.ADMIN_PII_MASKING_ENFORCED === "true";
     return buyers.map((buyer) => ({
       ...buyer,
+      email: maskPii ? maskEmail(buyer.email) : buyer.email,
+      phone: maskPii ? maskPhone(buyer.phone) : buyer.phone,
+      gstin: maskPii && buyer.gstin ? maskGst(buyer.gstin) : buyer.gstin,
       behaviorSummary: behaviorByBuyer.get(buyer.id) ?? null,
     }));
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, actor?: { userId?: string; ip?: string | null; userAgent?: string | null }) {
     const buyer = await this.prisma.user.findFirst({
       where: { id, role: Role.BUILDER },
       select: {
@@ -135,9 +144,24 @@ export class BuyersService {
       }),
     ]);
 
+    const maskPii = process.env.ADMIN_PII_MASKING_ENFORCED === "true";
+    await this.auditService?.recordAudit({
+      actorId: actor?.userId ?? "system",
+      action: "ADMIN_BUYER_DETAIL_VIEWED",
+      entityType: "User",
+      entityId: buyer.id,
+      ip: actor?.ip ?? null,
+      userAgent: actor?.userAgent ?? null,
+      metadata: { piiMasked: maskPii },
+    });
+
     return {
       buyer: {
         ...buyer,
+        email: maskPii ? maskEmail(buyer.email) : buyer.email,
+        phone: maskPii ? maskPhone(buyer.phone) : buyer.phone,
+        gstin: maskPii && buyer.gstin ? maskGst(buyer.gstin) : buyer.gstin,
+        piiMasked: maskPii,
         creditProfile: buyer.creditProfile
           ? {
               ...buyer.creditProfile,
@@ -238,23 +262,40 @@ export class BuyersService {
     };
   }
 
-  async updateCreditTerms(id: string, paymentDueDays: number) {
+  async updateCreditTerms(
+    id: string,
+    paymentDueDays: number,
+    actor?: { userId?: string; ip?: string | null; userAgent?: string | null }
+  ) {
     const buyer = await this.prisma.user.findFirst({
       where: { id, role: Role.BUILDER },
+      select: { id: true, paymentDueDays: true },
     });
 
     if (!buyer) {
       throw new NotFoundException("Buyer not found");
     }
 
+    const nextDueDays = Math.max(0, paymentDueDays);
     const updated = await this.prisma.user.update({
       where: { id },
-      data: { paymentDueDays: Math.max(0, paymentDueDays) },
+      data: { paymentDueDays: nextDueDays },
       select: {
         id: true,
         name: true,
         paymentDueDays: true,
       },
+    });
+
+    await this.auditService?.recordAudit({
+      actorId: actor?.userId ?? "system",
+      action: "ADMIN_BUYER_CREDIT_TERMS_UPDATED",
+      entityType: "User",
+      entityId: id,
+      beforeState: { paymentDueDays: buyer.paymentDueDays },
+      afterState: { paymentDueDays: updated.paymentDueDays },
+      ip: actor?.ip ?? null,
+      userAgent: actor?.userAgent ?? null,
     });
 
     return updated;

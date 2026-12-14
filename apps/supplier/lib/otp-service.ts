@@ -37,18 +37,45 @@ export async function checkSupplierOtpSendRateLimit(
 }
 
 /** Distributed verify-attempt throttle per supplier identifier backed by Upstash Redis. */
+function readPositiveIntEnv(name: string, fallback: number): number {
+  const parsed = Number(process.env[name]);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
 export async function checkSupplierOtpVerifyRateLimit(
   identifier: string,
+  ip?: string | null,
   now = Date.now()
 ): Promise<OtpRateLimitResult> {
-  const { allowed, unavailable, remaining, retryAfterMs } = await consumeSlidingWindowRateLimit({
-    key: `supplier:otp:verify:${identifier}`,
-    limit: MAX_VERIFY_CALLS_PER_WINDOW,
-    windowMs: VERIFY_WINDOW_MS,
+  const idLimit = readPositiveIntEnv("OTP_VERIFY_LIMIT_IDENTIFIER_1H", 15);
+  const ipLimit = readPositiveIntEnv("OTP_VERIFY_LIMIT_IP_1H", 50);
+  const hourMs = 60 * 60_000;
+
+  const idRes = await consumeSlidingWindowRateLimit({
+    key: `supplier:otp:verify-id:${identifier.trim().toLowerCase()}`,
+    limit: idLimit,
+    windowMs: hourMs,
     now,
     failClosedOnOutage: true,
   });
-  return { allowed, unavailable, remaining, retryAfterMs };
+  if (!idRes.allowed) {
+    return { allowed: false, unavailable: idRes.unavailable, remaining: idRes.remaining, retryAfterMs: idRes.retryAfterMs };
+  }
+
+  const ipTracker = ip?.trim() || "unknown";
+  const ipRes = await consumeSlidingWindowRateLimit({
+    key: `supplier:otp:verify-ip:${ipTracker}`,
+    limit: ipLimit,
+    windowMs: hourMs,
+    now,
+    failClosedOnOutage: true,
+  });
+  return {
+    allowed: ipRes.allowed,
+    unavailable: ipRes.unavailable,
+    remaining: Math.min(idRes.remaining, ipRes.remaining),
+    retryAfterMs: Math.max(idRes.retryAfterMs, ipRes.retryAfterMs),
+  };
 }
 
 // apps/supplier's thin OTP service wrapper — NEW Supplier login OTP

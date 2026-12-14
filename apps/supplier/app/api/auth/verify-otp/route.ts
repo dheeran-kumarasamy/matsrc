@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, issueOtpLoginToken, resolveOrLinkIdentity, detectCrossIdentityConflict, resolveCrossRoleSafeEmail } from "@matsrc/db";
+import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
 import { verifySupplierOtpChallenge, normalizeSupplierPhone, checkSupplierOtpVerifyRateLimit } from "@/lib/otp-service";
 
 export const dynamic = "force-dynamic";
@@ -37,7 +38,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ message: "Invalid phone/email." }, { status: 400 });
     }
 
-    const rateLimit = await checkSupplierOtpVerifyRateLimit(identifier);
+    const ip = getTrustedClientIp(req.headers);
+    const rateLimit = await checkSupplierOtpVerifyRateLimit(identifier, ip);
     if (!rateLimit.allowed) {
       if (rateLimit.unavailable) {
         return NextResponse.json({ message: "Verification service temporarily unavailable." }, { status: 503 });
@@ -48,8 +50,7 @@ export async function POST(req: NextRequest) {
     const verified = await verifySupplierOtpChallenge(identifier, otp);
 
     if (!verified.ok) {
-      const status = verified.code === "NOT_FOUND" || verified.code === "EXPIRED" ? 400 : 401;
-      return NextResponse.json({ message: verified.message }, { status });
+      return NextResponse.json({ message: "Invalid or expired verification code." }, { status: 401 });
     }
 
     // Unified Account Identity: resolution now goes through AuthIdentity

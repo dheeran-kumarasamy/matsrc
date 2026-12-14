@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { hashAuditValue, maskPhone, summarizeInboundMessageForAudit } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 
 /**
@@ -51,7 +52,8 @@ export class WhatsAppAuditHelper {
         metadata: {
           channel: "whatsapp",
           status: params.status,
-          recipientPhone: params.recipientPhone,
+          recipientPhone: maskPhone(params.recipientPhone),
+          recipientPhoneHash: hashAuditValue(params.recipientPhone),
           timestamp: params.timestamp ?? null,
           errors: params.errors ?? null,
         },
@@ -75,11 +77,12 @@ export class WhatsAppAuditHelper {
         actorId: params.actorId,
         action: "WHATSAPP_ESCALATION",
         entityType: "WhatsAppSession",
-        entityId: params.phone,
+        entityId: maskPhone(params.phone),
         metadata: {
           channel: "whatsapp",
-          phone: params.phone,
-          lastMessage: params.lastMessage ?? null,
+          phoneMasked: maskPhone(params.phone),
+          phoneHash: hashAuditValue(params.phone),
+          lastMessageSummary: summarizeInboundMessageForAudit(params.lastMessage),
         },
       },
     });

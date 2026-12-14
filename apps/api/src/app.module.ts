@@ -39,6 +39,10 @@ import { AdminRfqPdfModule } from "./admin/orders/rfq-pdf.module";
 import { AdminReportsModule } from "./admin/reports/admin-reports.module";
 import { SupplierInvoicesModule } from "./admin/supplier-invoices/supplier-invoices.module";
 import { AdminRatingsModule } from "./admin/ratings/ratings.module";
+import { AdminApprovalsModule } from "./admin/approvals/admin-approvals.module";
+import { AdminOrdersModule } from "./admin/orders/admin-orders.module";
+import { AdminInternalAuthModule } from "./admin/internal-auth/admin-internal-auth.module";
+import { OtpModule } from "./otp/otp.module";
 
 import { NotificationsModule } from "./notifications/notifications.module";
 import { PublicInsightsModule } from "./public-insights/public-insights.module";
@@ -103,6 +107,10 @@ import { AdminNotificationEngineModule } from "./notification-engine/admin/admin
     AdminReportsModule,
     SupplierInvoicesModule,
     AdminRatingsModule,
+    AdminApprovalsModule,
+    AdminOrdersModule,
+    AdminInternalAuthModule,
+    OtpModule,
 
     WhatsAppModule,
     PricingModule,

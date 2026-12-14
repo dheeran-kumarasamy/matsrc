@@ -29,6 +29,12 @@ export function incrementFixedWindowCounter(
   options?: { failClosedOnOutage?: boolean }
 ): Promise<FixedWindowResult>;
 
+export function getFixedWindowCount(
+  key: string,
+  env?: NodeJS.ProcessEnv,
+  options?: { failClosedOnOutage?: boolean }
+): Promise<FixedWindowResult>;
+
 export function runWithDistributedIdempotency<T>(
   key: string,
   ttlMs: number,

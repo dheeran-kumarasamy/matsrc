@@ -217,12 +217,12 @@ describe("POST /api/auth/verify-otp (C20)", () => {
   });
 
   it("rejects an expired OTP", async () => {
-    verifyOtpChallenge.mockResolvedValue({ ok: false, code: "EXPIRED", message: "This OTP has expired." });
+    verifyOtpChallenge.mockResolvedValue({ ok: false, code: "EXPIRED", message: "Invalid or expired verification code." });
 
     const { POST } = await import("@/app/api/auth/verify-otp/route");
     const res = await POST(makeRequest({ channel: "email", identifier: "builder@example.com", otp: "123456" }));
 
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(401);
   });
 
   it("rejects a malformed (non-6-digit) OTP before even querying the challenge service", async () => {

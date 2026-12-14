@@ -8,10 +8,12 @@ import {
 import { waitUntil } from "@vercel/functions";
 import {
   OrderStatus,
+  OtpPurpose,
   PurchaseOrderStatus,
   calculateLineGst,
   createSupplierAnonymizer,
   resolveInvoiceDisplayUnit,
+  verifyOtpChallenge,
   type SupplierAnonymizer,
 } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
@@ -429,6 +431,27 @@ export class PurchaseOrdersService {
 
     if (po.status !== PurchaseOrderStatus.DRAFT) {
       throw new BadRequestException("Only draft purchase orders can be approved");
+    }
+
+    if (process.env.REQUIRE_PO_APPROVAL_OTP === "true") {
+      const otp = String(dto.otp || "").trim();
+      const otpIdentifier = user.whatsappNumber?.trim() || user.phone?.trim() || user.email?.trim() || "";
+      if (!otpIdentifier) {
+        throw new BadRequestException("No contact identifier available for PO approval OTP");
+      }
+      const verified = await verifyOtpChallenge(
+        this.prisma as any,
+        {
+          purpose: OtpPurpose.PO_APPROVAL_OTP,
+          identifier: otpIdentifier,
+          userId: user.id,
+          purchaseOrderId: id,
+        },
+        otp
+      );
+      if (!verified.ok) {
+        throw new BadRequestException(verified.message || "Valid PO approval OTP is required");
+      }
     }
 
     const approverLabel = [dto.approverName, dto.approverDesignation].filter(Boolean).join(" · ") || user.name || user.email;

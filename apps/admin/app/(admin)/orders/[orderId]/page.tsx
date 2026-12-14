@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ADMIN_CANCELLATION_REASONS, prisma } from "@matsrc/db";
+import { ADMIN_CANCELLATION_REASONS } from "@matsrc/db/lib/admin-order-cancellation";
 import { adminApiGet } from "@/lib/api";
 import { requireAdminAccess } from "@/lib/rbac";
 import { AdminQuotationReview, type AdminQuotationData } from "@/components/admin/AdminQuotationReview";
@@ -38,17 +38,12 @@ export default async function AdminRfqDetailPage({ params }: { params: { orderId
     const [rfqRes, quotesRes, dbMeta] = await Promise.all([
       adminApiGet<RfqSummary>(`/admin/orders/${params.orderId}/rfq`),
       adminApiGet<AdminQuotationData>(`/admin/orders/${params.orderId}/quotes`).catch(() => null),
-      prisma.order
-        .findUnique({
-          where: { id: params.orderId },
-          select: {
-            orderNumber: true,
-            paymentStatus: true,
-            purchaseOrders: { select: { poNumber: true, status: true }, orderBy: { version: "desc" } },
-            invoice: { select: { invoiceNumber: true, status: true } },
-          },
-        })
-        .catch(() => null),
+      adminApiGet<{
+        orderNumber: string | null;
+        paymentStatus: string;
+        purchaseOrders: Array<{ poNumber: string; status: string }>;
+        invoice: { invoiceNumber: string; status: string } | null;
+      }>(`/admin/orders/${params.orderId}/meta`).catch(() => null),
     ]);
     rfq = rfqRes;
     quotationData = quotesRes;

@@ -1,5 +1,7 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import {
+  maskEmail,
+  maskPhone,
   NotificationChannel,
   NotificationTemplateType,
   OrderStatus,
@@ -399,13 +401,19 @@ export class NotificationService {
         },
       });
 
+      const maskedRecipient = recipient
+        ? recipient.includes("@")
+          ? maskEmail(recipient)
+          : maskPhone(recipient)
+        : null;
+
       await this.prisma.notificationDeliveryLog.create({
         data: {
           notificationId,
           previousStatus: notification.status,
           newStatus: "sent",
           provider: result.provider,
-          metadata: JSON.stringify({ recipient, attempt }),
+          metadata: JSON.stringify({ recipient: maskedRecipient, attempt }),
         },
       });
     } catch (error) {

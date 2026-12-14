@@ -64,15 +64,13 @@ export async function sendOtpEmail(toEmail: string, otp: string): Promise<EmailS
 
   const from = process.env.SES_FROM_EMAIL || "noreply@buildohub.in";
   const subject = "Your BuildOHub verification code";
-  const text = `Your BuildOHub verification code is ${otp}. It expires in 10 minutes. If you didn't request this, you can safely ignore this email.`;
-  const html = `<p>Your BuildOHub verification code is:</p><p style="font-size:24px;font-weight:700;letter-spacing:4px;">${otp}</p><p>This code expires in 10 minutes. If you didn't request this, you can safely ignore this email.</p>`;
+  const text = `Your BuildOHub verification code is ${otp}. It expires in 5 minutes. If you didn't request this, you can safely ignore this email.`;
+  const html = `<p>Your BuildOHub verification code is:</p><p style="font-size:24px;font-weight:700;letter-spacing:4px;">${otp}</p><p>This code expires in 5 minutes. If you didn't request this, you can safely ignore this email.</p>`;
 
   const client = getTransporter();
   if (!client) {
-    // Dev/unconfigured-SMTP fallback — mirrors the existing dev-mode
-    // send-otp route's documented behaviour, but never prints the code.
-    console.log(`[contact-verification] SMTP not configured — would send email OTP to ${maskLogTarget(toEmail)}`);
-    return { ok: true };
+    console.error(`[contact-verification] SMTP not configured in production — refusing email OTP to ${maskLogTarget(toEmail)}`);
+    return { ok: false, error: "SMTP_NOT_CONFIGURED" };
   }
 
   try {

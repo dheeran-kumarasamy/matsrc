@@ -58,6 +58,9 @@ describe("service-auth", () => {
         phone: undefined,
         serviceName: "admin",
         issuer: "matsrc-admin",
+        adminRoles: null,
+        mfaVerifiedAt: null,
+        stepUpVerifiedAt: null,
       },
     });
 
@@ -176,6 +179,7 @@ describe("service-auth", () => {
         role: "SUPER_ADMIN",
         iss: "matsrc-web",
         aud: "matsrc-api",
+        jti: "jti-forged-1",
         iat: now,
         exp: now + 300,
       },

@@ -169,9 +169,14 @@ model User {
   supplierProfile        SupplierProfile?
   adminCredential        AdminCredential?
   adminMenuPermissions   AdminMenuPermission[]
+  adminRoleAssignments   AdminRoleAssignment[]
+  adminRolesGranted      AdminRoleAssignment[]   @relation("AdminRoleGrantor")
   adminSessions          AdminSession[]
   adminPasskeys          AdminPasskey[]
   adminInvitesSent       AdminInvite[]           @relation("AdminInviter")
+  adminApprovalsRequested PendingAdminApproval[] @relation("ApprovalRequester")
+  adminApprovalsApproved  PendingAdminApproval[] @relation("ApprovalApprover")
+  adminApprovalsRejected  PendingAdminApproval[] @relation("ApprovalRejector")
   sites                  Site[]                  @relation("BuilderSites")
   tallyLedgerMapping     TallyLedgerMapping?
   sourcingSessions       SourcingSession[]       @relation("UserSourcingSessions")
@@ -261,6 +266,61 @@ model AdminMenuPermission {
 
   @@unique([userId, menu])
   @@index([userId])
+}
+
+enum AdminFunctionalRole {
+  KYC_REVIEWER
+  SUPPORT
+  DISPUTE_MANAGER
+  FINANCE
+  OPS_MANAGER
+  SUPER_ADMIN
+}
+
+model AdminRoleAssignment {
+  id          String              @id @default(cuid())
+  userId      String
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role        AdminFunctionalRole
+  grantedById String?
+  grantedBy   User?               @relation("AdminRoleGrantor", fields: [grantedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime            @default(now())
+
+  @@unique([userId, role])
+  @@index([userId])
+}
+
+enum AdminApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+  EXECUTED
+}
+
+model PendingAdminApproval {
+  id            String              @id @default(cuid())
+  action        String
+  entityType    String
+  entityId      String
+  amountInr     Decimal?            @db.Decimal(14, 2)
+  payload       Json
+  requestedById String
+  requestedBy   User                @relation("ApprovalRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+  approvedById  String?
+  approvedBy    User?               @relation("ApprovalApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  rejectedById  String?
+  rejectedBy    User?               @relation("ApprovalRejector", fields: [rejectedById], references: [id], onDelete: SetNull)
+  status        AdminApprovalStatus @default(PENDING)
+  reason        String?
+  expiresAt     DateTime
+  decidedAt     DateTime?
+  executedAt    DateTime?
+  createdAt     DateTime            @default(now())
+
+  @@index([status, expiresAt])
+  @@index([requestedById])
+  @@index([entityType, entityId])
 }
 
 model AdminSession {
@@ -389,22 +449,26 @@ model OtpChallenge {
   // The normalized phone/email the OTP was (or will be) sent to — always
   // present, since every purpose currently supported requires a delivery
   // target. Never the raw/unnormalized user input.
-  identifier String
+  identifier       String
+  identifierHash   String?
+  identifierMasked String?
+  ipHash           String?
 
   // PO_APPROVAL_OTP only — binds the challenge to one specific Purchase
   // Order so an OTP issued for PO A can never approve PO B. Always null for
   // LOGIN_OTP.
   purchaseOrderId String?
 
-  // OTP is never stored in plain text — only a salted hash (scrypt, same
-  // primitive as PendingContactVerification/lib/otp-service).
-  otpHash String
-  otpSalt String
-
-  expiresAt   DateTime
-  attempts    Int       @default(0)
-  maxAttempts Int       @default(5)
-  usedAt      DateTime?
+  // OTP is never stored in plain text — codeHash stores HMAC-SHA256 with
+  // OTP_PEPPER; otpHash/otpSalt remain populated during additive Phase 1.
+  otpHash    String
+  otpSalt    String
+  codeHash   String?
+  expiresAt  DateTime
+  attempts   Int       @default(0)
+  maxAttempts Int      @default(5)
+  usedAt     DateTime?
+  consumedAt DateTime?
 
   createdAt  DateTime @default(now())
   lastSentAt DateTime @default(now())
@@ -423,8 +487,10 @@ model OtpChallenge {
   @@index([userId])
   @@index([purpose])
   @@index([identifier])
+  @@index([identifierHash, purpose, createdAt])
   @@index([purchaseOrderId])
   @@index([expiresAt])
+  @@index([consumedAt])
   @@index([purpose, identifier])
   @@index([purpose, purchaseOrderId])
 }
@@ -2958,16 +3024,23 @@ model ProductInterestEvent {
 }
 
 model AuditLog {
-  id         String   @id @default(cuid())
-  actorId    String
-  action     String
-  entityType String
-  entityId   String
-  metadata   Json?
-  createdAt  DateTime @default(now())
+  id          String   @id @default(cuid())
+  actorId     String
+  action      String
+  entityType  String
+  entityId    String
+  beforeState Json?
+  afterState  Json?
+  ipHash      String?
+  userAgent   String?
+  requestId   String?
+  metadata    Json?
+  createdAt   DateTime @default(now())
 
   @@index([actorId])
   @@index([entityType, entityId])
+  @@index([createdAt])
+  @@index([action, createdAt])
 }
 
 // ─────────────────────────────────────────────

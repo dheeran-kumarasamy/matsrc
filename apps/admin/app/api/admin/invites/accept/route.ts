@@ -1,9 +1,7 @@
-import { prisma } from "@matsrc/db";
 import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
 import { consumeSlidingWindowRateLimit } from "@matsrc/db/lib/redis-rate-limit";
 import { NextRequest, NextResponse } from "next/server";
-import { acceptAdminInvite, inspectAdminInvite } from "@/lib/admin-invites";
-import { hashPassword } from "@/lib/password";
+import { callAdminInternalApi } from "@/lib/internal-api";
 
 export async function GET(request: NextRequest) {
   const ip = getTrustedClientIp(request.headers) ?? "unknown";
@@ -21,11 +19,14 @@ export async function GET(request: NextRequest) {
   }
 
   const token = request.nextUrl.searchParams.get("token") || "";
-  const result = await inspectAdminInvite({ prisma: prisma as any }, token);
-  if (!result.ok) {
-    return NextResponse.json({ message: result.message }, { status: result.status });
+  const res = await callAdminInternalApi(
+    `/admin/internal-auth/invites/accept?token=${encodeURIComponent(token)}`,
+    { method: "GET" }
+  );
+  if (!res.ok) {
+    return NextResponse.json({ message: res.message }, { status: res.status });
   }
-  return NextResponse.json({ ok: true, invite: result.invite });
+  return NextResponse.json(res.data);
 }
 
 export async function POST(request: NextRequest) {
@@ -48,11 +49,12 @@ export async function POST(request: NextRequest) {
     password?: string;
   };
 
-  const result = await acceptAdminInvite(
-    { prisma: prisma as any, hashPassword },
-    { token: body.token, password: body.password }
-  );
-
-  return NextResponse.json(result.body, { status: result.status });
+  const res = await callAdminInternalApi("/admin/internal-auth/invites/accept", {
+    method: "POST",
+    body: { token: body.token, password: body.password },
+  });
+  if (!res.ok) {
+    return NextResponse.json({ message: res.message }, { status: res.status });
+  }
+  return NextResponse.json(res.data, { status: 201 });
 }
-

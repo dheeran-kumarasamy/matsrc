@@ -1,9 +1,6 @@
-import { prisma } from "@matsrc/db";
 import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuthenticatedAdminForMfa } from "@/lib/mfa-session-update";
-import { hashPassword, verifyPassword } from "@/lib/password";
-import { checkBreachedPassword, validateStrongPassword } from "@/lib/password-policy";
+import { forwardMfaApiCall, requireAuthenticatedAdminForMfa } from "@/lib/mfa-session-update";
 import { emitAdminSecurityAlert } from "@/lib/security-alerts";
 
 export async function POST(request: NextRequest) {
@@ -16,7 +13,6 @@ export async function POST(request: NextRequest) {
     currentPassword?: string;
     newPassword?: string;
   };
-
   const currentPassword = String(body.currentPassword || "");
   const newPassword = String(body.newPassword || "");
 
@@ -24,64 +20,27 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ message: "Current password and new password are required" }, { status: 400 });
   }
 
-  const user = await prisma.user.findUnique({
-    where: { id: authResult.admin.userId },
-    include: { adminCredential: true },
-  });
-  if (!user?.adminCredential) {
-    return NextResponse.json({ message: "Admin credential record not found" }, { status: 400 });
-  }
-
-  const currentValid = await verifyPassword(currentPassword, user.adminCredential.passwordHash);
-  if (!currentValid) {
-    return NextResponse.json({ message: "Current password is incorrect" }, { status: 401 });
-  }
-
-  const policy = validateStrongPassword(newPassword, { email: user.email, name: user.name });
-  if (!policy.valid) {
-    return NextResponse.json({ message: policy.reason || "Invalid new password" }, { status: 400 });
-  }
-
-  const breached = await checkBreachedPassword(newPassword);
-  if (!breached.safe) {
-    return NextResponse.json(
-      { message: breached.reason || "Password appears in known data breaches" },
-      { status: 400 }
-    );
-  }
-
-  const newHash = await hashPassword(newPassword);
-  const now = new Date();
-
-  await prisma.adminCredential.update({
-    where: { userId: user.id },
-    data: {
-      passwordHash: newHash,
-      passwordRotatedAt: now,
-      mustRotatePassword: false,
-    },
-  });
-
-  if (authResult.admin.sessionId) {
-    await prisma.adminSession
-      .updateMany({
-        where: {
-          userId: user.id,
-          id: { not: authResult.admin.sessionId },
-          revokedAt: null,
-        },
-        data: { revokedAt: now, revokeReason: "PASSWORD_ROTATED" },
-      })
-      .catch(() => {});
+  const res = await forwardMfaApiCall(
+    authResult.admin,
+    "/admin/internal-auth/change-password",
+    "POST",
+    {
+      userId: authResult.admin.userId,
+      currentPassword,
+      newPassword,
+      sessionId: authResult.admin.sessionId,
+    }
+  );
+  if (!res.ok) {
+    return NextResponse.json({ message: res.message }, { status: res.status });
   }
 
   await emitAdminSecurityAlert({
     eventType: "ADMIN_PASSWORD_ROTATED",
     severity: "P1",
-    email: user.email,
+    email: authResult.admin.email,
     ip: getTrustedClientIp(request.headers),
   });
 
   return NextResponse.json({ ok: true });
 }
-

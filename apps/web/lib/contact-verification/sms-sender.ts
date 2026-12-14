@@ -44,12 +44,7 @@ export type SmsSendResult = { ok: true } | { ok: false; error: string };
  * attempted/succeeded/failed.
  */
 export async function sendOtpSms(toPhoneE164: string, otp: string): Promise<SmsSendResult> {
-  const body = `Your BuildOHub verification code is ${otp}. It expires in 10 minutes.`;
-
-  if (process.env.SMS_OTP_ENABLED !== "true") {
-    console.log(`[contact-verification] SMS_OTP_ENABLED is not "true" — would send SMS OTP to ${maskLogTarget(toPhoneE164)}`);
-    return { ok: true };
-  }
+  const body = `Your BuildOHub verification code is ${otp}. It expires in 5 minutes.`;
 
   // Non-production isolation guard:
   // In preview, dev, or test mode, NEVER dispatch real SMS messages to handsets.
@@ -59,6 +54,11 @@ export async function sendOtpSms(toPhoneE164: string, otp: string): Promise<SmsS
   if (isPreview || isTestOrDev) {
     console.log(`[contact-verification] Suppressed real SMS send to ${maskLogTarget(toPhoneE164)} in ${process.env.VERCEL_ENV || process.env.NODE_ENV} environment`);
     return { ok: true };
+  }
+
+  if (process.env.SMS_OTP_ENABLED !== "true") {
+    console.error(`[contact-verification] SMS_OTP_ENABLED is not "true" in production — refusing SMS OTP to ${maskLogTarget(toPhoneE164)}`);
+    return { ok: false, error: "SMS provider not enabled" };
   }
 
   const from = process.env.TWILIO_SMS_FROM_NUMBER;

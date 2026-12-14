@@ -52,6 +52,8 @@
 // delivery orchestration) decides what to tell the user and must never
 // claim delivery succeeded unless `success: true` is returned here.
 
+import { maskPhone } from "./pii-masking";
+
 const EVENT_TYPE = "LOGIN_OTP";
 const CHANNEL = "WHATSAPP";
 
@@ -142,11 +144,6 @@ function getEndpoint(): string {
 type MetaGraphErrorBody = {
   error?: { message?: string; code?: number; error_subcode?: number };
 };
-
-function maskPhone(phone: string): string {
-  if (phone.length <= 4) return "***";
-  return `${phone.slice(0, 4)}***${phone.slice(-2)}`;
-}
 
 function formatMetaError(status: number, body: MetaGraphErrorBody): string {
   const err = body.error;
@@ -288,7 +285,7 @@ async function sendLoginOtpTemplateViaMeta(
 
   const logRow = await prisma.whatsAppMessageLog.create({
     data: {
-      phoneNumber: phone,
+      phoneNumber: maskPhone(phone),
       templateName,
       direction: "outbound",
       status: "queued",

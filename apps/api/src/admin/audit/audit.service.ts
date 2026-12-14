@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { hashAuditValue } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 
 export type AuditLogEntry = {
@@ -89,5 +90,37 @@ export class AuditService {
       metadata: log.metadata,
       createdAt: log.createdAt,
     }));
+  }
+
+  async recordAudit(params: {
+    actorId: string;
+    action: string;
+    entityType: string;
+    entityId: string;
+    beforeState?: unknown;
+    afterState?: unknown;
+    ip?: string | null;
+    userAgent?: string | null;
+    requestId?: string | null;
+    metadata?: unknown;
+  }): Promise<void> {
+    try {
+      await this.prisma.auditLog.create({
+        data: {
+          actorId: params.actorId || "system",
+          action: params.action,
+          entityType: params.entityType,
+          entityId: params.entityId,
+          beforeState: params.beforeState ?? undefined,
+          afterState: params.afterState ?? undefined,
+          ipHash: hashAuditValue(params.ip ?? null),
+          userAgent: params.userAgent ? String(params.userAgent).slice(0, 256) : null,
+          requestId: params.requestId ? String(params.requestId).slice(0, 128) : null,
+          metadata: params.metadata ?? undefined,
+        },
+      });
+    } catch {
+      // Non-blocking audit emission fallback
+    }
   }
 }

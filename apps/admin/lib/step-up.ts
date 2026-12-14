@@ -5,6 +5,7 @@ export type StepUpSessionUser = {
   email?: string | null;
   name?: string | null;
   role?: string | null;
+  adminRoles?: string[];
   sessionId?: string | null;
   mfaVerifiedAt?: number | null;
   stepUpVerifiedAt?: number | null;
@@ -18,6 +19,7 @@ export async function verifyNextStepUpAccess(
   user: StepUpSessionUser | null | undefined,
   options?: {
     requireSuperAdmin?: boolean;
+    fetchServerSession?: (sessionId: string) => Promise<{ lastStepUpAt?: number | null; revoked?: boolean } | null>;
     prisma?: { adminSession?: { findUnique: (args: any) => Promise<any> } };
     nowMs?: number;
     maxAgeSeconds?: number;
@@ -62,17 +64,24 @@ export async function verifyNextStepUpAccess(
   const maxAgeSeconds = options?.maxAgeSeconds ?? ADMIN_STEP_UP_TTL_SECONDS;
   let stepUpMs = user.stepUpVerifiedAt ?? null;
 
-  if (!isStepUpFresh(stepUpMs, nowMs, maxAgeSeconds) && user.sessionId && options?.prisma?.adminSession) {
-    try {
-      const serverSession = await options.prisma.adminSession.findUnique({
-        where: { id: user.sessionId },
-        select: { lastStepUpAt: true, revokedAt: true },
-      });
-      if (serverSession && !serverSession.revokedAt && serverSession.lastStepUpAt) {
-        stepUpMs = new Date(serverSession.lastStepUpAt).getTime();
+  if (!isStepUpFresh(stepUpMs, nowMs, maxAgeSeconds) && user.sessionId) {
+    if (options?.fetchServerSession) {
+      const remote = await options.fetchServerSession(user.sessionId).catch(() => null);
+      if (remote && !remote.revoked && typeof remote.lastStepUpAt === "number") {
+        stepUpMs = remote.lastStepUpAt;
       }
-    } catch {
-      // Ignore missing-table fallback if AdminSession table is unavailable.
+    } else if (options?.prisma?.adminSession) {
+      try {
+        const serverSession = await options.prisma.adminSession.findUnique({
+          where: { id: user.sessionId },
+          select: { lastStepUpAt: true, revokedAt: true },
+        });
+        if (serverSession && !serverSession.revokedAt && serverSession.lastStepUpAt) {
+          stepUpMs = new Date(serverSession.lastStepUpAt).getTime();
+        }
+      } catch {
+        // Ignore missing-table fallback if AdminSession table is unavailable.
+      }
     }
   }
 
@@ -90,4 +99,3 @@ export async function verifyNextStepUpAccess(
 
   return { ok: true, user };
 }
-

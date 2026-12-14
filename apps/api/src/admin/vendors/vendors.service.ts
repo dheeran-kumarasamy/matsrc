@@ -1,13 +1,17 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import {
   computeAdminSupplierOverallScore,
   getConsolidatedSupplierRating,
   getConsolidatedSupplierRatings,
   KycStatus,
+  maskEmail,
+  maskGst,
+  maskPhone,
   Role,
 } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { AdminContextService } from "src/admin/admin-context.service";
+import { AuditService } from "src/admin/audit/audit.service";
 import { CreateAdminSupplierReviewDto } from "./dto/create-admin-supplier-review.dto";
 
 function normalizeTags(tags?: string[]): string[] {
@@ -26,7 +30,8 @@ function normalizeTags(tags?: string[]): string[] {
 export class VendorsService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly adminContext: AdminContextService
+    private readonly adminContext: AdminContextService,
+    @Optional() private readonly auditService?: AuditService
   ) {}
 
   async findAll() {
@@ -44,12 +49,13 @@ export class VendorsService {
       .filter((id): id is string => Boolean(id));
     const ratingsBySupplier = await getConsolidatedSupplierRatings(this.prisma as any, supplierIds);
 
+    const maskPii = process.env.ADMIN_PII_MASKING_ENFORCED === "true";
     return users.map((user) => ({
       id: user.id,
       supplierProfileId: user.supplierProfile?.id ?? null,
       name: user.name,
-      email: user.email,
-      phone: user.phone,
+      email: maskPii ? maskEmail(user.email) : user.email,
+      phone: maskPii ? maskPhone(user.phone) : user.phone,
       kycStatus: user.kycStatus,
       companyName: user.supplierProfile?.companyName || null,
       kycDocuments: user.kycDocuments.length,
@@ -60,24 +66,84 @@ export class VendorsService {
     }));
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, actor?: { userId?: string; ip?: string | null; userAgent?: string | null }) {
     const user = await this.prisma.user.findFirst({
       where: {
         role: Role.SUPPLIER,
         OR: [{ id }, { supplierProfile: { id } }],
       },
-      include: {
-        supplierProfile: true,
-        kycDocuments: { orderBy: { createdAt: "desc" } },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        whatsappNumber: true,
+        gstin: true,
+        kycStatus: true,
+        role: true,
+        createdAt: true,
+        updatedAt: true,
+        supplierProfile: {
+          select: {
+            id: true,
+            userId: true,
+            companyName: true,
+            bisLicenceNo: true,
+            bisVerified: true,
+            verifiedBadge: true,
+            gstin: true,
+            region: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        },
+        kycDocuments: {
+          select: {
+            id: true,
+            type: true,
+            fileUrl: true,
+            verified: true,
+            createdAt: true,
+          },
+          orderBy: { createdAt: "desc" },
+        },
       },
     });
 
     if (!user) throw new NotFoundException("Vendor not found");
 
+    const maskPii = process.env.ADMIN_PII_MASKING_ENFORCED === "true";
+    const safeUser = maskPii
+      ? {
+          ...user,
+          email: maskEmail(user.email),
+          phone: maskPhone(user.phone),
+          whatsappNumber: user.whatsappNumber ? maskPhone(user.whatsappNumber) : null,
+          gstin: user.gstin ? maskGst(user.gstin) : null,
+          supplierProfile: user.supplierProfile
+            ? {
+                ...user.supplierProfile,
+                gstin: user.supplierProfile.gstin ? maskGst(user.supplierProfile.gstin) : null,
+              }
+            : null,
+          piiMasked: true,
+        }
+      : user;
+
+    await this.auditService?.recordAudit({
+      actorId: actor?.userId ?? "system",
+      action: "ADMIN_VENDOR_DETAIL_VIEWED",
+      entityType: "User",
+      entityId: user.id,
+      ip: actor?.ip ?? null,
+      userAgent: actor?.userAgent ?? null,
+      metadata: { piiMasked: maskPii },
+    });
+
     const supplierId = user.supplierProfile?.id;
     if (!supplierId) {
       return {
-        ...user,
+        ...safeUser,
         consolidatedRating: null,
         buyerRatings: [],
         adminReviews: [],
@@ -138,7 +204,7 @@ export class VendorsService {
     ]);
 
     return {
-      ...user,
+      ...safeUser,
       consolidatedRating,
       buyerRatings: buyerRatings.map((r) => ({
         ...r,

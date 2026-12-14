@@ -1,7 +1,6 @@
 import NextAuth, { NextAuthConfig } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
-import { prisma } from "@matsrc/db";
 import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
 import { adminAuthEdgeConfig } from "@/auth.config";
 import {
@@ -10,19 +9,112 @@ import {
   resolveInitialAdminAuthFlags,
   verifyAdminGoogleWorkspaceProfile,
 } from "@/lib/admin-auth-hardening";
-import { refreshAdminJwtToken, type AdminJwtToken } from "@/lib/admin-jwt";
-import {
-  createAdminSessionRecord,
-  isUnseenAdminDevice,
-  revokeAdminSessionById,
-  revokeAllAdminSessions,
-  rotateAdminSession,
-  validateAndTouchAdminSession,
-} from "@/lib/admin-session";
+import { refreshAdminJwtToken, type AdminJwtPrisma, type AdminJwtSessionOps, type AdminJwtToken } from "@/lib/admin-jwt";
+import { getAdminAbsoluteTimeoutMs, getAdminIdleTimeoutMs } from "@/lib/admin-session";
+import { callAdminInternalApi } from "@/lib/internal-api";
 import { isBreakGlassAdminEmail } from "@/lib/mfa-constants";
-import { allMenus, DEFAULT_ADMIN_MENUS } from "@/lib/rbac-shared";
-import { verifyPassword } from "@/lib/password";
 import { emitAdminSecurityAlert } from "@/lib/security-alerts";
+
+type InternalUserSummary = {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  menus: string[];
+  adminRoles?: string[];
+  mustRotatePassword?: boolean;
+  mfaEnrolled?: boolean;
+};
+
+const apiAdminJwtPrisma: AdminJwtPrisma = {
+  user: {
+    findUnique: async ({ where }) => {
+      const res = await callAdminInternalApi<{ user: InternalUserSummary | null }>(
+        "/admin/internal-auth/refresh-user",
+        { method: "POST", body: { userId: where.id, email: where.email } }
+      );
+      if (!res.ok || !res.data?.user) return null;
+      const u = res.data.user;
+      return {
+        id: u.id,
+        email: u.email,
+        name: u.name,
+        role: u.role,
+        adminMenuPermissions: (u.menus || []).map((menu) => ({ menu })),
+        adminRoles: u.adminRoles ?? [],
+        adminCredential: {
+          mustRotatePassword: Boolean(u.mustRotatePassword),
+          mfaEnrolledAt: u.mfaEnrolled ? new Date() : null,
+          totpEnabledAt: u.mfaEnrolled ? new Date() : null,
+        },
+        adminPasskeys: u.mfaEnrolled ? [{ id: "enrolled" }] : [],
+      };
+    },
+  },
+};
+
+const apiAdminSessionOps: AdminJwtSessionOps = {
+  validateAndTouch: async (sessionId, now) => {
+    const res = await callAdminInternalApi<{
+      valid: boolean;
+      reason?: string;
+      idleExpiresAt?: number;
+      absExpiresAt?: number;
+      mfaVerifiedAt?: number | null;
+      lastStepUpAt?: number | null;
+    }>("/admin/internal-auth/sessions/validate-touch", {
+      method: "POST",
+      body: { sessionId, now },
+    });
+    if (!res.ok) {
+      if (process.env.ADMIN_REVOCABLE_SESSIONS === "true") {
+        return { valid: false, reason: "Session validation service unavailable" };
+      }
+      return {
+        valid: true,
+        idleExpiresAt: now + getAdminIdleTimeoutMs(),
+        absExpiresAt: now + getAdminAbsoluteTimeoutMs(),
+        mfaVerifiedAt: null,
+        lastStepUpAt: null,
+      };
+    }
+    if (!res.data.valid) {
+      return { valid: false, reason: res.data.reason || "Session invalid" };
+    }
+    return {
+      valid: true,
+      idleExpiresAt: res.data.idleExpiresAt ?? now + getAdminIdleTimeoutMs(),
+      absExpiresAt: res.data.absExpiresAt ?? now + getAdminAbsoluteTimeoutMs(),
+      mfaVerifiedAt: res.data.mfaVerifiedAt ?? null,
+      lastStepUpAt: res.data.lastStepUpAt ?? null,
+    };
+  },
+  rotate: async (params) => {
+    const res = await callAdminInternalApi<{
+      sessionId: string | null;
+      idleExpiresAt: number;
+      absExpiresAt: number;
+    }>("/admin/internal-auth/sessions/rotate", {
+      method: "POST",
+      body: params,
+    });
+    if (!res.ok) {
+      const now = params.now;
+      return {
+        sessionId: params.oldSessionId ?? null,
+        idleExpiresAt: now + getAdminIdleTimeoutMs(),
+        absExpiresAt: now + getAdminAbsoluteTimeoutMs(),
+      };
+    }
+    return res.data;
+  },
+  revokeAll: async (userId, reason, now) => {
+    await callAdminInternalApi("/admin/internal-auth/sessions/revoke-all", {
+      method: "POST",
+      body: { userId, reason, now },
+    }).catch(() => {});
+  },
+};
 
 const googleClientId = process.env.GOOGLE_ADMIN_CLIENT_ID?.trim();
 const googleClientSecret = process.env.GOOGLE_ADMIN_CLIENT_SECRET?.trim();
@@ -60,57 +152,51 @@ const providers: NextAuthConfig["providers"] = [
         return null;
       }
 
-      const user = await prisma.user.findUnique({
-        where: { email },
-        include: {
-          adminCredential: true,
-          adminMenuPermissions: true,
-          adminPasskeys: { select: { id: true } },
+      const authRes = await callAdminInternalApi<{ ok: boolean; user?: InternalUserSummary }>(
+        "/admin/internal-auth/verify-credentials",
+        { method: "POST", body: { email, password } }
+      );
+
+      if (!authRes.ok || !authRes.data?.ok || !authRes.data.user) {
+        await recordAdminLoginFailure({ email, ip: clientIp });
+        return null;
+      }
+
+      const user = authRes.data.user;
+      const now = Date.now();
+      const flags = resolveInitialAdminAuthFlags({
+        email: user.email,
+        mustRotatePassword: user.mustRotatePassword,
+        mfaEnrolled: Boolean(user.mfaEnrolled),
+        now,
+      });
+
+      const sessRes = await callAdminInternalApi<{
+        sessionId: string | null;
+        idleExpiresAt: number;
+        absExpiresAt: number;
+        unseenDevice: boolean;
+      }>("/admin/internal-auth/sessions/create", {
+        method: "POST",
+        body: {
+          userId: user.id,
+          ip: clientIp === "unknown" ? null : clientIp,
+          userAgent: uaString,
+          mfaVerifiedAt: flags.mfaVerifiedAt,
+          now,
         },
       });
 
-      if (!user?.adminCredential || (user.role !== "ADMIN" && user.role !== "SUPER_ADMIN")) {
-        await recordAdminLoginFailure({ email, ip: clientIp });
-        return null;
-      }
+      const sessionInfo = sessRes.ok
+        ? sessRes.data
+        : {
+            sessionId: null,
+            idleExpiresAt: now + getAdminIdleTimeoutMs(),
+            absExpiresAt: now + getAdminAbsoluteTimeoutMs(),
+            unseenDevice: false,
+          };
 
-      const isValidPassword = await verifyPassword(password, user.adminCredential.passwordHash);
-      if (!isValidPassword) {
-        await recordAdminLoginFailure({ email, ip: clientIp });
-        return null;
-      }
-
-      const now = Date.now();
-      const cred = user.adminCredential as {
-        mustRotatePassword?: boolean;
-        mfaEnrolledAt?: Date | null;
-        totpEnabledAt?: Date | null;
-      };
-      const mfaEnrolled =
-        Boolean(cred.mfaEnrolledAt || cred.totpEnabledAt) || (user.adminPasskeys?.length ?? 0) > 0;
-
-      const flags = resolveInitialAdminAuthFlags({
-        email: user.email,
-        mustRotatePassword: cred.mustRotatePassword,
-        mfaEnrolled,
-        now,
-      });
-
-      const unseenDevice = await isUnseenAdminDevice(prisma as any, {
-        userId: user.id,
-        ip: clientIp === "unknown" ? null : clientIp,
-        userAgent: uaString,
-      });
-
-      const sessionInfo = await createAdminSessionRecord(prisma as any, {
-        userId: user.id,
-        ip: clientIp === "unknown" ? null : clientIp,
-        userAgent: uaString,
-        mfaVerifiedAt: flags.mfaVerifiedAt,
-        now,
-      });
-
-      if (unseenDevice) {
+      if (sessionInfo.unseenDevice) {
         await emitAdminSecurityAlert({
           eventType: "ADMIN_NEW_DEVICE_LOGIN",
           severity: "P1",
@@ -119,17 +205,13 @@ const providers: NextAuthConfig["providers"] = [
         });
       }
 
-      const menus =
-        user.role === "SUPER_ADMIN"
-          ? allMenus()
-          : user.adminMenuPermissions.map((item: { menu: string }) => item.menu);
-
       return {
         id: user.id,
         email: user.email,
         name: user.name || user.email,
         role: user.role,
-        menus: menus.length > 0 ? menus : DEFAULT_ADMIN_MENUS,
+        menus: user.menus,
+        adminRoles: user.adminRoles ?? [],
         sessionId: sessionInfo.sessionId,
         mfaEnrolled: flags.mfaEnrolled,
         mfaPending: flags.mfaPending,
@@ -179,50 +261,48 @@ export const authConfig: NextAuthConfig = {
         return false;
       }
 
-      const dbUser = await prisma.user.findUnique({
-        where: { email: verified.email },
-        include: {
-          adminCredential: true,
-          adminMenuPermissions: true,
-          adminPasskeys: { select: { id: true } },
-        },
-      });
+      const lookupRes = await callAdminInternalApi<{ ok: boolean; user?: InternalUserSummary }>(
+        "/admin/internal-auth/google-lookup",
+        { method: "POST", body: { email: verified.email } }
+      );
 
-      if (!dbUser || (dbUser.role !== "ADMIN" && dbUser.role !== "SUPER_ADMIN")) {
+      if (!lookupRes.ok || !lookupRes.data?.ok || !lookupRes.data.user) {
         return false;
       }
 
+      const dbUser = lookupRes.data.user;
       const now = Date.now();
-      const cred = dbUser.adminCredential as {
-        mustRotatePassword?: boolean;
-        mfaEnrolledAt?: Date | null;
-        totpEnabledAt?: Date | null;
-      } | null;
-      const mfaEnrolled =
-        Boolean(cred?.mfaEnrolledAt || cred?.totpEnabledAt) || (dbUser.adminPasskeys?.length ?? 0) > 0;
       const flags = resolveInitialAdminAuthFlags({
         email: dbUser.email,
-        mustRotatePassword: cred?.mustRotatePassword,
-        mfaEnrolled,
-        now,
-      });
-      const sessionInfo = await createAdminSessionRecord(prisma as any, {
-        userId: dbUser.id,
-        mfaVerifiedAt: flags.mfaVerifiedAt,
+        mustRotatePassword: dbUser.mustRotatePassword,
+        mfaEnrolled: Boolean(dbUser.mfaEnrolled),
         now,
       });
 
-      const menus =
-        dbUser.role === "SUPER_ADMIN"
-          ? allMenus()
-          : dbUser.adminMenuPermissions.map((item: { menu: string }) => item.menu);
+      const sessRes = await callAdminInternalApi<{
+        sessionId: string | null;
+        idleExpiresAt: number;
+        absExpiresAt: number;
+      }>("/admin/internal-auth/sessions/create", {
+        method: "POST",
+        body: { userId: dbUser.id, mfaVerifiedAt: flags.mfaVerifiedAt, now },
+      });
+
+      const sessionInfo = sessRes.ok
+        ? sessRes.data
+        : {
+            sessionId: null,
+            idleExpiresAt: now + getAdminIdleTimeoutMs(),
+            absExpiresAt: now + getAdminAbsoluteTimeoutMs(),
+          };
 
       Object.assign(user, {
         id: dbUser.id,
         email: dbUser.email,
         name: dbUser.name || dbUser.email,
         role: dbUser.role,
-        menus: menus.length > 0 ? menus : DEFAULT_ADMIN_MENUS,
+        menus: dbUser.menus,
+        adminRoles: dbUser.adminRoles ?? [],
         sessionId: sessionInfo.sessionId,
         mfaEnrolled: flags.mfaEnrolled,
         mfaPending: flags.mfaPending,
@@ -238,22 +318,8 @@ export const authConfig: NextAuthConfig = {
     },
     async jwt({ token, user, trigger, session }) {
       return (await refreshAdminJwtToken(
-        {
-          prisma: prisma as any,
-          sessionOps: {
-            validateAndTouch: (sessionId, now) =>
-              validateAndTouchAdminSession(prisma as any, sessionId, now),
-            rotate: (params) => rotateAdminSession(prisma as any, params),
-            revokeAll: (userId, reason, now) =>
-              revokeAllAdminSessions(prisma as any, userId, reason, now),
-          },
-        },
-        {
-          token: token as AdminJwtToken,
-          user: user as any,
-          trigger,
-          session: session as any,
-        }
+        { prisma: apiAdminJwtPrisma, sessionOps: apiAdminSessionOps },
+        { token: token as AdminJwtToken, user: user as any, trigger, session: session as any }
       )) as any;
     },
   },
@@ -261,7 +327,10 @@ export const authConfig: NextAuthConfig = {
     async signOut(message) {
       const token = (message as { token?: AdminJwtToken | null })?.token;
       if (token?.sessionId) {
-        await revokeAdminSessionById(prisma as any, token.sessionId, "USER_LOGOUT").catch(() => {});
+        await callAdminInternalApi("/admin/internal-auth/sessions/revoke", {
+          method: "POST",
+          body: { sessionId: token.sessionId, reason: "USER_LOGOUT" },
+        }).catch(() => {});
       }
     },
   },

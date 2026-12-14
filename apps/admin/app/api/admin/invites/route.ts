@@ -1,9 +1,7 @@
-import { prisma } from "@matsrc/db";
 import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { createAdminInvite } from "@/lib/admin-invites";
-import { hashPassword } from "@/lib/password";
+import { callAdminInternalApi } from "@/lib/internal-api";
 import { emitAdminSecurityAlert } from "@/lib/security-alerts";
 import { verifyNextStepUpAccess } from "@/lib/step-up";
 
@@ -17,31 +15,18 @@ export async function GET() {
     return NextResponse.json({ message: "Forbidden" }, { status: 403 });
   }
 
-  try {
-    const invites = await prisma.adminInvite.findMany({
-      where: { acceptedAt: null, revokedAt: null },
-      orderBy: { createdAt: "desc" },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        menus: true,
-        expiresAt: true,
-        createdAt: true,
-      },
-    });
-    return NextResponse.json({ invites });
-  } catch {
-    return NextResponse.json({ invites: [], migrationPending: true });
+  const res = await callAdminInternalApi<{ pendingInvites: any[] }>("/admin/internal-auth/access-overview", {
+    actor: user,
+  });
+  if (!res.ok) {
+    return NextResponse.json({ message: res.message }, { status: res.status });
   }
+  return NextResponse.json({ invites: res.data.pendingInvites ?? [] });
 }
 
 export async function POST(request: NextRequest) {
   const session = await auth();
-  const stepUp = await verifyNextStepUpAccess(session?.user as any, {
-    requireSuperAdmin: true,
-    prisma: prisma as any,
-  });
+  const stepUp = await verifyNextStepUpAccess(session?.user as any, { requireSuperAdmin: true });
   if (!stepUp.ok) {
     return NextResponse.json(stepUp.body, { status: stepUp.status });
   }
@@ -56,27 +41,28 @@ export async function POST(request: NextRequest) {
     process.env.NEXTAUTH_URL?.trim() ||
     `${request.nextUrl.protocol}//${request.headers.get("host") || "admin.buildohub.in"}`;
 
-  const result = await createAdminInvite(
-    { prisma: prisma as any, hashPassword },
-    {
-      sessionEmail: stepUp.user.email,
+  const res = await callAdminInternalApi("/admin/internal-auth/invites", {
+    method: "POST",
+    body: {
       name: body.name,
       email: body.email,
       menus: body.menus,
       baseUrl,
-    }
-  );
+    },
+    actor: stepUp.user,
+  });
 
-  if (result.status === 201) {
-    await emitAdminSecurityAlert({
-      eventType: "ADMIN_INVITE_CREATED",
-      severity: "P1",
-      email: stepUp.user.email,
-      ip: getTrustedClientIp(request.headers),
-      details: { targetEmailDomain: (body.email || "").split("@")[1] || "" },
-    });
+  if (!res.ok) {
+    return NextResponse.json({ message: res.message, code: res.code }, { status: res.status });
   }
 
-  return NextResponse.json(result.body, { status: result.status });
-}
+  await emitAdminSecurityAlert({
+    eventType: "ADMIN_INVITE_CREATED",
+    severity: "P1",
+    email: stepUp.user.email,
+    ip: getTrustedClientIp(request.headers),
+    details: { targetEmailDomain: (body.email || "").split("@")[1] || "" },
+  });
 
+  return NextResponse.json(res.data, { status: 201 });
+}

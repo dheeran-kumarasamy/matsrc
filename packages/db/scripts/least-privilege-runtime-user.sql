@@ -25,3 +25,6 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO matsrc_runtime;
 
+-- Append-only enforcement: runtime user may INSERT and SELECT audit entries, never mutate/delete them.
+REVOKE UPDATE, DELETE, TRUNCATE ON TABLE "AuditLog" FROM matsrc_runtime;
+

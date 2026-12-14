@@ -28,6 +28,21 @@ export const MENU_CONFIG = [
 
 export type AdminMenu = (typeof MENU_CONFIG)[number]["key"];
 
+export const ADMIN_FUNCTIONAL_ROLES = [
+  "KYC_REVIEWER",
+  "SUPPORT",
+  "DISPUTE_MANAGER",
+  "FINANCE",
+  "OPS_MANAGER",
+  "SUPER_ADMIN",
+] as const;
+
+export type AdminFunctionalRole = (typeof ADMIN_FUNCTIONAL_ROLES)[number];
+
+export function roleLabel(role: AdminFunctionalRole): string {
+  return role.replace(/_/g, " ");
+}
+
 export const DEFAULT_ADMIN_MENUS: AdminMenu[] = ["dashboard"];
 
 export function allMenus(): AdminMenu[] {

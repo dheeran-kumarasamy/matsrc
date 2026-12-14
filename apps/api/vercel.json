@@ -35,6 +35,10 @@
     {
       "path": "/api/notification-engine/cron/supplier-daily-price",
       "schedule": "30 3 * * 1"
+    },
+    {
+      "path": "/api/otp/cron/cleanup",
+      "schedule": "0 4 * * *"
     }
   ]
 }

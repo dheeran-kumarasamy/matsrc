@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
-import { Role } from "@matsrc/db";
+import { createHash, randomInt, timingSafeEqual } from "crypto";
+import { maskPhone, Role } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { WHATSAPP_SEND_PROVIDER, WhatsAppSendAdapter } from "./adapters/whatsapp-send.interface";
 
@@ -31,8 +32,13 @@ export class WhatsAppAuthService {
 
   // In-memory OTP store: phone -> { code, expiresAt, userId }. Swap for Redis/DB for
   // multi-instance deployments.
-  private readonly otpStore = new Map<string, { code: string; expiresAt: number; userId: string }>();
-  private static readonly OTP_TTL_MS = 10 * 60 * 1000;
+  private readonly otpStore = new Map<string, { codeHash: string; expiresAt: number; userId: string }>();
+  private static readonly OTP_TTL_MS = 5 * 60 * 1000;
+
+  private hashBotOtp(phone: string, code: string): string {
+    const pepper = process.env.OTP_PEPPER?.trim() || "matsrc-bot-otp";
+    return createHash("sha256").update(`${pepper}:${phone}:${code}`, "utf8").digest("hex");
+  }
 
   constructor(
     private readonly prisma: PrismaService,
@@ -83,18 +89,13 @@ export class WhatsAppAuthService {
   }
 
   async sendOtp(unregisteredPhone: string, targetUserId: string): Promise<void> {
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    const code = randomInt(0, 1_000_000).toString().padStart(6, "0");
     this.otpStore.set(unregisteredPhone, {
-      code,
+      codeHash: this.hashBotOtp(unregisteredPhone, code),
       expiresAt: Date.now() + WhatsAppAuthService.OTP_TTL_MS,
       userId: targetUserId,
     });
 
-    // Delivery only changes here — generation/expiry/attempt-limiting logic above and
-    // in `verifyOtp` is unchanged. Sent via the pre-approved Authentication-category
-    // `supplier_otp_verification` template (code-copy button param = the OTP), through
-    // whichever adapter is registered (`WHATSAPP_SEND_PROVIDER` — mock in dev/test, Meta
-    // Cloud API in production per `WHATSAPP_ADAPTER=meta`).
     try {
       await this.sendAdapter.send(unregisteredPhone, {
         kind: "template",
@@ -113,13 +114,12 @@ export class WhatsAppAuthService {
           },
         ],
       });
-      this.logger.log(`[OTP] Sent OTP challenge to ${unregisteredPhone}`);
+      this.logger.log(`[OTP] Sent OTP challenge to ${maskPhone(unregisteredPhone)}`);
     } catch (error) {
-      this.logger.error(`[OTP] Failed to send OTP to ${unregisteredPhone}`, error as Error);
+      this.logger.error(`[OTP] Failed to send OTP to ${maskPhone(unregisteredPhone)}`, error as Error);
       throw error;
     }
   }
-
 
   async verifyOtp(unregisteredPhone: string, submittedCode: string): Promise<WhatsAppIdentity | null> {
     const entry = this.otpStore.get(unregisteredPhone);
@@ -130,7 +130,9 @@ export class WhatsAppAuthService {
       return null;
     }
 
-    if (entry.code !== submittedCode.trim()) {
+    const expectedBuf = Buffer.from(entry.codeHash, "hex");
+    const candidateBuf = Buffer.from(this.hashBotOtp(unregisteredPhone, submittedCode.trim()), "hex");
+    if (expectedBuf.length !== candidateBuf.length || !timingSafeEqual(expectedBuf, candidateBuf)) {
       return null;
     }
 

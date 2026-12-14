@@ -1,10 +1,13 @@
-import { Controller, Get, Param, Post, Query, Res, UseGuards } from "@nestjs/common";
+import { Controller, Get, Optional, Param, Post, Query, Req, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
+import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
+import { AdminRoles } from "src/auth/admin-roles.decorator";
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
 import { RequireStepUp } from "src/auth/step-up.decorator";
 import { CurrentUser } from "src/auth/current-user.decorator";
+import { AuditService } from "src/admin/audit/audit.service";
 import { InvoicesService } from "./invoices.service";
 import { renderInvoicePdf } from "./invoice-pdf.util";
 import { mapInvoiceToSiteReceiptSheet } from "./site-receipt-sheet-dto";
@@ -77,7 +80,10 @@ export class AdminInvoicesController {
 @UseGuards(ServiceAuthGuard, RoleGuard)
 @Roles("ADMIN")
 export class AdminInvoicesBulkController {
-  constructor(private readonly invoicesService: InvoicesService) {}
+  constructor(
+    private readonly invoicesService: InvoicesService,
+    @Optional() private readonly auditService?: AuditService
+  ) {}
 
   @Get("bulk-export/preview")
   previewBulkExport(
@@ -98,6 +104,7 @@ export class AdminInvoicesBulkController {
 
   @Get("bulk-export")
   @RequireStepUp(300)
+  @AdminRoles("FINANCE", "OPS_MANAGER", "SUPER_ADMIN")
   async downloadBulkExport(
     @Res() res: Response,
     @Query("buyerId") buyerId?: string,
@@ -105,6 +112,8 @@ export class AdminInvoicesBulkController {
     @Query("dateFrom") dateFrom?: string,
     @Query("dateTo") dateTo?: string,
     @Query("paymentStatus") paymentStatus?: string,
+    @CurrentUser() user?: any,
+    @Req() req?: any,
   ) {
     const { buffer, fileName } = await this.invoicesService.exportAdminBulkZip({
       buyerId,
@@ -112,6 +121,21 @@ export class AdminInvoicesBulkController {
       dateFrom,
       dateTo,
       paymentStatus,
+    });
+    await this.auditService?.recordAudit({
+      actorId: user?.userId ?? "system",
+      action: "ADMIN_BUYER_INVOICES_BULK_EXPORT",
+      entityType: "Invoice",
+      entityId: "bulk-export",
+      ip: getTrustedClientIp(req?.headers, req?.ip),
+      userAgent: req?.headers?.["user-agent"] ?? null,
+      metadata: {
+        buyerId: buyerId ?? null,
+        supplierId: supplierId ?? null,
+        dateFrom: dateFrom ?? null,
+        dateTo: dateTo ?? null,
+        fileName,
+      },
     });
     res.setHeader("Content-Type", "application/zip");
     res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);

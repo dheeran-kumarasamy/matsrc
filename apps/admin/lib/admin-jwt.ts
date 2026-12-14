@@ -20,6 +20,7 @@ export type AdminJwtToken = {
   role?: string;
   name?: string | null;
   menus?: string[];
+  adminRoles?: string[];
   sessionId?: string | null;
   mfaEnrolled?: boolean;
   mfaPending?: boolean;
@@ -64,6 +65,7 @@ export type AdminJwtPrisma = {
       name: string | null;
       role: string;
       adminMenuPermissions: Array<{ menu: string }>;
+      adminRoles?: string[];
       adminCredential?: {
         mustRotatePassword?: boolean;
         mfaEnrolledAt?: Date | null;
@@ -93,6 +95,7 @@ export async function refreshAdminJwtToken(
       name?: string | null;
       role?: string;
       menus?: string[];
+      adminRoles?: string[];
       sessionId?: string | null;
       idleExpiresAt?: number;
       absExpiresAt?: number;
@@ -129,6 +132,7 @@ export async function refreshAdminJwtToken(
       role: user.role || "ADMIN",
       name: user.name ?? null,
       menus: Array.isArray(user.menus) && user.menus.length > 0 ? user.menus : [...DEFAULT_ADMIN_MENUS],
+      adminRoles: Array.isArray(user.adminRoles) ? user.adminRoles : undefined,
       sessionId: user.sessionId ?? null,
       mfaEnrolled: Boolean((user as any).mfaEnrolled),
       mfaPending: Boolean((user as any).mfaPending),
@@ -280,6 +284,7 @@ export async function refreshAdminJwtToken(
     name: dbUser.name || dbUser.email,
     role: dbUser.role,
     menus: resolvedMenus,
+    ...(Array.isArray(dbUser.adminRoles) ? { adminRoles: dbUser.adminRoles } : {}),
     sessionId: nextSessionId,
     mfaEnrolled: dbMfaEnrolled,
     mfaPending: effectiveMfaPending,

@@ -1,18 +1,26 @@
-import { BadRequestException, Controller, Get, Query, Res, UseGuards } from "@nestjs/common";
+import { BadRequestException, Controller, Get, Optional, Query, Req, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
 import { formatSupplierRatesCsv, formatZipDownloadDateTag } from "@matsrc/db";
+import { getTrustedClientIp } from "@matsrc/db/lib/client-ip";
+import { AdminRoles } from "src/auth/admin-roles.decorator";
+import { CurrentUser } from "src/auth/current-user.decorator";
 import { ServiceAuthGuard } from "src/auth/service-auth.guard";
 import { Roles } from "src/auth/roles.decorator";
 import { RoleGuard } from "src/auth/role.guard";
 import { RequireStepUp } from "src/auth/step-up.decorator";
+import { AuditService } from "src/admin/audit/audit.service";
 import { AdminReportsService } from "./admin-reports.service";
 import { renderSupplierRatesReportPdf } from "./supplier-rates-report-pdf.util";
 
 @Controller("admin/reports")
 @UseGuards(ServiceAuthGuard, RoleGuard)
 @Roles("ADMIN")
+@AdminRoles("FINANCE", "OPS_MANAGER", "SUPER_ADMIN")
 export class AdminReportsController {
-  constructor(private readonly reportsService: AdminReportsService) {}
+  constructor(
+    private readonly reportsService: AdminReportsService,
+    @Optional() private readonly auditService?: AuditService
+  ) {}
 
   @Get("supplier-rates/preview")
   async previewSupplierRates(
@@ -50,7 +58,9 @@ export class AdminReportsController {
     @Query("fields") fields?: string,
     @Query("maskSupplier") maskSupplier?: string,
     @Query("maskBuyer") maskBuyer?: string,
-    @Query("includeCandidateRates") includeCandidateRates?: string
+    @Query("includeCandidateRates") includeCandidateRates?: string,
+    @CurrentUser() user?: any,
+    @Req() req?: any
   ) {
     const normalizedFormat = format.trim().toLowerCase();
     if (normalizedFormat !== "csv" && normalizedFormat !== "pdf") {
@@ -71,6 +81,16 @@ export class AdminReportsController {
 
     const dateTag = formatZipDownloadDateTag(dateFrom, dateTo);
     const filenameBase = `supplier-rates-report_${dateTag}`;
+
+    await this.auditService?.recordAudit({
+      actorId: user?.userId ?? "system",
+      action: "ADMIN_SUPPLIER_RATES_EXPORT",
+      entityType: "AdminReport",
+      entityId: "supplier-rates",
+      ip: getTrustedClientIp(req?.headers, req?.ip),
+      userAgent: req?.headers?.["user-agent"] ?? null,
+      metadata: { format: normalizedFormat, dateFrom: dateFrom ?? null, dateTo: dateTo ?? null, maskSupplier: maskedSup, maskBuyer: maskedBuy },
+    });
 
     if (normalizedFormat === "csv") {
       const csv = formatSupplierRatesCsv(report);

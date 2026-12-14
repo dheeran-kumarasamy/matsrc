@@ -71,6 +71,7 @@ export class ServiceAuthGuard implements CanActivate {
         serviceName: result.user.serviceName,
         ...(result.user.serviceName === "admin"
           ? {
+              adminRoles: result.user.adminRoles ?? null,
               mfaVerifiedAt: result.user.mfaVerifiedAt ?? null,
               stepUpVerifiedAt: result.user.stepUpVerifiedAt ?? null,
             }

@@ -1,4 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { maskPhone } from "@matsrc/db";
 import { WhatsAppAuthService } from "./whatsapp-auth.service";
 import { WhatsAppSessionService } from "./whatsapp-session.service";
 import { WhatsAppAuditHelper } from "./whatsapp-audit.helper";
@@ -211,7 +212,7 @@ export class WhatsAppRouterService {
         lastMessage,
       });
     } catch (error) {
-      this.logger.error(`Failed to record WhatsApp escalation for ${phone}`, error as Error);
+      this.logger.error(`Failed to record WhatsApp escalation for ${maskPhone(phone)}`, error as Error);
     }
   }
 

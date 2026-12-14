@@ -1,7 +1,25 @@
-import { prisma } from "@matsrc/db";
 import { AdminAccessManager } from "@/components/admin/AdminAccessManager";
-import { allMenus, requireMenu, type AdminMenu } from "@/lib/rbac";
+import { adminApiGet } from "@/lib/api";
+import { allMenus, requireMenu, type AdminFunctionalRole, ADMIN_FUNCTIONAL_ROLES, type AdminMenu } from "@/lib/rbac";
 import { redirect } from "next/navigation";
+
+type AccessOverviewResponse = {
+  users: Array<{
+    id: string;
+    name: string | null;
+    email: string | null;
+    role: "ADMIN" | "SUPER_ADMIN";
+    mfaEnrolled?: boolean;
+    menus: string[];
+    adminRoles?: string[];
+  }>;
+  pendingInvites: Array<{
+    id: string;
+    name: string;
+    email: string;
+    expiresAt: string;
+  }>;
+};
 
 export default async function AccessControlPage() {
   const access = await requireMenu("access");
@@ -9,53 +27,28 @@ export default async function AccessControlPage() {
     redirect("/forbidden");
   }
 
-  const users = await prisma.user.findMany({
-    where: { role: { in: ["SUPER_ADMIN", "ADMIN"] } },
-    include: {
-      adminMenuPermissions: true,
-      adminCredential: { select: { mfaEnrolledAt: true, totpEnabledAt: true } },
-      adminPasskeys: { select: { id: true }, take: 1 },
-    },
-    orderBy: { createdAt: "asc" },
-  });
-
-  const pendingInvites = await prisma.adminInvite
-    .findMany({
-      where: { acceptedAt: null, revokedAt: null },
-      orderBy: { createdAt: "desc" },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        expiresAt: true,
-      },
-    })
-    .catch(() => []);
-
+  const overview = await adminApiGet<AccessOverviewResponse>("/admin/internal-auth/access-overview");
   const menus = allMenus();
+  const roleSet = new Set<string>(ADMIN_FUNCTIONAL_ROLES);
 
-  const payload = users.map((user: (typeof users)[number]) => ({
+  const payload = overview.users.map((user) => ({
     id: user.id,
     name: user.name,
     email: user.email,
-    role: user.role as "ADMIN" | "SUPER_ADMIN",
-    mfaEnrolled:
-      Boolean(user.adminCredential?.mfaEnrolledAt || user.adminCredential?.totpEnabledAt) ||
-      user.adminPasskeys.length > 0,
+    role: user.role,
+    mfaEnrolled: Boolean(user.mfaEnrolled),
     menus:
       user.role === "SUPER_ADMIN"
         ? menus
-        : user.adminMenuPermissions
-            .map((p: (typeof user.adminMenuPermissions)[number]) => p.menu)
-            .filter((m: string): m is AdminMenu => menus.includes(m as AdminMenu)),
+        : user.menus.filter((m): m is AdminMenu => menus.includes(m as AdminMenu)),
+    adminRoles: (user.adminRoles ?? []).filter((r): r is AdminFunctionalRole => roleSet.has(r)),
   }));
 
-  const invitePayload = pendingInvites.map((inv: { id: string; name: string; email: string; expiresAt: Date }) => ({
-    id: inv.id,
-    name: inv.name,
-    email: inv.email,
-    expiresAt: inv.expiresAt.toISOString(),
-  }));
-
-  return <AdminAccessManager users={payload} pendingInvites={invitePayload} allMenus={menus} />;
+  return (
+    <AdminAccessManager
+      users={payload}
+      pendingInvites={overview.pendingInvites}
+      allMenus={menus}
+    />
+  );
 }

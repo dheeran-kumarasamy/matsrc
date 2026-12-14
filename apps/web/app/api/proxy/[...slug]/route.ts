@@ -3,12 +3,17 @@ import { getBackendApiUrl, getWebServiceHeaders } from "@/lib/service-auth";
 
 const ALLOWED_BUILDER_PROXY_PATH = /^builder\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/;
 
+const BLOCKED_PO_APPROVE_PROXY = /^builder\/purchase-orders\/[^/]+\/approve$/i;
+
 function validateSlug(slugSegments: string[] | undefined): string | null {
   const slug = (slugSegments ?? []).join("/");
   if (!slug || slug.includes("..") || slug.includes("\\") || slug.includes("\0")) {
     return null;
   }
   if (!ALLOWED_BUILDER_PROXY_PATH.test(slug)) {
+    return null;
+  }
+  if (BLOCKED_PO_APPROVE_PROXY.test(slug)) {
     return null;
   }
   return slug;

@@ -1,7 +1,5 @@
-import { prisma } from "@matsrc/db";
 import { NextResponse } from "next/server";
-import { buildTotpOtpAuthUri, encryptMfaSecret, generateTotpSecret } from "@/lib/mfa-crypto";
-import { requireAuthenticatedAdminForMfa } from "@/lib/mfa-session-update";
+import { forwardMfaApiCall, requireAuthenticatedAdminForMfa } from "@/lib/mfa-session-update";
 
 export async function POST() {
   const authResult = await requireAuthenticatedAdminForMfa();
@@ -9,23 +7,12 @@ export async function POST() {
     return NextResponse.json(authResult.body, { status: authResult.status });
   }
 
-  const secret = generateTotpSecret();
-  const encryptedPending = encryptMfaSecret(secret);
-
-  await prisma.adminCredential.update({
-    where: { userId: authResult.admin.userId },
-    data: { totpPendingSecretEncrypted: encryptedPending },
-  });
-
-  const otpauthUri = buildTotpOtpAuthUri({
-    secret,
+  const res = await forwardMfaApiCall(authResult.admin, "/admin/internal-auth/mfa/totp/setup", "POST", {
+    userId: authResult.admin.userId,
     email: authResult.admin.email,
   });
-
-  return NextResponse.json({
-    ok: true,
-    manualSecret: secret,
-    otpauthUri,
-  });
+  if (!res.ok) {
+    return NextResponse.json({ message: res.message }, { status: res.status });
+  }
+  return NextResponse.json(res.data);
 }
-

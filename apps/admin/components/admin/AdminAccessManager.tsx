@@ -1,7 +1,13 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { menuLabel, type AdminMenu } from "@/lib/rbac-shared";
+import {
+  ADMIN_FUNCTIONAL_ROLES,
+  menuLabel,
+  roleLabel,
+  type AdminFunctionalRole,
+  type AdminMenu,
+} from "@/lib/rbac-shared";
 import { StepUpModal } from "@/components/admin/StepUpModal";
 
 type AdminUser = {
@@ -11,6 +17,7 @@ type AdminUser = {
   role: "ADMIN" | "SUPER_ADMIN";
   mfaEnrolled?: boolean;
   menus: AdminMenu[];
+  adminRoles?: AdminFunctionalRole[];
 };
 
 type PendingInvite = {
@@ -57,10 +64,7 @@ export function AdminAccessManager({
     const response = await fetch("/api/admin/invites", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: newName,
-        email: newEmail,
-      }),
+      body: JSON.stringify({ name: newName, email: newEmail }),
     });
 
     const data = (await response.json().catch(() => null)) as {
@@ -109,17 +113,28 @@ export function AdminAccessManager({
     setFeedback("Invite revoked.");
   }
 
-  function toggle(userId: string, menu: AdminMenu) {
+  function toggleMenu(userId: string, menu: AdminMenu) {
     setLocal((prev) =>
       prev.map((user) => {
         if (user.id !== userId || user.role === "SUPER_ADMIN") return user;
-
         const has = user.menus.includes(menu);
-        const nextMenus = has ? user.menus.filter((m) => m !== menu) : [...user.menus, menu];
-
         return {
           ...user,
-          menus: nextMenus,
+          menus: has ? user.menus.filter((m) => m !== menu) : [...user.menus, menu],
+        };
+      })
+    );
+  }
+
+  function toggleRole(userId: string, functionalRole: AdminFunctionalRole) {
+    setLocal((prev) =>
+      prev.map((user) => {
+        if (user.id !== userId) return user;
+        const current = user.adminRoles ?? [];
+        const has = current.includes(functionalRole);
+        return {
+          ...user,
+          adminRoles: has ? current.filter((r) => r !== functionalRole) : [...current, functionalRole],
         };
       })
     );
@@ -127,7 +142,7 @@ export function AdminAccessManager({
 
   async function save(userId: string) {
     const user = local.find((u) => u.id === userId);
-    if (!user || user.role === "SUPER_ADMIN") return;
+    if (!user) return;
 
     setSavingId(userId);
     setFeedback("");
@@ -135,7 +150,7 @@ export function AdminAccessManager({
     const response = await fetch(`/api/admin/access/${userId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ menus: user.menus }),
+      body: JSON.stringify({ menus: user.menus, adminRoles: user.adminRoles ?? [] }),
     });
 
     const data = (await response.json().catch(() => null)) as { code?: string; message?: string } | null;
@@ -194,7 +209,7 @@ export function AdminAccessManager({
 
       <h3 className="text-xl font-extrabold text-slate-950">Admin Access Control</h3>
       <p className="mt-1 text-sm text-slate-600">
-        Super Admin invites new Admin users via single-use 24-hour onboarding links and manages menu permissions & MFA.
+        Super Admin invites new Admin users via single-use 24-hour onboarding links and manages multi-role assignments, menu permissions & MFA.
       </p>
 
       <form onSubmit={handleInviteSubmit} className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
@@ -291,9 +306,7 @@ export function AdminAccessManager({
               <div className="flex items-center gap-2">
                 <span
                   className={`rounded-full px-2.5 py-1 text-xs font-bold ${
-                    user.mfaEnrolled
-                      ? "bg-emerald-100 text-emerald-800"
-                      : "bg-amber-100 text-amber-800"
+                    user.mfaEnrolled ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
                   }`}
                 >
                   {user.mfaEnrolled ? "MFA Enrolled" : "MFA Pending"}
@@ -301,6 +314,31 @@ export function AdminAccessManager({
                 <span className="rounded-full bg-slate-900 px-2 py-1 text-xs font-bold text-white">
                   {user.role === "SUPER_ADMIN" ? "SUPER ADMIN" : "ADMIN"}
                 </span>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                Functional Roles (Multi-Role)
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {ADMIN_FUNCTIONAL_ROLES.map((fRole) => {
+                  const assigned = (user.adminRoles ?? []).includes(fRole);
+                  return (
+                    <label
+                      key={`${user.id}:role:${fRole}`}
+                      className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={assigned || (user.role === "SUPER_ADMIN" && fRole === "SUPER_ADMIN")}
+                        disabled={user.role === "SUPER_ADMIN" && fRole === "SUPER_ADMIN"}
+                        onChange={() => toggleRole(user.id, fRole)}
+                      />
+                      <span>{roleLabel(fRole)}</span>
+                    </label>
+                  );
+                })}
               </div>
             </div>
 
@@ -313,7 +351,7 @@ export function AdminAccessManager({
                       type="checkbox"
                       checked={checked}
                       disabled={user.role === "SUPER_ADMIN"}
-                      onChange={() => toggle(user.id, menu)}
+                      onChange={() => toggleMenu(user.id, menu)}
                     />
                     <span>{menuLabel(menu)}</span>
                   </label>
@@ -332,16 +370,14 @@ export function AdminAccessManager({
                   {resettingId === user.id ? "Resetting MFA..." : "Reset MFA"}
                 </button>
               )}
-              {user.role === "ADMIN" && (
-                <button
-                  type="button"
-                  onClick={() => void save(user.id)}
-                  disabled={savingId === user.id}
-                  className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
-                >
-                  {savingId === user.id ? "Saving..." : "Save Permissions"}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => void save(user.id)}
+                disabled={savingId === user.id}
+                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+              >
+                {savingId === user.id ? "Saving..." : "Save Permissions"}
+              </button>
             </div>
           </article>
         ))}

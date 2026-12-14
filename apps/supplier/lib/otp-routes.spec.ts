@@ -208,12 +208,12 @@ describe("POST /api/auth/verify-otp (Supplier)", () => {
   });
 
   it("rejects an expired OTP", async () => {
-    verifySupplierOtpChallenge.mockResolvedValue({ ok: false, code: "EXPIRED", message: "This OTP has expired." });
+    verifySupplierOtpChallenge.mockResolvedValue({ ok: false, code: "EXPIRED", message: "Invalid or expired verification code." });
 
     const { POST } = await import("@/app/api/auth/verify-otp/route");
     const res = await POST(makeRequest({ channel: "whatsapp", identifier: "9000000000", otp: "123456" }));
 
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(401);
   });
 
   it("rejects a malformed (non-6-digit) OTP before querying the challenge service", async () => {

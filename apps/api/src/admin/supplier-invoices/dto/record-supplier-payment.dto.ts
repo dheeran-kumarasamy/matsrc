@@ -36,4 +36,9 @@ export class RecordSupplierPaymentDto {
   @IsString()
   @MaxLength(1000)
   remarks?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  approvalId?: string;
 }

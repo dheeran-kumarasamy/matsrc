@@ -44,13 +44,17 @@
 // constants) is lower-risk than parameterizing a different app's tested
 // module.
 
-import { randomInt, randomBytes, scryptSync, timingSafeEqual } from "crypto";
+import { createHash, createHmac, randomInt, randomBytes, scryptSync, timingSafeEqual } from "crypto";
+import { maskEmail, maskPhone } from "./pii-masking";
 
 /** OTP length — 6 digits, matching every existing OTP UI in this app. */
 export const OTP_LENGTH = 6;
 
-/** OTP validity window — 10 minutes, aligned with the WhatsApp/email OTP expiry notice. */
-export const OTP_TTL_MS = 10 * 60 * 1000;
+/** Hardened OTP validity window — 5 minutes. */
+export const OTP_TTL_MS = 5 * 60 * 1000;
+
+/** Lockout window after 5 consecutive incorrect OTP verification attempts — 15 minutes. */
+export const OTP_LOCKOUT_MS = 15 * 60 * 1000;
 
 /** Minimum time between an OTP send and the next allowed resend. */
 export const RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
@@ -63,6 +67,65 @@ export const MAX_SENDS_PER_WINDOW = 5;
 export const SEND_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 
 const SCRYPT_KEYLEN = 64;
+
+const BANNED_PEPPER_VALUES = new Set(["", "dev-pepper", "changeme", "xxx"]);
+
+export function getOtpPepper(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.OTP_PEPPER?.trim() ?? "";
+  if (configured && !BANNED_PEPPER_VALUES.has(configured)) {
+    return configured;
+  }
+  const isProd = env.VERCEL_ENV === "production" || (env.NODE_ENV === "production" && env.VERCEL_ENV !== "preview");
+  if (isProd) {
+    throw new Error("OTP_PEPPER environment variable must be configured in production");
+  }
+  return env.NEXTAUTH_SECRET?.trim() || "matsrc-otp-dev-pepper-only";
+}
+
+export function assertOtpSecretsConfigured(env: NodeJS.ProcessEnv = process.env): void {
+  const isProd = env.VERCEL_ENV === "production" || (env.NODE_ENV === "production" && env.VERCEL_ENV !== "preview");
+  if (!isProd) return;
+  const pepper = getOtpPepper(env);
+  if (pepper.length < 32) {
+    throw new Error("OTP_PEPPER must be at least 32 characters in production");
+  }
+}
+
+export function hashOtpIdentifier(
+  identifier: string,
+  purpose?: string,
+  env: NodeJS.ProcessEnv = process.env
+): string {
+  const pepper = getOtpPepper(env);
+  const input = purpose ? `${purpose}:${identifier.trim()}` : identifier.trim();
+  return createHmac("sha256", pepper).update(input, "utf8").digest("hex");
+}
+
+export function maskOtpIdentifier(identifier: string): string {
+  return identifier.includes("@") ? maskEmail(identifier) : maskPhone(identifier);
+}
+
+export function hashOtpWithPepper(
+  params: {
+    purpose: string;
+    channel: string;
+    identifierHash: string;
+    challengeId: string;
+    otp: string;
+  },
+  env: NodeJS.ProcessEnv = process.env
+): string {
+  const pepper = getOtpPepper(env);
+  const message = `${params.purpose}:${params.channel}:${params.identifierHash}:${params.challengeId}:${params.otp}`;
+  return createHmac("sha256", pepper).update(message, "utf8").digest("hex");
+}
+
+export function constantTimeHashEqual(hexA: string, hexB: string): boolean {
+  if (!hexA || !hexB) return false;
+  const digA = createHash("sha256").update(hexA, "utf8").digest();
+  const digB = createHash("sha256").update(hexB, "utf8").digest();
+  return timingSafeEqual(digA, digB);
+}
 
 /** Generates a cryptographically secure numeric OTP of OTP_LENGTH digits. */
 export function generateOtp(): string {
@@ -122,6 +185,7 @@ export type OtpChallengePrismaClient = {
     findFirst: (args: any) => Promise<any>;
     create: (args: any) => Promise<any>;
     update: (args: any) => Promise<any>;
+    updateMany?: (args: any) => Promise<{ count: number }>;
   };
   $transaction: (fn: (tx: any) => Promise<any>) => Promise<any>;
 };
@@ -131,6 +195,7 @@ export type OtpChallengeScope = {
   identifier: string;
   userId?: string | null;
   purchaseOrderId?: string | null;
+  ipHash?: string | null;
 };
 
 export type IssueOtpChallengeResult =
@@ -144,6 +209,7 @@ async function findActiveChallenge(prisma: OtpChallengePrismaClient, scope: OtpC
       identifier: scope.identifier,
       purchaseOrderId: scope.purchaseOrderId ?? null,
       usedAt: null,
+      consumedAt: null,
     },
     orderBy: { createdAt: "desc" },
   });
@@ -190,19 +256,35 @@ export async function issueOtpChallenge(
   const otp = generateOtp();
   const salt = generateOtpSalt();
   const otpHash = hashOtp(otp, salt);
+  const identifierHash = hashOtpIdentifier(scope.identifier, scope.purpose);
+  const identifierMasked = maskOtpIdentifier(scope.identifier);
   const expiresAt = computeExpiry(now);
   const windowActiveForCount = !!existing && now.getTime() - existing.createdAt.getTime() < SEND_WINDOW_MS;
   const sendCount = windowActiveForCount ? existing!.sendCount + 1 : 1;
 
   const created = await prisma.$transaction(async (tx: any) => {
-    if (existing && !existing.usedAt) {
-      await tx.otpChallenge.update({ where: { id: existing.id }, data: { usedAt: now } });
-    }
-    return tx.otpChallenge.create({
+    await (tx.otpChallenge.updateMany
+      ? tx.otpChallenge.updateMany({
+          where: {
+            purpose: scope.purpose,
+            identifier: scope.identifier,
+            purchaseOrderId: scope.purchaseOrderId ?? null,
+            usedAt: null,
+          },
+          data: { usedAt: now, consumedAt: now },
+        })
+      : existing && !existing.usedAt
+        ? tx.otpChallenge.update({ where: { id: existing.id }, data: { usedAt: now } })
+        : Promise.resolve());
+
+    const row = await tx.otpChallenge.create({
       data: {
         purpose: scope.purpose,
         userId: scope.userId ?? null,
         identifier: scope.identifier,
+        identifierHash,
+        identifierMasked,
+        ipHash: scope.ipHash ?? null,
         purchaseOrderId: scope.purchaseOrderId ?? null,
         otpHash,
         otpSalt: salt,
@@ -215,6 +297,20 @@ export async function issueOtpChallenge(
         deliveryStatus: "PENDING",
       },
     });
+
+    const codeHash = hashOtpWithPepper({
+      purpose: scope.purpose,
+      channel: defaults.channel,
+      identifierHash,
+      challengeId: row.id,
+      otp,
+    });
+    await tx.otpChallenge.update({
+      where: { id: row.id },
+      data: { codeHash },
+    });
+
+    return row;
   });
 
   return { ok: true, challengeId: created.id, otp, expiresAt };
@@ -239,46 +335,114 @@ export async function recordOtpDeliveryAttempt(
 }
 
 export type VerifyOtpChallengeResult =
-  | { ok: true; userId: string | null; identifier: string }
-  | { ok: false; code: "NOT_FOUND" | "EXPIRED" | "INVALID_OTP" | "TOO_MANY_ATTEMPTS"; message: string };
+  | { ok: true; userId: string | null; identifier: string; challengeId?: string }
+  | {
+      ok: false;
+      code: "NOT_FOUND" | "EXPIRED" | "INVALID_OTP" | "TOO_MANY_ATTEMPTS";
+      message: string;
+      lockedNow?: boolean;
+    };
 
-/** Verifies `otp` against the active challenge for `scope`. Enforces purpose binding, expiry, attempt limits, and single-use. */
+/**
+ * Verifies `otp` against the active challenge for `scope` atomically inside `$transaction`.
+ * Uses HMAC-SHA256 `codeHash` (with OTP_PEPPER) when present, falling back cleanly to `otpHash`
+ * only for legacy pre-migration rows. Enforces purpose binding, expiry, attempt limits, and single-use.
+ */
 export async function verifyOtpChallenge(
   prisma: OtpChallengePrismaClient,
   scope: OtpChallengeScope,
   otp: string
 ): Promise<VerifyOtpChallengeResult> {
   const challenge = await findActiveChallenge(prisma, scope);
+  const genericFailure = "Invalid or expired verification code.";
 
   if (!challenge) {
-    return { ok: false, code: "NOT_FOUND", message: "No active OTP found. Please request a new one." };
+    return { ok: false, code: "NOT_FOUND", message: genericFailure };
   }
 
   const now = new Date();
   if (isExpired(challenge.expiresAt, now)) {
-    return { ok: false, code: "EXPIRED", message: "This OTP has expired. Please request a new one." };
+    return { ok: false, code: "EXPIRED", message: genericFailure };
   }
 
   if (challenge.attempts >= challenge.maxAttempts) {
-    await prisma.otpChallenge.update({ where: { id: challenge.id }, data: { usedAt: now } });
-    return { ok: false, code: "TOO_MANY_ATTEMPTS", message: "Too many incorrect attempts. Please request a new OTP." };
+    await prisma.otpChallenge.update({
+      where: { id: challenge.id },
+      data: { usedAt: now, consumedAt: now },
+    });
+    return { ok: false, code: "TOO_MANY_ATTEMPTS", message: genericFailure, lockedNow: true };
   }
 
-  const isValid = verifyOtpHash(otp, challenge.otpHash, challenge.otpSalt);
+  let isValid = false;
+  if (challenge.codeHash && challenge.identifierHash) {
+    const candidateHmac = hashOtpWithPepper({
+      purpose: challenge.purpose,
+      channel: challenge.channel,
+      identifierHash: challenge.identifierHash,
+      challengeId: challenge.id,
+      otp,
+    });
+    isValid = constantTimeHashEqual(candidateHmac, challenge.codeHash);
+  } else {
+    isValid = verifyOtpHash(otp, challenge.otpHash, challenge.otpSalt);
+  }
+
   if (!isValid) {
-    await prisma.otpChallenge.update({ where: { id: challenge.id }, data: { attempts: { increment: 1 } } });
-    const remaining = challenge.maxAttempts - (challenge.attempts + 1);
+    const burned = await prisma.$transaction(async (tx: any) => {
+      if (tx.otpChallenge.updateMany) {
+        const res = await tx.otpChallenge.updateMany({
+          where: {
+            id: challenge.id,
+            usedAt: null,
+            consumedAt: null,
+            attempts: { lt: challenge.maxAttempts },
+          },
+          data: { attempts: { increment: 1 } },
+        });
+        if (res.count === 0) return { lockedNow: true };
+        const updated = await tx.otpChallenge.findFirst({ where: { id: challenge.id } });
+        if (updated && updated.attempts >= updated.maxAttempts) {
+          await tx.otpChallenge.updateMany({
+            where: { id: challenge.id, usedAt: null },
+            data: { usedAt: now, consumedAt: now },
+          });
+          return { lockedNow: true };
+        }
+        return { lockedNow: false };
+      }
+      await tx.otpChallenge.update({ where: { id: challenge.id }, data: { attempts: { increment: 1 } } });
+      return { lockedNow: challenge.attempts + 1 >= challenge.maxAttempts };
+    });
+
     return {
       ok: false,
-      code: "INVALID_OTP",
-      message:
-        remaining > 0
-          ? `Incorrect OTP. ${remaining} attempt${remaining === 1 ? "" : "s"} remaining.`
-          : "Incorrect OTP. Please request a new one.",
+      code: burned.lockedNow ? "TOO_MANY_ATTEMPTS" : "INVALID_OTP",
+      message: genericFailure,
+      lockedNow: burned.lockedNow,
     };
   }
 
-  await prisma.otpChallenge.update({ where: { id: challenge.id }, data: { usedAt: now } });
+  const consumed = await prisma.$transaction(async (tx: any) => {
+    if (tx.otpChallenge.updateMany) {
+      const res = await tx.otpChallenge.updateMany({
+        where: {
+          id: challenge.id,
+          usedAt: null,
+          consumedAt: null,
+          expiresAt: { gt: now },
+          attempts: { lt: challenge.maxAttempts },
+        },
+        data: { usedAt: now, consumedAt: now },
+      });
+      return res.count === 1;
+    }
+    await tx.otpChallenge.update({ where: { id: challenge.id }, data: { usedAt: now } });
+    return true;
+  });
 
-  return { ok: true, userId: challenge.userId, identifier: challenge.identifier };
+  if (!consumed) {
+    return { ok: false, code: "EXPIRED", message: genericFailure };
+  }
+
+  return { ok: true, userId: challenge.userId, identifier: challenge.identifier, challengeId: challenge.id };
 }

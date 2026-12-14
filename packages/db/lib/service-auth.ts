@@ -11,6 +11,7 @@ export interface ServiceUserIdentity {
   name?: string | null;
   role?: string | null;
   phone?: string | null;
+  adminRoles?: string[] | null;
   mfaVerifiedAt?: number | null;
   stepUpVerifiedAt?: number | null;
 }
@@ -23,6 +24,7 @@ export interface VerifiedServiceUser {
   phone?: string;
   serviceName: ServiceName;
   issuer: ServiceIssuer;
+  adminRoles?: string[] | null;
   mfaVerifiedAt?: number | null;
   stepUpVerifiedAt?: number | null;
 }
@@ -189,6 +191,9 @@ export function signServiceUserAssertion(
     name: user.name ?? undefined,
     phone: user.phone ?? undefined,
     role,
+    ...(service === "admin" && Array.isArray(user.adminRoles) && user.adminRoles.length > 0
+      ? { adminRoles: user.adminRoles.map((r) => String(r).trim().toUpperCase()).filter(Boolean) }
+      : {}),
     ...(service === "admin" && typeof user.mfaVerifiedAt === "number"
       ? { mfaVerifiedAt: user.mfaVerifiedAt }
       : {}),
@@ -419,6 +424,10 @@ export function verifyServiceRequestHeadersWithJti(
       phone: typeof parsedPayload.phone === "string" ? parsedPayload.phone : undefined,
       serviceName: verifiedService,
       issuer: def.issuer,
+      adminRoles:
+        verifiedService === "admin" && Array.isArray(parsedPayload.adminRoles)
+          ? parsedPayload.adminRoles.map((r) => String(r).trim().toUpperCase()).filter(Boolean)
+          : null,
       mfaVerifiedAt:
         verifiedService === "admin" && typeof parsedPayload.mfaVerifiedAt === "number"
           ? parsedPayload.mfaVerifiedAt

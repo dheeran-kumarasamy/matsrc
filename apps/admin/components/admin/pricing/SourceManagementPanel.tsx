@@ -70,7 +70,10 @@ export function SourceManagementPanel({ sources }: { sources: PricingAdminSource
         [id]: result.ok ? `OK (${result.statusCode})` : `Failed: ${result.errorMessage ?? result.statusCode ?? "unknown error"}`,
       }));
     } catch (err) {
-      setTestResult((prev) => ({ ...prev, [id]: "Test failed to run" }));
+      setTestResult((prev) => ({
+        ...prev,
+        [id]: err instanceof Error ? err.message : "Test failed to run",
+      }));
     } finally {
       setBusyId(null);
     }

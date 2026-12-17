@@ -55,6 +55,7 @@ const ALLOWED_MENUS = new Set([
   "gst",
   "pricing",
   "notifications",
+  "approvals",
   "whatsapp-alerts",
   "audit",
   "access",

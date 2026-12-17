@@ -1,5 +1,8 @@
 import type { NextAuthConfig } from "next-auth";
-import { ADMIN_SESSION_MAX_AGE_SECONDS } from "./lib/admin-session-constants";
+import {
+  ADMIN_SESSION_IDLE_TIMEOUT_SECONDS,
+  ADMIN_SESSION_MAX_AGE_SECONDS,
+} from "./lib/admin-session-constants";
 import { shouldUseSecureAdminCookies } from "./lib/csrf";
 import { DEFAULT_ADMIN_MENUS } from "./lib/rbac-shared";
 
@@ -91,6 +94,19 @@ export const adminAuthEdgeConfig: NextAuthConfig = {
         token.idleExpiresAt = u.idleExpiresAt;
         token.absExpiresAt = u.absExpiresAt;
         token.refreshedAt = Date.now();
+        return token;
+      }
+
+      const now = Date.now();
+      const absExpiresAt = typeof token.absExpiresAt === "number" ? token.absExpiresAt : null;
+      const idleExpiresAt = typeof token.idleExpiresAt === "number" ? token.idleExpiresAt : null;
+      if (
+        idleExpiresAt !== null &&
+        now < idleExpiresAt &&
+        (absExpiresAt === null || now < absExpiresAt)
+      ) {
+        const nextIdle = now + ADMIN_SESSION_IDLE_TIMEOUT_SECONDS * 1000;
+        token.idleExpiresAt = absExpiresAt !== null ? Math.min(absExpiresAt, nextIdle) : nextIdle;
       }
       return token;
     },

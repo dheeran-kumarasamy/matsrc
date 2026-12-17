@@ -317,8 +317,23 @@ export const authConfig: NextAuthConfig = {
       return true;
     },
     async jwt({ token, user, trigger, session }) {
+      const sessionOpsForRequest: AdminJwtSessionOps = {
+        validateAndTouch: apiAdminSessionOps.validateAndTouch,
+        // Never revoke & rotate AdminSession inside passive SSR / API reads where NextAuth
+        // cannot persist a new Set-Cookie header back to the browser; only explicit
+        // client-driven session updates (`trigger === "update"`) rotate the cookie + DB row.
+        rotate:
+          trigger === "update"
+            ? apiAdminSessionOps.rotate
+            : async ({ oldSessionId, now }) => ({
+                sessionId: oldSessionId ?? null,
+                idleExpiresAt: now + getAdminIdleTimeoutMs(),
+                absExpiresAt: now + getAdminAbsoluteTimeoutMs(),
+              }),
+        revokeAll: apiAdminSessionOps.revokeAll,
+      };
       return (await refreshAdminJwtToken(
-        { prisma: apiAdminJwtPrisma, sessionOps: apiAdminSessionOps },
+        { prisma: apiAdminJwtPrisma, sessionOps: sessionOpsForRequest },
         { token: token as AdminJwtToken, user: user as any, trigger, session: session as any }
       )) as any;
     },

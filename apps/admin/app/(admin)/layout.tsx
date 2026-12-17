@@ -1,4 +1,4 @@
-import { AdminNav } from "@/components/admin/AdminNav";
+import { AdminNav, AdminNavMobileTrigger } from "@/components/admin/AdminNav";
 import { GlobalSearch } from "@/components/admin/GlobalSearch";
 import { PendingActionsButton, type PendingActionItem } from "@/components/admin/PendingActionsButton";
 import { MENU_CONFIG, requireAdminAccess } from "@/lib/rbac";
@@ -44,13 +44,20 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         userName={access.name || access.email || "Admin"}
         role={access.role}
       />
-      <main className="space-y-4">
+      <main className="min-w-0 space-y-4">
         <header className="panel flex flex-wrap items-center justify-between gap-3 p-4">
-          <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Risk, Compliance, Operations</p>
-            <h2 className="text-2xl font-extrabold text-slate-950">Admin Portal</h2>
+          <div className="flex min-w-0 items-center gap-3">
+            <AdminNavMobileTrigger
+              links={links}
+              userName={access.name || access.email || "Admin"}
+              role={access.role}
+            />
+            <div className="min-w-0">
+              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Risk, Compliance, Operations</p>
+              <h2 className="truncate text-xl font-extrabold text-slate-950 sm:text-2xl">Admin Portal</h2>
+            </div>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:gap-3">
             <GlobalSearch />
             <a
               href="/mfa/setup"

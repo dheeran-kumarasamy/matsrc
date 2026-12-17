@@ -53,7 +53,7 @@ export function GlobalSearch() {
     result.anomalies.length;
 
   return (
-    <div className="relative">
+    <div className="relative min-w-0 flex-1 sm:flex-none">
       <input
         type="search"
         value={query}
@@ -61,12 +61,12 @@ export function GlobalSearch() {
         onChange={(e) => void runSearch(e.target.value)}
         placeholder="Search districts, SKUs, sources, anomalies..."
         aria-label="Global admin search"
-        className="w-72 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:w-72"
       />
       {open && query.trim().length >= 2 ? (
         <div
           role="listbox"
-          className="absolute z-20 mt-1 w-96 max-h-96 overflow-y-auto rounded-xl border border-slate-200 bg-white p-3 shadow-lg"
+          className="absolute z-20 mt-1 max-h-96 w-full min-w-[260px] max-w-[calc(100vw-3rem)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-3 shadow-lg sm:w-96"
         >
           {loading ? (
             <p className="text-sm text-slate-500">Searching…</p>

@@ -2,6 +2,7 @@ import PDFDocument from "pdfkit";
 import { useRupeeCapableFont, PDF_BASE_FONT } from "src/common/pdf-fonts";
 import { BUILDOHUB_COMPANY } from "src/common/company-info";
 import {
+  getCellComparisonRate,
   SUPPLIER_RATES_REPORT_FIELDS,
   type SupplierRateComparisonRow,
   type SupplierRatesReportResult,
@@ -63,9 +64,10 @@ function buildColumns(report: SupplierRatesReportResult, contentWidth: number): 
             const tags: string[] = [];
             if (cell.isLowest) tags.push("Lowest");
             if (cell.isSelected) tags.push("Selected");
+            const rate = getCellComparisonRate(cell, report.reportMode ?? "supplier");
             return tags.length > 0
-              ? `${formatMoneyInr(cell.supplierUnitPrice)}\n(${tags.join(" · ")})`
-              : formatMoneyInr(cell.supplierUnitPrice);
+              ? `${formatMoneyInr(rate)}\n(${tags.join(" · ")})`
+              : formatMoneyInr(rate);
           },
           isHighlighted: (row) => Boolean(row.ratesBySupplier[sup.supplierId]?.isLowest),
         });
@@ -200,8 +202,11 @@ export function renderSupplierRatesReportPdf(
     const contentWidth = doc.page.width - marginLeft * 2;
     const pageBottom = doc.page.height - 38;
 
+    const isBuyerDelivered = (report.reportMode ?? "supplier") === "buyer-delivered";
     doc.font(PDF_BASE_FONT).fontSize(14).fillColor(TEXT).text(
-      `${BUILDOHUB_COMPANY.name} — Comparable Supplier Rates Report`,
+      isBuyerDelivered
+        ? `${BUILDOHUB_COMPANY.name} — Final Rates Delivered to Buyer Report`
+        : `${BUILDOHUB_COMPANY.name} — Comparable Supplier Rates Report`,
       marginLeft,
       26,
       { width: contentWidth }
@@ -257,7 +262,9 @@ export function renderSupplierRatesReportPdf(
 
     if (report.rows.length === 0) {
       doc.fontSize(9.5).fillColor(MUTED).text(
-        "No supplier rate rows found for the selected orders and filters.",
+        isBuyerDelivered
+          ? "No buyer-delivered rate rows found for the selected orders and filters."
+          : "No supplier rate rows found for the selected orders and filters.",
         marginLeft,
         y + 12,
         { width: contentWidth, align: "center" }

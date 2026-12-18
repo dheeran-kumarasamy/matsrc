@@ -232,4 +232,46 @@ describe("formatSupplierRatesCsv (customizable columns + comparison matrix)", ()
     expect(csv).not.toContain("Buyer");
     expect(csv).not.toContain("Pioneer Steel");
   });
+
+  it("buyer-delivered mode excludes REJECTED/PENDING quotes and candidates and uses buyerUnitPrice", () => {
+    const order = makeOrder();
+    // Add a PENDING_ADMIN_REVIEW quote from sup-3 to verify it is also excluded
+    order.items[0].supplierQuotes!.push({
+      id: "q-3",
+      supplierId: "sup-3",
+      lineItemId: "item-1",
+      unitPrice: "61000",
+      buyerUnitPrice: "62000",
+      status: "PENDING_ADMIN_REVIEW",
+      createdAt: "2026-12-07T06:18:00.000Z",
+      supplier: { id: "sup-3", companyName: "Dheeran Steel" },
+    });
+
+    const report = buildSupplierRatesReportData([order], {
+      reportMode: "buyer-delivered",
+      includeCandidateRates: true,
+    });
+
+    expect(report.reportMode).toBe("buyer-delivered");
+    // Only sup-1 (SENT_TO_BUYER) should be present; sup-2 (REJECTED) and sup-3 (PENDING_ADMIN_REVIEW) excluded
+    expect(report.suppliers).toHaveLength(1);
+    expect(report.suppliers[0].supplierId).toBe("sup-1");
+    expect(report.rows).toHaveLength(1);
+    expect(report.rows[0]).toMatchObject({
+      lowestRate: 63500,
+      highestRate: 63500,
+      rateSpread: 0,
+      quotedCount: 1,
+      winningSupplier: "Pioneer Steel",
+      winningRate: 63500,
+    });
+
+    const csv = formatSupplierRatesCsv(report);
+    expect(csv).toContain("63500.00 (Lowest, Selected)");
+    expect(csv).not.toContain("Ramesh Iron and Steel");
+    expect(csv).not.toContain("Dheeran Steel");
+    expect(csv).not.toContain("62500.00");
+    expect(csv).not.toContain("62900.00");
+    expect(csv).not.toContain("61000.00");
+  });
 });

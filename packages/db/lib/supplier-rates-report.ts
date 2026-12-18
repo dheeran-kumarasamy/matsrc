@@ -1,12 +1,15 @@
 // Shared comparable product-wise supplier rates report builder, field
 // customization definitions, buyer/supplier masking, and CSV serializer.
 
+export type RatesReportMode = "supplier" | "buyer-delivered";
+
 export type ReportMaskOptions = {
   maskSupplier?: boolean;
   maskBuyer?: boolean;
   includeCandidateRates?: boolean;
   selectedOrderIds?: string[] | null;
   fields?: SupplierRatesReportFieldKey[] | null;
+  reportMode?: RatesReportMode;
 };
 
 export const SUPPLIER_RATES_REPORT_FIELDS = [
@@ -31,6 +34,20 @@ export type SupplierRatesReportFieldKey = (typeof SUPPLIER_RATES_REPORT_FIELDS)[
 export const DEFAULT_SUPPLIER_RATES_FIELDS: SupplierRatesReportFieldKey[] = SUPPLIER_RATES_REPORT_FIELDS
   .filter((f) => f.defaultEnabled)
   .map((f) => f.key);
+
+export const DEFAULT_BUYER_DELIVERED_RATES_FIELDS: SupplierRatesReportFieldKey[] = [
+  "orderRef",
+  "orderDate",
+  "buyerName",
+  "productName",
+  "quantity",
+  "supplierColumns",
+  "lowestRate",
+  "highestRate",
+  "rateSpread",
+  "winningSupplier",
+  "winningRate",
+];
 
 export type SupplierRatesOrderSource = {
   id: string;
@@ -151,6 +168,7 @@ export type SupplierRateComparisonRow = {
 };
 
 export type SupplierRatesReportResult = {
+  reportMode: RatesReportMode;
   orders: SupplierRatesOrderSummary[];
   suppliers: SupplierColumnSummary[];
   rows: SupplierRateComparisonRow[];
@@ -164,6 +182,14 @@ export type SupplierRatesReportResult = {
     distinctBuyersCount: number;
   };
 };
+
+/** Returns the primary rate value for a cell according to the active report mode. */
+export function getCellComparisonRate(cell: Pick<SupplierCellRate, "supplierUnitPrice" | "buyerUnitPrice">, reportMode: RatesReportMode = "supplier"): number {
+  if (reportMode === "buyer-delivered") {
+    return cell.buyerUnitPrice ?? cell.supplierUnitPrice;
+  }
+  return cell.supplierUnitPrice;
+}
 
 function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
@@ -314,15 +340,20 @@ export function buildSupplierRatesReportData(
   sourceOrders: SupplierRatesOrderSource[],
   options: ReportMaskOptions = {}
 ): SupplierRatesReportResult {
+  const reportMode: RatesReportMode = options.reportMode === "buyer-delivered" ? "buyer-delivered" : "supplier";
+  const isBuyerDeliveredMode = reportMode === "buyer-delivered";
   const maskSupplier = Boolean(options.maskSupplier);
   const maskBuyer = Boolean(options.maskBuyer);
-  const includeCandidateRates = Boolean(options.includeCandidateRates);
+  const includeCandidateRates = isBuyerDeliveredMode ? false : Boolean(options.includeCandidateRates);
   const hasExplicitSelection = options.selectedOrderIds !== undefined && options.selectedOrderIds !== null;
   const selectedIdSet = hasExplicitSelection ? new Set(options.selectedOrderIds) : null;
+  const defaultFields = isBuyerDeliveredMode
+    ? DEFAULT_BUYER_DELIVERED_RATES_FIELDS
+    : DEFAULT_SUPPLIER_RATES_FIELDS;
   const selectedFields =
     Array.isArray(options.fields) && options.fields.length > 0
       ? options.fields
-      : [...DEFAULT_SUPPLIER_RATES_FIELDS];
+      : [...defaultFields];
 
   const resolveBuyerName = createReportEntityLabelResolver("Buyer", maskBuyer);
   const resolveSupplierName = createReportEntityLabelResolver("Supplier", maskSupplier);
@@ -352,7 +383,11 @@ export function buildSupplierRatesReportData(
       const unit = item.product?.unit?.trim() || "Unit";
       const quantity = toNumber(item.quantity, 0);
 
-      const latestQuotes = dedupeLatestQuotesPerSupplier(item.supplierQuotes ?? []);
+      const rawQuotes = item.supplierQuotes ?? [];
+      const eligibleQuotes = isBuyerDeliveredMode
+        ? rawQuotes.filter((q) => q.status === "SENT_TO_BUYER")
+        : rawQuotes;
+      const latestQuotes = dedupeLatestQuotesPerSupplier(eligibleQuotes);
       const seenSuppliersForItem = new Set<string>();
       const cellEntries: SupplierCellRate[] = [];
 
@@ -393,7 +428,11 @@ export function buildSupplierRatesReportData(
         }
       }
 
-      if (latestQuotes.length === 0 && item.supplierId) {
+      const allowConfirmedFallback = isBuyerDeliveredMode
+        ? rawQuotes.length === 0 && Boolean(item.supplierId) && order.status !== "PLACED"
+        : latestQuotes.length === 0 && Boolean(item.supplierId);
+
+      if (allowConfirmedFallback && item.supplierId) {
         seenSuppliersForItem.add(item.supplierId);
         const supplierUnitPrice = round2(toNumber(item.supplierUnitPrice ?? item.unitPrice, 0));
         const buyerUnitPrice = round2(toNumber(item.unitPrice, 0));
@@ -450,7 +489,7 @@ export function buildSupplierRatesReportData(
         continue;
       }
 
-      const prices = cellEntries.map((c) => c.supplierUnitPrice);
+      const prices = cellEntries.map((c) => getCellComparisonRate(c, reportMode));
       const lowestRate = prices.length > 0 ? Math.min(...prices) : null;
       const highestRate = prices.length > 0 ? Math.max(...prices) : null;
       const rateSpread =
@@ -460,7 +499,8 @@ export function buildSupplierRatesReportData(
       let selectedEntry: SupplierCellRate | null = null;
 
       for (const entry of cellEntries) {
-        const isLowest = lowestRate !== null && entry.supplierUnitPrice === lowestRate;
+        const entryRate = getCellComparisonRate(entry, reportMode);
+        const isLowest = lowestRate !== null && entryRate === lowestRate;
         const enriched: SupplierCellRate = { ...entry, isLowest };
         ratesBySupplier[entry.supplierId] = enriched;
         if (entry.isSelected && !selectedEntry) {
@@ -499,7 +539,7 @@ export function buildSupplierRatesReportData(
         rateSpread,
         quotedCount: cellEntries.length,
         winningSupplier: selectedEntry?.supplierName ?? null,
-        winningRate: selectedEntry?.supplierUnitPrice ?? null,
+        winningRate: selectedEntry ? getCellComparisonRate(selectedEntry, reportMode) : null,
         buyerRate: round2(toNumber(item.unitPrice, 0)),
       });
     }
@@ -523,6 +563,7 @@ export function buildSupplierRatesReportData(
   );
 
   return {
+    reportMode,
     orders,
     suppliers,
     rows,
@@ -602,7 +643,8 @@ export function formatSupplierRatesCsv(
               if (cell.isSelected) tags.push("Selected");
               if (cell.rateSource === "CATALOG") tags.push("Catalog");
               const tagSuffix = tags.length > 0 ? ` (${tags.join(", ")})` : "";
-              cells.push(`${cell.supplierUnitPrice.toFixed(2)}${tagSuffix}`);
+              const displayedRate = getCellComparisonRate(cell, report.reportMode ?? "supplier");
+              cells.push(`${displayedRate.toFixed(2)}${tagSuffix}`);
             }
           }
           break;

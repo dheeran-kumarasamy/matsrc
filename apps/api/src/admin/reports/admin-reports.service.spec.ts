@@ -201,5 +201,22 @@ describe("AdminReportsService & AdminReportsController", () => {
 
     const badRes = makeRes();
     await expect(controller.exportSupplierRates(badRes as any, "xlsx")).rejects.toThrow(BadRequestException);
+
+    const buyerPreview = await controller.previewBuyerDeliveredRates();
+    expect(buyerPreview.reportMode).toBe("buyer-delivered");
+    expect(buyerPreview.suppliers.map((s) => s.supplierName)).toEqual(["Pioneer Steel"]);
+    expect(buyerPreview.rows[0].winningRate).toBe(63500);
+
+    const buyerCsvRes = makeRes();
+    await controller.exportBuyerDeliveredRates(buyerCsvRes as any, "csv");
+    expect(buyerCsvRes.headers["Content-Disposition"]).toContain("buyer-delivered-rates-report");
+    expect(String(buyerCsvRes.payload)).toContain("63500.00 (Lowest, Selected)");
+    expect(String(buyerCsvRes.payload)).not.toContain("Ramesh Steel");
+    expect(String(buyerCsvRes.payload)).not.toContain("62500.00");
+
+    const buyerPdfRes = makeRes();
+    await controller.exportBuyerDeliveredRates(buyerPdfRes as any, "pdf");
+    expect(buyerPdfRes.headers["Content-Disposition"]).toContain("buyer-delivered-rates-report");
+    expect(Buffer.isBuffer(buyerPdfRes.payload)).toBe(true);
   });
 });

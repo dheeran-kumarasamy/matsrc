@@ -5,7 +5,7 @@ import { AdminInvoiceExportConsole } from "@/components/admin/AdminInvoiceExport
 import { AdminSupplierRatesReport } from "@/components/admin/AdminSupplierRatesReport";
 
 export function AdminReportsPortal() {
-  const [section, setSection] = useState<"rates" | "invoices">("rates");
+  const [section, setSection] = useState<"rates" | "buyer-delivered" | "invoices">("rates");
 
   return (
     <div className="space-y-4">
@@ -23,6 +23,17 @@ export function AdminReportsPortal() {
         </button>
         <button
           type="button"
+          onClick={() => setSection("buyer-delivered")}
+          className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
+            section === "buyer-delivered"
+              ? "bg-slate-900 text-white"
+              : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          Buyer Delivered Rates (CSV &amp; PDF)
+        </button>
+        <button
+          type="button"
           onClick={() => setSection("invoices")}
           className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
             section === "invoices"
@@ -34,7 +45,13 @@ export function AdminReportsPortal() {
         </button>
       </div>
 
-      {section === "rates" ? <AdminSupplierRatesReport /> : <AdminInvoiceExportConsole />}
+      {section === "rates" ? (
+        <AdminSupplierRatesReport key="supplier" mode="supplier" />
+      ) : section === "buyer-delivered" ? (
+        <AdminSupplierRatesReport key="buyer-delivered" mode="buyer-delivered" />
+      ) : (
+        <AdminInvoiceExportConsole />
+      )}
     </div>
   );
 }

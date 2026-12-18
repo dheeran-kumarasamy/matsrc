@@ -5,6 +5,7 @@ import {
   parseFilterDateStart,
   parseSelectedOrderIdsParam,
   parseSelectedReportFieldsParam,
+  type RatesReportMode,
   type SupplierRatesReportResult,
 } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
@@ -18,6 +19,7 @@ export type SupplierRatesReportQueryParams = {
   maskSupplier?: string;
   maskBuyer?: string;
   includeCandidateRates?: string;
+  reportMode?: RatesReportMode;
 };
 
 function parseBoolParam(raw?: string): boolean {
@@ -106,13 +108,18 @@ export class AdminReportsService {
       },
     });
 
+    const reportMode: RatesReportMode = params.reportMode === "buyer-delivered" ? "buyer-delivered" : "supplier";
     const maskSupplier = parseBoolParam(params.maskSupplier);
     const maskBuyer = parseBoolParam(params.maskBuyer);
-    const includeCandidateRates = parseBoolParam(params.includeCandidateRates);
+    const includeCandidateRates = reportMode === "buyer-delivered" ? false : parseBoolParam(params.includeCandidateRates);
     const selectedOrderIds = parseSelectedOrderIdsParam(params.orderIds);
-    const fields = parseSelectedReportFieldsParam(params.fields);
+    const fields =
+      params.fields?.trim()
+        ? parseSelectedReportFieldsParam(params.fields)
+        : undefined;
 
     const report = buildSupplierRatesReportData(orders as any[], {
+      reportMode,
       maskSupplier,
       maskBuyer,
       includeCandidateRates,

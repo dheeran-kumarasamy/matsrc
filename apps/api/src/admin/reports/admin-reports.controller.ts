@@ -22,6 +22,84 @@ export class AdminReportsController {
     @Optional() private readonly auditService?: AuditService
   ) {}
 
+  private async handleRatesExport(params: {
+    res: Response;
+    reportMode: "supplier" | "buyer-delivered";
+    format: string;
+    dateFrom?: string;
+    dateTo?: string;
+    status?: string;
+    orderIds?: string;
+    fields?: string;
+    maskSupplier?: string;
+    maskBuyer?: string;
+    includeCandidateRates?: string;
+    user?: any;
+    req?: any;
+  }) {
+    const normalizedFormat = params.format.trim().toLowerCase();
+    if (normalizedFormat !== "csv" && normalizedFormat !== "pdf") {
+      throw new BadRequestException("format must be 'csv' or 'pdf'");
+    }
+
+    const isBuyerDelivered = params.reportMode === "buyer-delivered";
+    const { report, maskSupplier: maskedSup, maskBuyer: maskedBuy } =
+      await this.reportsService.getSupplierRatesReport({
+        dateFrom: params.dateFrom,
+        dateTo: params.dateTo,
+        status: params.status,
+        orderIds: params.orderIds,
+        fields: params.fields,
+        maskSupplier: params.maskSupplier,
+        maskBuyer: params.maskBuyer,
+        includeCandidateRates: isBuyerDelivered ? "0" : params.includeCandidateRates,
+        reportMode: params.reportMode,
+      });
+
+    const dateTag = formatZipDownloadDateTag(params.dateFrom, params.dateTo);
+    const filenameBase = isBuyerDelivered
+      ? `buyer-delivered-rates-report_${dateTag}`
+      : `supplier-rates-report_${dateTag}`;
+
+    await this.auditService?.recordAudit({
+      actorId: params.user?.userId ?? "system",
+      action: isBuyerDelivered ? "ADMIN_BUYER_DELIVERED_RATES_EXPORT" : "ADMIN_SUPPLIER_RATES_EXPORT",
+      entityType: "AdminReport",
+      entityId: isBuyerDelivered ? "buyer-delivered-rates" : "supplier-rates",
+      ip: getTrustedClientIp(params.req?.headers, params.req?.ip),
+      userAgent: params.req?.headers?.["user-agent"] ?? null,
+      metadata: {
+        format: normalizedFormat,
+        dateFrom: params.dateFrom ?? null,
+        dateTo: params.dateTo ?? null,
+        maskSupplier: maskedSup,
+        maskBuyer: maskedBuy,
+      },
+    });
+
+    if (normalizedFormat === "csv") {
+      const csv = formatSupplierRatesCsv(report);
+      params.res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      params.res.setHeader("Content-Disposition", `attachment; filename="${filenameBase}.csv"`);
+      params.res.setHeader("Cache-Control", "private, no-store");
+      params.res.send(csv);
+      return;
+    }
+
+    const pdf = await renderSupplierRatesReportPdf(report, {
+      dateFrom: params.dateFrom,
+      dateTo: params.dateTo,
+      statusFilter: params.status,
+      maskSupplier: maskedSup,
+      maskBuyer: maskedBuy,
+      includeCandidateRates: isBuyerDelivered ? false : params.includeCandidateRates === "1" || params.includeCandidateRates === "true",
+    });
+    params.res.setHeader("Content-Type", "application/pdf");
+    params.res.setHeader("Content-Disposition", `attachment; filename="${filenameBase}.pdf"`);
+    params.res.setHeader("Cache-Control", "private, no-store");
+    params.res.send(pdf);
+  }
+
   @Get("supplier-rates/preview")
   async previewSupplierRates(
     @Query("dateFrom") dateFrom?: string,
@@ -42,6 +120,7 @@ export class AdminReportsController {
       maskSupplier,
       maskBuyer,
       includeCandidateRates,
+      reportMode: "supplier",
     });
     return report;
   }
@@ -62,56 +141,75 @@ export class AdminReportsController {
     @CurrentUser() user?: any,
     @Req() req?: any
   ) {
-    const normalizedFormat = format.trim().toLowerCase();
-    if (normalizedFormat !== "csv" && normalizedFormat !== "pdf") {
-      throw new BadRequestException("format must be 'csv' or 'pdf'");
-    }
-
-    const { report, maskSupplier: maskedSup, maskBuyer: maskedBuy, includeCandidateRates: inclCand } =
-      await this.reportsService.getSupplierRatesReport({
-        dateFrom,
-        dateTo,
-        status,
-        orderIds,
-        fields,
-        maskSupplier,
-        maskBuyer,
-        includeCandidateRates,
-      });
-
-    const dateTag = formatZipDownloadDateTag(dateFrom, dateTo);
-    const filenameBase = `supplier-rates-report_${dateTag}`;
-
-    await this.auditService?.recordAudit({
-      actorId: user?.userId ?? "system",
-      action: "ADMIN_SUPPLIER_RATES_EXPORT",
-      entityType: "AdminReport",
-      entityId: "supplier-rates",
-      ip: getTrustedClientIp(req?.headers, req?.ip),
-      userAgent: req?.headers?.["user-agent"] ?? null,
-      metadata: { format: normalizedFormat, dateFrom: dateFrom ?? null, dateTo: dateTo ?? null, maskSupplier: maskedSup, maskBuyer: maskedBuy },
-    });
-
-    if (normalizedFormat === "csv") {
-      const csv = formatSupplierRatesCsv(report);
-      res.setHeader("Content-Type", "text/csv; charset=utf-8");
-      res.setHeader("Content-Disposition", `attachment; filename="${filenameBase}.csv"`);
-      res.setHeader("Cache-Control", "private, no-store");
-      res.send(csv);
-      return;
-    }
-
-    const pdf = await renderSupplierRatesReportPdf(report, {
+    return this.handleRatesExport({
+      res,
+      reportMode: "supplier",
+      format,
       dateFrom,
       dateTo,
-      statusFilter: status,
-      maskSupplier: maskedSup,
-      maskBuyer: maskedBuy,
-      includeCandidateRates: inclCand,
+      status,
+      orderIds,
+      fields,
+      maskSupplier,
+      maskBuyer,
+      includeCandidateRates,
+      user,
+      req,
     });
-    res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `attachment; filename="${filenameBase}.pdf"`);
-    res.setHeader("Cache-Control", "private, no-store");
-    res.send(pdf);
+  }
+
+  @Get("buyer-delivered-rates/preview")
+  async previewBuyerDeliveredRates(
+    @Query("dateFrom") dateFrom?: string,
+    @Query("dateTo") dateTo?: string,
+    @Query("status") status?: string,
+    @Query("orderIds") orderIds?: string,
+    @Query("fields") fields?: string,
+    @Query("maskSupplier") maskSupplier?: string,
+    @Query("maskBuyer") maskBuyer?: string
+  ) {
+    const { report } = await this.reportsService.getSupplierRatesReport({
+      dateFrom,
+      dateTo,
+      status,
+      orderIds,
+      fields,
+      maskSupplier,
+      maskBuyer,
+      includeCandidateRates: "0",
+      reportMode: "buyer-delivered",
+    });
+    return report;
+  }
+
+  @Get("buyer-delivered-rates/export")
+  @RequireStepUp(300)
+  async exportBuyerDeliveredRates(
+    @Res() res: Response,
+    @Query("format") format = "csv",
+    @Query("dateFrom") dateFrom?: string,
+    @Query("dateTo") dateTo?: string,
+    @Query("status") status?: string,
+    @Query("orderIds") orderIds?: string,
+    @Query("fields") fields?: string,
+    @Query("maskSupplier") maskSupplier?: string,
+    @Query("maskBuyer") maskBuyer?: string,
+    @CurrentUser() user?: any,
+    @Req() req?: any
+  ) {
+    return this.handleRatesExport({
+      res,
+      reportMode: "buyer-delivered",
+      format,
+      dateFrom,
+      dateTo,
+      status,
+      orderIds,
+      fields,
+      maskSupplier,
+      maskBuyer,
+      user,
+      req,
+    });
   }
 }

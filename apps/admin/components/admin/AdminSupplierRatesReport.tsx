@@ -44,6 +44,20 @@ const DEFAULT_REPORT_FIELDS: ReportFieldKey[] = REPORT_FIELD_OPTIONS.filter((f) 
   (f) => f.key
 );
 
+const DEFAULT_BUYER_DELIVERED_FIELDS: ReportFieldKey[] = [
+  "orderRef",
+  "orderDate",
+  "buyerName",
+  "productName",
+  "quantity",
+  "supplierColumns",
+  "lowestRate",
+  "highestRate",
+  "rateSpread",
+  "winningSupplier",
+  "winningRate",
+];
+
 const SUPPLIER_SHAREABLE_FIELDS: ReportFieldKey[] = [
   "orderRef",
   "orderDate",
@@ -179,14 +193,27 @@ async function triggerFileDownload(url: string, fallbackName: string): Promise<v
   URL.revokeObjectURL(objectUrl);
 }
 
-export function AdminSupplierRatesReport() {
+export function AdminSupplierRatesReport({
+  mode = "supplier",
+}: {
+  mode?: "supplier" | "buyer-delivered";
+}) {
+  const isBuyerDelivered = mode === "buyer-delivered";
+  const apiEndpoint = isBuyerDelivered
+    ? "/api/admin/reports/buyer-delivered-rates"
+    : "/api/admin/reports/supplier-rates";
+  const downloadPrefix = isBuyerDelivered
+    ? "buyer-delivered-rates-report"
+    : "supplier-rates-report";
+  const initialFields = isBuyerDelivered ? DEFAULT_BUYER_DELIVERED_FIELDS : DEFAULT_REPORT_FIELDS;
+
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [maskSupplier, setMaskSupplier] = useState(false);
   const [maskBuyer, setMaskBuyer] = useState(false);
   const [includeCandidateRates, setIncludeCandidateRates] = useState(false);
-  const [selectedFields, setSelectedFields] = useState<ReportFieldKey[]>(DEFAULT_REPORT_FIELDS);
+  const [selectedFields, setSelectedFields] = useState<ReportFieldKey[]>(initialFields);
 
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[] | null>(null);
   const lastFilterKeyRef = useRef<string>("");
@@ -210,7 +237,7 @@ export function AdminSupplierRatesReport() {
     if (statusFilter !== "ALL") params.set("status", statusFilter);
     if (maskSupplier) params.set("maskSupplier", "1");
     if (maskBuyer) params.set("maskBuyer", "1");
-    if (includeCandidateRates) params.set("includeCandidateRates", "1");
+    if (!isBuyerDelivered && includeCandidateRates) params.set("includeCandidateRates", "1");
     if (orderedSelectedFields.length > 0) {
       params.set("fields", orderedSelectedFields.join(","));
     }
@@ -230,7 +257,7 @@ export function AdminSupplierRatesReport() {
     setLoading(true);
     setError(null);
 
-    fetch(`/api/admin/reports/supplier-rates?${buildQuery({ includePreview: true, orderIdsOverride: effectiveOrderIds })}`, {
+    fetch(`${apiEndpoint}?${buildQuery({ includePreview: true, orderIdsOverride: effectiveOrderIds })}`, {
       cache: "no-store",
     })
       .then(async (res) => {
@@ -304,8 +331,8 @@ export function AdminSupplierRatesReport() {
     setError(null);
     try {
       await triggerFileDownload(
-        `/api/admin/reports/supplier-rates?${buildQuery({ includePreview: false, format })}`,
-        `supplier-rates-report.${format}`
+        `${apiEndpoint}?${buildQuery({ includePreview: false, format })}`,
+        `${downloadPrefix}.${format}`
       );
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : `Failed to export ${format.toUpperCase()} report.`;
@@ -328,9 +355,13 @@ export function AdminSupplierRatesReport() {
     <section className="panel space-y-5 p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-extrabold text-slate-950">Product-Wise Supplier Rates Report</h2>
+          <h2 className="text-lg font-extrabold text-slate-950">
+            {isBuyerDelivered ? "Final Rates Delivered to Buyer Report" : "Product-Wise Supplier Rates Report"}
+          </h2>
           <p className="text-xs text-slate-500">
-            Side-by-side comparison of supplier rates per product across placed orders, with customisable fields and supplier/buyer masking for sharing rate benchmarks.
+            {isBuyerDelivered
+              ? "Comparable product-wise view of only the final rates exposed to buyers and the selected rate. Quotes rejected by admin or not exposed to buyers are excluded."
+              : "Side-by-side comparison of supplier rates per product across placed orders, with customisable fields and supplier/buyer masking for sharing rate benchmarks."}
           </p>
         </div>
 
@@ -439,15 +470,17 @@ export function AdminSupplierRatesReport() {
           Mask Buyer Names (Buyer 1, Buyer 2…)
         </label>
 
-        <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-slate-700">
-          <input
-            type="checkbox"
-            checked={includeCandidateRates}
-            onChange={(e) => setIncludeCandidateRates(e.target.checked)}
-            className="h-4 w-4 rounded border-slate-300 text-slate-900"
-          />
-          Include Initial Catalog Rates (non-quoting candidates)
-        </label>
+        {!isBuyerDelivered ? (
+          <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={includeCandidateRates}
+              onChange={(e) => setIncludeCandidateRates(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-slate-900"
+            />
+            Include Initial Catalog Rates (non-quoting candidates)
+          </label>
+        ) : null}
       </div>
 
       {/* Customisable Report Fields */}
@@ -471,7 +504,7 @@ export function AdminSupplierRatesReport() {
             </button>
             <button
               type="button"
-              onClick={() => setSelectedFields(DEFAULT_REPORT_FIELDS)}
+              onClick={() => setSelectedFields(initialFields)}
               className="rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
             >
               Default Fields
@@ -766,7 +799,11 @@ export function AdminSupplierRatesReport() {
                                 }`}
                             >
                               <div className="font-mono font-bold text-slate-950">
-                                {formatCurrency(cell.supplierUnitPrice)}
+                                {formatCurrency(
+                                  isBuyerDelivered
+                                    ? cell.buyerUnitPrice ?? cell.supplierUnitPrice
+                                    : cell.supplierUnitPrice
+                                )}
                               </div>
                               <div className="mt-0.5 flex flex-wrap justify-end gap-1">
                                 {cell.isLowest ? (

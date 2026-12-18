@@ -69,7 +69,7 @@ const nextConfig = {
       `script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com${isDev ? " 'unsafe-eval'" : ""}${isPreview ? " https://vercel.live" : ""}`,
       `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com${isPreview ? " https://vercel.live" : ""}`,
       `font-src 'self' data: https://fonts.gstatic.com${isPreview ? " https://vercel.live https://assets.vercel.com" : ""}`,
-      `img-src 'self' data: blob: https://matsrc-docs.s3.ap-south-1.amazonaws.com https://*.googleusercontent.com${isPreview ? " https://vercel.live https://vercel.com" : ""}`,
+      `img-src 'self' data: blob: https:${isPreview ? " https://vercel.live https://vercel.com" : ""}`,
       `connect-src 'self' https://matsrc-docs.s3.ap-south-1.amazonaws.com https://accounts.google.com https://challenges.cloudflare.com${isPreview ? " https://vercel.live wss://ws-us3.pusher.com" : ""}`,
       `frame-src https://challenges.cloudflare.com${isPreview ? " https://vercel.live" : ""}`,
       "form-action 'self' https://accounts.google.com",

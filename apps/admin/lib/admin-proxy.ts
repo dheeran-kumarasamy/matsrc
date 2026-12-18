@@ -203,7 +203,7 @@ export function isAllowedAdminProxyRoute(slug: string, method: string): boolean 
   if (/^admin\/pricing\/sources\/[a-zA-Z0-9_-]+$/.test(slug)) {
     if (m === 'GET' || m === 'PATCH' || m === 'PUT' || m === 'DELETE') return true;
   }
-  if (/^admin\/pricing\/sources\/[a-zA-Z0-9_-]+\/(status|test|test-connection)$/.test(slug)) {
+  if (/^admin\/pricing\/sources\/[a-zA-Z0-9_-]+\/(status|config|test|test-connection)$/.test(slug)) {
     if (m === 'PATCH' || m === 'POST') return true;
   }
   if (/^admin\/pricing\/endpoints\/[a-zA-Z0-9_-]+\/(status|retry)$/.test(slug)) {

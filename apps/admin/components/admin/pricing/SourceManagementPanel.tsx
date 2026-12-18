@@ -26,17 +26,23 @@ function money(value: number) {
   return formatCurrency(value);
 }
 
-function getEnableBlockReason(source: PricingAdminSource): string | null {
+function getEnableBlockers(source: PricingAdminSource): string[] {
+  const blockers: string[] = [];
   if (!source.tosReviewedAt) {
-    return "Cannot enable: ToS has not been reviewed for this source.";
+    blockers.push("ToS not reviewed");
   }
   if (!source.robotsAllowed) {
-    return "Cannot enable: robots.txt does not allow scraping this source.";
+    blockers.push("Robots disallowed");
   }
   if (!source.configComplete) {
-    return "Cannot enable: configuration is incomplete (baseUrl and valid parser or Apify actor required).";
+    blockers.push("Config incomplete (baseUrl + parser/Apify actor required)");
   }
-  return null;
+  return blockers;
+}
+
+function getEnableBlockReason(source: PricingAdminSource): string | null {
+  const blockers = getEnableBlockers(source);
+  return blockers.length > 0 ? `Cannot enable: ${blockers.join("; ")}. Use Configure first.` : null;
 }
 
 export function SourceManagementPanel({ sources }: { sources: PricingAdminSource[] }) {
@@ -44,6 +50,50 @@ export function SourceManagementPanel({ sources }: { sources: PricingAdminSource
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<Record<string, string>>({});
+  const [editingSource, setEditingSource] = useState<PricingAdminSource | null>(null);
+  const [formBaseUrl, setFormBaseUrl] = useState("");
+  const [formApifyActorId, setFormApifyActorId] = useState("");
+  const [formCronExpression, setFormCronExpression] = useState("");
+  const [formRobotsAllowed, setFormRobotsAllowed] = useState(false);
+  const [formTosReviewed, setFormTosReviewed] = useState(false);
+  const [formTosReviewNote, setFormTosReviewNote] = useState("");
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [configError, setConfigError] = useState<string | null>(null);
+
+  function openConfigModal(source: PricingAdminSource) {
+    setEditingSource(source);
+    setFormBaseUrl(source.baseUrl ?? "");
+    setFormApifyActorId(source.apifyActorId ?? "");
+    setFormCronExpression(source.cronExpression ?? "");
+    setFormRobotsAllowed(Boolean(source.robotsAllowed));
+    setFormTosReviewed(Boolean(source.tosReviewedAt));
+    setFormTosReviewNote(source.tosReviewNote ?? "");
+    setConfigError(null);
+  }
+
+  async function saveConfig(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingSource) return;
+    setSavingConfig(true);
+    setConfigError(null);
+    setError(null);
+    try {
+      await adminApiPatch(`/admin/pricing/sources/${editingSource.id}/config`, {
+        baseUrl: formBaseUrl.trim() || null,
+        apifyActorId: formApifyActorId.trim() || null,
+        cronExpression: formCronExpression.trim() || null,
+        robotsAllowed: formRobotsAllowed,
+        markTosReviewed: formTosReviewed,
+        tosReviewNote: formTosReviewNote.trim() || null,
+      });
+      setEditingSource(null);
+      router.refresh();
+    } catch (err) {
+      setConfigError(err instanceof Error ? err.message : "Failed to save source configuration.");
+    } finally {
+      setSavingConfig(false);
+    }
+  }
 
   async function runAction(id: string, action: "enable" | "disable" | "pause" | "resume") {
     setBusyId(id);
@@ -121,8 +171,12 @@ export function SourceManagementPanel({ sources }: { sources: PricingAdminSource
                   <td className="py-2 pr-3">
                     <p className="font-semibold text-slate-900">{source.name}</p>
                     <p className="text-xs text-slate-500">{source.code}</p>
-                    {!source.configComplete ? (
-                      <p className="mt-1 text-xs font-semibold text-amber-700">Config incomplete</p>
+                    {!source.isEnabled ? (
+                      getEnableBlockers(source).map((blocker) => (
+                        <p key={blocker} className="mt-0.5 text-xs font-semibold text-amber-700">
+                          {blocker}
+                        </p>
+                      ))
                     ) : null}
                   </td>
                   <td className="py-2 pr-3">
@@ -200,6 +254,14 @@ export function SourceManagementPanel({ sources }: { sources: PricingAdminSource
                       <button
                         type="button"
                         disabled={busyId === source.id}
+                        onClick={() => openConfigModal(source)}
+                        className="rounded-lg border border-blue-300 px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+                      >
+                        Configure
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === source.id}
                         onClick={() => void testConnection(source.id)}
                         className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                       >
@@ -216,6 +278,127 @@ export function SourceManagementPanel({ sources }: { sources: PricingAdminSource
           </tbody>
         </table>
       </div>
+
+      {editingSource ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm"
+          onClick={() => setEditingSource(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Configure ${editingSource.name}`}
+            className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h4 className="text-base font-bold text-slate-950">Configure Source: {editingSource.name}</h4>
+                <p className="text-xs text-slate-500">
+                  {editingSource.code} · {editingSource.scrapeMethod ?? editingSource.licenseClass}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingSource(null)}
+                className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Close
+              </button>
+            </div>
+
+            {configError ? (
+              <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{configError}</p>
+            ) : null}
+
+            <form onSubmit={(e) => void saveConfig(e)} className="mt-4 space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Base URL</label>
+                <input
+                  type="url"
+                  value={formBaseUrl}
+                  onChange={(e) => setFormBaseUrl(e.target.value)}
+                  placeholder="https://example.com/prices"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Apify Actor ID <span className="font-normal text-slate-500">(blank if using built-in native parser)</span>
+                </label>
+                <input
+                  type="text"
+                  value={formApifyActorId}
+                  onChange={(e) => setFormApifyActorId(e.target.value)}
+                  placeholder="apify/cheerio-scraper"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Cron Schedule</label>
+                <input
+                  type="text"
+                  value={formCronExpression}
+                  onChange={(e) => setFormCronExpression(e.target.value)}
+                  placeholder="0 1 * * *"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-4 pt-1">
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={formRobotsAllowed}
+                    onChange={(e) => setFormRobotsAllowed(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300"
+                  />
+                  robots.txt allows scraping
+                </label>
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={formTosReviewed}
+                    onChange={(e) => setFormTosReviewed(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300"
+                  />
+                  ToS reviewed & approved
+                </label>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">ToS / Compliance Note</label>
+                <input
+                  type="text"
+                  value={formTosReviewNote}
+                  onChange={(e) => setFormTosReviewNote(e.target.value)}
+                  placeholder="Reason / robots.txt & ToS check notes"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingSource(null)}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingConfig}
+                  className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {savingConfig ? "Saving..." : "Save Configuration"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }

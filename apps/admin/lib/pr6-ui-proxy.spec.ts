@@ -10,6 +10,7 @@ describe("PR 6 Admin UI Proxy Allowlist & Menu Config", () => {
     assert.equal(isAllowedAdminProxyRoute("admin/approvals/apr_123/reject", "POST"), true);
     assert.equal(isAllowedAdminProxyRoute("admin/pii/reveal", "POST"), true);
     assert.equal(isAllowedAdminProxyRoute("admin/pricing/sources/src_123/test-connection", "POST"), true);
+    assert.equal(isAllowedAdminProxyRoute("admin/pricing/sources/src_123/config", "PATCH"), true);
 
     assert.equal(isAllowedAdminProxyRoute("admin/approvals/apr_123/approve", "GET"), false);
     assert.equal(isAllowedAdminProxyRoute("admin/pii/reveal", "GET"), false);

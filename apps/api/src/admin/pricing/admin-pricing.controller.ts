@@ -14,6 +14,7 @@ import { TriggerDailyRollupDto, TriggerMonthlyRollupDto } from "./dto/trigger-ro
 import { TriggerIngestDto } from "./dto/trigger-ingest.dto";
 import { PricingAdminOpsService } from "./pricing-admin-ops.service";
 import { UpdateSourceStatusDto } from "./dto/update-source-status.dto";
+import { UpdateSourceConfigDto } from "./dto/update-source-config.dto";
 import { UpdateEndpointStatusDto } from "./dto/update-endpoint-status.dto";
 import { MergeCanonicalSkuDto } from "./dto/merge-canonical-sku.dto";
 import { RenameCanonicalSkuDto } from "./dto/rename-canonical-sku.dto";
@@ -60,6 +61,12 @@ export class AdminPricingController {
   updateSourceStatus(@CurrentUser() user: any, @Param("id") id: string, @Body() dto: UpdateSourceStatusDto) {
     const actorId = user?.userId ?? user?.id ?? "unknown";
     return this.ops.updateSourceStatus(id, dto.action, dto.reason, actorId);
+  }
+
+  @Patch("sources/:id/config")
+  updateSourceConfig(@CurrentUser() user: any, @Param("id") id: string, @Body() dto: UpdateSourceConfigDto) {
+    const actorId = user?.userId ?? user?.id ?? "unknown";
+    return this.ops.updateSourceConfig(id, dto, actorId);
   }
 
   @Post("sources/:id/test-connection")

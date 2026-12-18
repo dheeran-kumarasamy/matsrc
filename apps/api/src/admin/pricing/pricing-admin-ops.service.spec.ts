@@ -409,5 +409,62 @@ describe("PricingAdminOpsService.updateSourceStatus enablement gates", () => {
       "Cannot enable source: robots.txt does not allow scraping this source."
     );
   });
+
+  it("treats INTERNAL_QUERY sources as config-complete without baseUrl/apifyActorId and allows updateSourceConfig", async () => {
+    const prisma = makeFakePrisma();
+    prisma.pricingSource.findUnique = vi.fn(async ({ where }: any) => {
+      if (where.id === "src-internal") {
+        return {
+          id: "src-internal",
+          code: "MATSRC_LISTINGS",
+          scrapeMethod: "INTERNAL_QUERY",
+          baseUrl: null,
+          apifyActorId: null,
+          tosReviewedAt: new Date("2026-08-11"),
+          robotsAllowed: true,
+          isEnabled: false,
+        };
+      }
+      return {
+        id: "src-sail",
+        code: "SAIL",
+        scrapeMethod: "PDF_PARSE",
+        baseUrl: "https://sail.co.in/prices.pdf",
+        apifyActorId: null,
+        tosReviewedAt: null,
+        robotsAllowed: true,
+        isEnabled: false,
+      };
+    });
+    prisma.pricingSource.update = vi.fn(async ({ where, data }: any) => ({
+      id: where.id,
+      code: where.id === "src-internal" ? "MATSRC_LISTINGS" : "SAIL",
+      scrapeMethod: where.id === "src-internal" ? "INTERNAL_QUERY" : "PDF_PARSE",
+      baseUrl: "https://sail.co.in/prices.pdf",
+      ...data,
+    }));
+
+    const service = buildService(prisma);
+    const enabledInternal = await service.updateSourceStatus("src-internal", "enable", undefined, "admin-1");
+    expect(enabledInternal.isEnabled).toBe(true);
+
+    const configured = await service.updateSourceConfig(
+      "src-sail",
+      {
+        apifyActorId: "apify/cheerio-scraper",
+        markTosReviewed: true,
+        robotsAllowed: true,
+        tosReviewNote: "Verified public PDF",
+      },
+      "admin-1"
+    );
+    expect(configured.configComplete).toBe(true);
+    expect(configured.apifyActorId).toBe("apify/cheerio-scraper");
+    expect(prisma.auditLog.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ action: "PRICING_SOURCE_CONFIG_UPDATED" }),
+      })
+    );
+  });
 });
 

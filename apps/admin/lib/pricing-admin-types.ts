@@ -39,9 +39,13 @@ export type PricingAdminSource = {
   name: string;
   tier: string;
   licenseClass: string;
+  scrapeMethod?: string;
+  baseUrl?: string | null;
+  apifyActorId?: string | null;
   isEnabled: boolean;
   robotsAllowed: boolean;
   tosReviewedAt: string | null;
+  tosReviewNote?: string | null;
   publicDisplayAllowed: boolean;
   cronExpression: string | null;
   endpointCount: number;

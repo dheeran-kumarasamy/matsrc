@@ -4,6 +4,7 @@ import { PrismaService } from "src/prisma/prisma.service";
 import { PricingIngestionService } from "src/pricing/pricing-ingestion.service";
 import { hasNativeParserForUrl } from "src/pricing/native-http-extractor-client";
 import type { SourceStatusAction } from "./dto/update-source-status.dto";
+import type { UpdateSourceConfigDto } from "./dto/update-source-config.dto";
 import type { EndpointStatusAction } from "./dto/update-endpoint-status.dto";
 
 /**
@@ -131,6 +132,17 @@ export class PricingAdminOpsService {
 
   // ───────────────────────── Source Management ─────────────────────────
 
+  private isSourceConfigComplete(source: {
+    scrapeMethod?: string | null;
+    baseUrl?: string | null;
+    apifyActorId?: string | null;
+  }): boolean {
+    if (source.scrapeMethod === "INTERNAL_QUERY") {
+      return true;
+    }
+    return Boolean(source.baseUrl && (hasNativeParserForUrl(source.baseUrl) || source.apifyActorId));
+  }
+
   async listSources() {
     const sources = await this.prisma.pricingSource.findMany({
       orderBy: { code: "asc" },
@@ -170,9 +182,13 @@ export class PricingAdminOpsService {
         name: source.name,
         tier: source.tier,
         licenseClass: source.licenseClass,
+        scrapeMethod: source.scrapeMethod,
+        baseUrl: source.baseUrl,
+        apifyActorId: source.apifyActorId,
         isEnabled: source.isEnabled,
         robotsAllowed: source.robotsAllowed,
         tosReviewedAt: source.tosReviewedAt,
+        tosReviewNote: source.tosReviewNote,
         publicDisplayAllowed: source.publicDisplayAllowed,
         cronExpression: source.cronExpression,
         endpointCount: source.endpoints.length,
@@ -188,9 +204,7 @@ export class PricingAdminOpsService {
         rowsCollected,
         rowsParsed,
         rowsPublished: rowsParsed, // no separate "published" counter on PricingScrapeRun yet
-        configComplete: Boolean(
-          source.baseUrl && (hasNativeParserForUrl(source.baseUrl) || source.apifyActorId)
-        ),
+        configComplete: this.isSourceConfigComplete(source),
       };
     });
 
@@ -215,9 +229,7 @@ export class PricingAdminOpsService {
       if (!source.robotsAllowed) {
         throw new BadRequestException("Cannot enable source: robots.txt does not allow scraping this source.");
       }
-      const hasNativeExtractor = source.baseUrl ? hasNativeParserForUrl(source.baseUrl) : false;
-      const hasApifyExtractor = Boolean(source.apifyActorId);
-      if (!source.baseUrl || (!hasNativeExtractor && !hasApifyExtractor)) {
+      if (!this.isSourceConfigComplete(source)) {
         throw new BadRequestException(
           "Cannot enable source: configuration is incomplete (baseUrl and valid native HTTP parser or apifyActorId required)."
         );
@@ -241,6 +253,88 @@ export class PricingAdminOpsService {
     });
 
     return { id: updated.id, code: updated.code, isEnabled: updated.isEnabled };
+  }
+
+  async updateSourceConfig(id: string, dto: UpdateSourceConfigDto, actorId: string) {
+    const source = await this.prisma.pricingSource.findUnique({ where: { id } });
+    if (!source) throw new NotFoundException("Source not found");
+
+    const data: Record<string, unknown> = {};
+
+    if (dto.baseUrl !== undefined) {
+      const trimmedUrl = dto.baseUrl === null ? "" : dto.baseUrl.trim();
+      if (!trimmedUrl) {
+        data.baseUrl = null;
+      } else {
+        let parsed: URL;
+        try {
+          parsed = new URL(trimmedUrl);
+        } catch {
+          throw new BadRequestException("Invalid baseUrl: must be a valid http:// or https:// URL.");
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          throw new BadRequestException("Invalid baseUrl: only http:// and https:// URLs are supported.");
+        }
+        data.baseUrl = trimmedUrl;
+      }
+    }
+
+    if (dto.apifyActorId !== undefined) {
+      const trimmedActor = dto.apifyActorId === null ? "" : dto.apifyActorId.trim();
+      data.apifyActorId = trimmedActor || null;
+    }
+
+    if (dto.cronExpression !== undefined) {
+      const trimmedCron = dto.cronExpression === null ? "" : dto.cronExpression.trim();
+      data.cronExpression = trimmedCron || null;
+    }
+
+    if (dto.robotsAllowed !== undefined) {
+      data.robotsAllowed = Boolean(dto.robotsAllowed);
+    }
+
+    if (dto.markTosReviewed !== undefined) {
+      data.tosReviewedAt = dto.markTosReviewed ? (source.tosReviewedAt ?? new Date()) : null;
+    }
+
+    if (dto.tosReviewNote !== undefined) {
+      const trimmedNote = dto.tosReviewNote === null ? "" : dto.tosReviewNote.trim();
+      data.tosReviewNote = trimmedNote || null;
+    }
+
+    if (Object.keys(data).length === 0) {
+      throw new BadRequestException("At least one source configuration field must be provided.");
+    }
+
+    const updated = await this.prisma.pricingSource.update({
+      where: { id },
+      data,
+    });
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorId,
+        action: "PRICING_SOURCE_CONFIG_UPDATED",
+        entityType: "PricingSource",
+        entityId: id,
+        metadata: {
+          code: source.code,
+          updatedFields: Object.keys(data),
+        },
+      },
+    });
+
+    return {
+      id: updated.id,
+      code: updated.code,
+      baseUrl: updated.baseUrl,
+      apifyActorId: updated.apifyActorId,
+      cronExpression: updated.cronExpression,
+      robotsAllowed: updated.robotsAllowed,
+      tosReviewedAt: updated.tosReviewedAt,
+      tosReviewNote: updated.tosReviewNote,
+      configComplete: this.isSourceConfigComplete(updated),
+    };
   }
 
 

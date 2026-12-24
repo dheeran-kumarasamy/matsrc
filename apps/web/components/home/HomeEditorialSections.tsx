@@ -58,8 +58,8 @@ export default function HomeEditorialSections() {
               Quality and Quantity Assurance
             </h2>
             <p className="mt-6 max-w-md leading-relaxed" style={{ color: "var(--posh-fg-muted)" }}>
-              Cement, TMT, aggregates, blocks, formwork and finishes — sourced from suppliers we
-              audit, priced at the rate you were quoted, delivered on the day you were promised.
+              TMT — sourced from suppliers we audit, priced at the rate you were quoted, delivered
+              on the day you were promised.
             </p>
             <dl
               className="mt-12 grid grid-cols-3 gap-6 border-t pt-8"

@@ -79,21 +79,7 @@ export default function WhyChooseUs() {
        between homepage sections instead of a hard divider line. */
     <section style={{ background: "var(--posh-bg)" }}>
       <div className="mx-auto max-w-7xl px-6 pb-12 pt-10 md:px-10 md:pb-16 md:pt-12">
-        <div className="flex flex-col items-start justify-between gap-8 md:flex-row md:items-end">
-          <div>
-            <p
-              className="text-xs font-bold uppercase tracking-[0.35em]"
-              style={{ color: "var(--posh-olive)" }}
-            >
-              Why BuildOHub
-            </p>
-            <h2
-              className="posh-heading mt-4 max-w-2xl text-2xl md:text-3xl"
-              style={{ color: "var(--posh-fg)" }}
-            >
-              Built for buyers. Built for suppliers.
-            </h2>
-          </div>
+        <div className="flex justify-center">
 
           {/* Buyer / Supplier pill toggle — the active pill is a charcoal
               button that flips to olive on hover/focus (same site-wide

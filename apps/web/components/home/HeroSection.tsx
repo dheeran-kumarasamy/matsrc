@@ -31,14 +31,13 @@ export default function HeroSection() {
         className="absolute inset-0 h-full w-full object-cover opacity-95"
       />
 
-      {/* Soft gradient overlay tuned for high legibility while ensuring 
-          the cement bags (left), steel rebars (right) and construction site 
-          remain clearly visible at 95% opacity. */}
+      {/* Soft gradient overlay tuned for high text legibility in the center/left
+          while letting the steel rebars on the right show through clearly. */}
       <div
         className="absolute inset-0"
         style={{
           background:
-            "linear-gradient(180deg, rgba(248,250,252,0.45) 0%, rgba(248,250,252,0.2) 40%, rgba(248,250,252,0.35) 100%)",
+            "linear-gradient(90deg, rgba(248,250,252,0.72) 0%, rgba(248,250,252,0.65) 50%, rgba(248,250,252,0.12) 100%)",
         }}
       />
 
@@ -46,12 +45,12 @@ export default function HeroSection() {
           deliberately small so the CTAs sit close to the Verified Suppliers
           trust bar immediately below. */}
       <div className="relative mx-auto flex w-full max-w-4xl flex-col items-center px-6 pb-6 pt-16 text-center md:px-10 md:pb-8">
-        {/* Gradual overlay behind text area — strongly reduces hero picture transparency behind headline & paragraph for maximum text legibility while smoothly fading out */}
+        {/* Gradual overlay behind text area — strongly reduces hero picture visibility behind headline & paragraph for maximum text legibility while smoothly fading out */}
         <div
           className="pointer-events-none absolute left-1/2 top-4 -z-10 h-80 w-full max-w-4xl -translate-x-1/2 rounded-full blur-2xl"
           style={{
             background:
-              "radial-gradient(ellipse 75% 75% at 50% 40%, rgba(248, 250, 252, 0.96) 0%, rgba(248, 250, 252, 0.75) 50%, rgba(248, 250, 252, 0) 85%)",
+              "radial-gradient(ellipse 75% 75% at 50% 40%, rgba(248, 250, 252, 0.98) 0%, rgba(248, 250, 252, 0.85) 55%, rgba(248, 250, 252, 0) 90%)",
           }}
         />
 

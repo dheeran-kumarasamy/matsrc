@@ -31,13 +31,13 @@ export default function HeroSection() {
         className="absolute inset-0 h-full w-full object-cover opacity-95"
       />
 
-      {/* Soft gradient overlay tuned for high text legibility in the center/left
-          while letting the steel rebars on the right show through clearly. */}
+      {/* Soft gradient overlay: strong on the left/center for text legibility,
+          smoothly transitioning to 0.12 on the right so the steel rebars remain clear. */}
       <div
         className="absolute inset-0"
         style={{
           background:
-            "linear-gradient(90deg, rgba(248,250,252,0.72) 0%, rgba(248,250,252,0.65) 50%, rgba(248,250,252,0.12) 100%)",
+            "linear-gradient(90deg, rgba(248,250,252,0.88) 0%, rgba(248,250,252,0.84) 35%, rgba(248,250,252,0.68) 60%, rgba(248,250,252,0.35) 80%, rgba(248,250,252,0.12) 100%)",
         }}
       />
 

@@ -51,7 +51,7 @@ const SheetContent = React.forwardRef<
         side === "top"
           ? "top-0 max-h-[85dvh] rounded-b-2xl data-[state=closed]:slide-out-to-top-4 data-[state=open]:slide-in-from-top-4 sm:data-[state=closed]:slide-out-to-top-0 sm:data-[state=open]:slide-in-from-top-0"
           : "bottom-0 max-h-[94vh] rounded-t-2xl data-[state=closed]:slide-out-to-bottom-4 data-[state=open]:slide-in-from-bottom-4 sm:data-[state=closed]:slide-out-to-bottom-0 sm:data-[state=open]:slide-in-from-bottom-0",
-        "sm:inset-y-0 sm:right-0 sm:left-auto sm:top-auto sm:bottom-auto sm:h-full sm:max-h-none sm:w-full sm:max-w-md sm:rounded-none sm:rounded-l-2xl",
+        "sm:inset-y-0 sm:right-0 sm:left-auto sm:h-full sm:max-h-none sm:w-full sm:max-w-md sm:rounded-none sm:rounded-l-2xl",
         "sm:data-[state=closed]:slide-out-to-right sm:data-[state=open]:slide-in-from-right",
         className
       )}

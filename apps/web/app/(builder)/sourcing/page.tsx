@@ -29,10 +29,12 @@ export const metadata = {
 export default async function SourcingPage({
   searchParams,
 }: {
-  searchParams?: { fromPo?: string; material?: string; siteId?: string };
+  searchParams?: { fromPo?: string; material?: string; siteId?: string; q?: string };
 }) {
   const session = await auth();
   const isSignedIn = !!session?.user?.email;
+  const q = typeof searchParams?.q === "string" ? searchParams.q.trim() : null;
+  const loginCallback = q ? `/sourcing?q=${encodeURIComponent(q)}` : "/sourcing";
 
   // REQ: the sourcing dashboard (and everything it fetches) must not be
   // rendered at all for a signed-out visitor — not hidden, not present in
@@ -55,7 +57,7 @@ export default async function SourcingPage({
             Sign in to start a sourcing request and track it end to end.
           </p>
           <Link
-            href="/auth/login?callbackUrl=/sourcing"
+            href={`/auth/login?callbackUrl=${encodeURIComponent(loginCallback)}`}
             className="posh-btn-solid mt-6 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold"
           >
             <LogIn className="h-4 w-4" aria-hidden="true" />
@@ -92,7 +94,7 @@ export default async function SourcingPage({
           </p>
         </div>
       ) : null}
-      <SourcingAssistant prefill={fromPo ? { material, siteId } : null} />
+      <SourcingAssistant prefill={fromPo ? { material, siteId } : q ? { material: q } : null} />
     </div>
   );
 }

@@ -1,5 +1,4 @@
 import { BuilderNav, BuilderNavMobileTrigger } from "@/components/builder/BuilderNav";
-import CartDrawer from "@/components/cart/CartDrawer";
 import AppHeader from "@/components/shared/AppHeader";
 import FloatingBrowseLink from "@/components/builder/FloatingBrowseLink";
 import { WatchlistProvider } from "@/lib/watchlist-store";
@@ -43,9 +42,7 @@ export default function BuilderLayout({
           longer overlaps with the page it links to. */}
       <FloatingBrowseLink />
 
-      {/* Persistent cart drawer + inline stepped checkout wizard (spec 5A) */}
-
-      <CartDrawer />
+      {/* Persistent cart drawer is mounted globally in app/layout.tsx */}
       {/* Product quick-view overlay (spec 5A) */}
       {modal}
     </div>

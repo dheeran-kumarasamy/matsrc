@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { AuthProvider } from "@/components/auth-provider";
 import { auth } from "@/auth";
+import CartDrawer from "@/components/cart/CartDrawer";
 
 // Typography is intentionally centralised in app/globals.css (Inter for both
 // body copy and headings, loaded via the Google Fonts import there) so the
@@ -35,6 +36,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body className="overflow-x-hidden">
         <AuthProvider session={session}>
           {children}
+          <CartDrawer />
         </AuthProvider>
       </body>
     </html>

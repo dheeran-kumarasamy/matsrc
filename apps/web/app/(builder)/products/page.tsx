@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import ProductCard from "@/components/products/ProductCard";
 import ProductFilters from "@/components/products/ProductFilters";
 import Breadcrumbs from "@/components/products/Breadcrumbs";
@@ -69,11 +70,63 @@ function parseNumber(value?: string) {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+const DIMENSION_REGEX = /\b(\d+(?:\.\d+)?)\s*(mm|cm|m|inch|in|ft)\b/gi;
+
+function extractDimensions(text: string): string[] {
+  const found = new Set<string>();
+  let match: RegExpExecArray | null;
+  DIMENSION_REGEX.lastIndex = 0;
+  while ((match = DIMENSION_REGEX.exec(text)) !== null) {
+    found.add(`${match[1]}${match[2].toLowerCase()}`);
+  }
+  return Array.from(found);
+}
+
+const SEARCH_SYNONYMS: Record<string, string[]> = {
+  steel: ["steel", "tmt", "rebar", "bar"],
+  tmt: ["tmt", "steel", "rebar"],
+  rebar: ["rebar", "tmt", "steel"],
+  cement: ["cement", "opc", "ppc"],
+  sand: ["sand", "msand", "m-sand", "psand", "p-sand"],
+  msand: ["msand", "m-sand", "sand"],
+  aggregates: ["aggregates", "aggregate", "jelly", "metal"],
+};
+
+function matchesSearchQuery(
+  listing: {
+    name: string;
+    category: string;
+    grade?: string | null;
+    brand?: string | null;
+    description?: string | null;
+    unit?: string | null;
+  },
+  rawQuery: string
+): boolean {
+  const raw = `${listing.name} ${listing.category} ${listing.grade ?? ""} ${listing.brand ?? ""} ${listing.description ?? ""} ${listing.unit ?? ""}`.toLowerCase();
+  // Normalize "8 mm" -> "8mm" and "8mm" -> "8 mm" in haystack so both match
+  const normalizedHaystack = `${raw} ${raw.replace(/(\d+(?:\.\d+)?)\s+(mm|cm|m|inch|in|ft)\b/gi, "$1$2")}`;
+  const tokens = rawQuery
+    .toLowerCase()
+    .trim()
+    .replace(/(\d+(?:\.\d+)?)\s+(mm|cm|m|inch|in|ft)\b/gi, "$1$2")
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (tokens.length === 0) return true;
+
+  return tokens.every((token) => {
+    const variants = SEARCH_SYNONYMS[token] ?? [token];
+    return variants.some((v) => normalizedHaystack.includes(v));
+  });
+}
+
 // UF-02: Material Discovery — FR-04 Faceted Search & Browse
 export default async function ProductsPage({ searchParams }: { searchParams: SearchParams }) {
   const q = normalizeParam(searchParams.q);
   const categories = parseMultiParam(searchParams.category);
   const brands = parseMultiParam(searchParams.brand);
+  const dimensions = parseMultiParam((searchParams as Record<string, string | string[] | undefined>).dimension);
   const minPriceRaw = normalizeParam(searchParams.minPrice);
   const maxPriceRaw = normalizeParam(searchParams.maxPrice);
   const sort = normalizeParam(searchParams.sort) ?? "price_asc";
@@ -127,11 +180,29 @@ export default async function ProductsPage({ searchParams }: { searchParams: Sea
   // already-deduped, headline-priced representative listings.
   filtered = dedupeByCanonicalGroup(filtered);
 
+  // Collect dimension options from all deduped listings before filtering
+  const dimensionSet = new Set<string>();
+  for (const listing of filtered) {
+    for (const dim of extractDimensions(`${listing.name} ${listing.grade ?? ""} ${listing.description ?? ""}`)) {
+      dimensionSet.add(dim);
+    }
+  }
+  const dimensionOptions = Array.from(dimensionSet).sort((a, b) => {
+    const numA = parseFloat(a);
+    const numB = parseFloat(b);
+    return numA !== numB ? numA - numB : a.localeCompare(b);
+  });
+
   if (q) {
-    const query = q.toLowerCase();
+    filtered = filtered.filter((listing) => matchesSearchQuery(listing, q));
+  }
+
+  // Multi-Select Dimension Filter
+  if (dimensions.length > 0) {
+    const lowerDims = dimensions.map((d) => d.toLowerCase().replace(/\s+/g, ""));
     filtered = filtered.filter((listing) => {
-      const haystack = `${listing.name} ${listing.category} ${listing.grade} ${listing.brand ?? ""}`.toLowerCase();
-      return haystack.includes(query);
+      const listingDims = extractDimensions(`${listing.name} ${listing.grade ?? ""} ${listing.description ?? ""}`);
+      return lowerDims.some((d) => listingDims.includes(d));
     });
   }
 
@@ -184,6 +255,10 @@ export default async function ProductsPage({ searchParams }: { searchParams: Sea
     });
   }
 
+
+  if (filtered.length === 0 && q) {
+    redirect(`/sourcing?q=${encodeURIComponent(q)}`);
+  }
 
   // P0 fix (Phase 9): previously every card was given a fabricated
   // `rating: 4.6` and `change: 0` ("↑ 0% today") with no underlying data
@@ -252,6 +327,8 @@ export default async function ProductsPage({ searchParams }: { searchParams: Sea
         <ProductFilters
           selectedCategory={categories}
           selectedBrand={brands}
+          selectedDimension={dimensions}
+          dimensionOptions={dimensionOptions}
           minPrice={minPriceRaw}
           maxPrice={maxPriceRaw}
           q={q}

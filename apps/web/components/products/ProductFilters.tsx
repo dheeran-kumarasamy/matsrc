@@ -58,6 +58,8 @@ type ListingFacet = { category: string; brand: string };
 type ProductFiltersProps = {
   selectedCategory?: string | string[];
   selectedBrand?: string | string[];
+  selectedDimension?: string | string[];
+  dimensionOptions?: string[];
   minPrice?: string;
   maxPrice?: string;
   q?: string;
@@ -209,6 +211,8 @@ function MultiSelectDropdown({
 export default function ProductFilters({
   selectedCategory,
   selectedBrand,
+  selectedDimension,
+  dimensionOptions = [],
   minPrice,
   maxPrice,
   q,
@@ -220,6 +224,12 @@ export default function ProductFilters({
 
   const [categories, setCategories] = useState<string[]>(() => toArray(selectedCategory));
   const [brands, setBrands] = useState<string[]>(() => toArray(selectedBrand));
+  const [dimensions, setDimensions] = useState<string[]>(() => toArray(selectedDimension));
+
+  const dimensionCatalogOptions = useMemo<CatalogOption[]>(
+    () => dimensionOptions.map((d) => ({ id: d, name: d })),
+    [dimensionOptions]
+  );
 
   useEffect(() => {
     setCategories(toArray(selectedCategory));
@@ -228,6 +238,10 @@ export default function ProductFilters({
   useEffect(() => {
     setBrands(toArray(selectedBrand));
   }, [selectedBrand]);
+
+  useEffect(() => {
+    setDimensions(toArray(selectedDimension));
+  }, [selectedDimension]);
 
   // Derive category<->brand relationship maps from active listings facets.
   const { brandsForCategory, categoriesForBrand } = useMemo(() => {
@@ -332,6 +346,18 @@ export default function ProductFilters({
           loading={brandsLoading}
           placeholder="All Brands"
         />
+
+        {/* Multi-Select Dimensions */}
+        {dimensionCatalogOptions.length > 0 ? (
+          <MultiSelectDropdown
+            label="Dimensions"
+            name="dimension"
+            options={dimensionCatalogOptions}
+            selected={dimensions}
+            onChange={setDimensions}
+            placeholder="All Dimensions"
+          />
+        ) : null}
 
         {/* Price range */}
         <div className="min-w-[100px]">

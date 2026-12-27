@@ -1,4 +1,5 @@
 import Link from "next/link";
+import AiSearchBar from "@/components/shared/AiSearchBar";
 
 // Hero — Charcoal / Olive / White redesign:
 // - Single-line headline "Procurement made easy" (charcoal + olive italic
@@ -15,36 +16,37 @@ import Link from "next/link";
 export default function HeroSection() {
   return (
     <section
-      className="relative flex items-center overflow-hidden"
+      className="relative flex items-center"
       style={{ background: "var(--posh-bg)" }}
     >
-      {/* Hero background photograph. Opacity increased from 75% to 95%
-          (i.e. made 20 percentage points less transparent) so the image
-          reads more strongly, while the gradient below still keeps the
-          centered content readable. */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src="/images/hero.jpg"
-        alt="Construction site background with cement bags, steel rebar, and tower cranes"
-        width={1920}
-        height={1200}
-        className="absolute inset-0 h-full w-full object-cover opacity-95"
-      />
+      {/* Background wrapper carries overflow-hidden so the search bar
+          autosuggestions dropdown can float cleanly past the hero edge. */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        {/* Hero background photograph. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/images/hero.jpg"
+          alt="Construction site background with cement bags, steel rebar, and tower cranes"
+          width={1920}
+          height={1200}
+          className="absolute inset-0 h-full w-full object-cover opacity-95"
+        />
 
-      {/* Soft gradient overlay: strong on the left/center for text legibility,
-          smoothly transitioning to 0.12 on the right so the steel rebars remain clear. */}
-      <div
-        className="absolute inset-0"
-        style={{
-          background:
-            "linear-gradient(90deg, rgba(248,250,252,0.88) 0%, rgba(248,250,252,0.84) 35%, rgba(248,250,252,0.68) 60%, rgba(248,250,252,0.35) 80%, rgba(248,250,252,0.12) 100%)",
-        }}
-      />
+        {/* Soft gradient overlay: strong on the left/center for text legibility,
+            smoothly transitioning to 0.12 on the right so the steel rebars remain clear. */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              "linear-gradient(90deg, rgba(248,250,252,0.88) 0%, rgba(248,250,252,0.84) 35%, rgba(248,250,252,0.68) 60%, rgba(248,250,252,0.35) 80%, rgba(248,250,252,0.12) 100%)",
+          }}
+        />
+      </div>
 
       {/* Content — centered, tighter vertical rhythm. Bottom padding is
           deliberately small so the CTAs sit close to the Verified Suppliers
           trust bar immediately below. */}
-      <div className="relative mx-auto flex w-full max-w-4xl flex-col items-center px-6 pb-6 pt-16 text-center md:px-10 md:pb-8">
+      <div className="relative z-30 mx-auto flex w-full max-w-4xl flex-col items-center px-6 pb-6 pt-16 text-center md:px-10 md:pb-8">
         {/* Gradual overlay behind text area — strongly reduces hero picture visibility behind headline & paragraph for maximum text legibility while smoothly fading out */}
         <div
           className="pointer-events-none absolute left-1/2 top-4 -z-10 h-80 w-full max-w-4xl -translate-x-1/2 rounded-full blur-2xl"
@@ -79,29 +81,8 @@ export default function HeroSection() {
           to procure steel across Tamilnadu.
         </p>
 
-        {/* Search bar */}
-        <form
-          action="/products"
-          method="GET"
-          role="search"
-          className="mt-8 flex w-full max-w-2xl items-center gap-2 overflow-hidden rounded-2xl border bg-white p-2"
-          style={{ borderColor: "var(--posh-border)", boxShadow: "var(--posh-shadow-elevated)" }}
-        >
-          <input
-            type="search"
-            name="q"
-            aria-label="Search materials, suppliers or grades"
-            placeholder="Search cement, TMT bars, aggregates…"
-            className="min-h-[48px] w-full min-w-0 flex-1 rounded-xl border-0 bg-transparent px-3 text-sm outline-none sm:px-4"
-            style={{ color: "var(--posh-fg)" }}
-          />
-          <button
-            type="submit"
-            className="posh-btn-olive flex min-h-[48px] shrink-0 items-center justify-center rounded-xl px-4 text-sm font-bold sm:px-6"
-          >
-            Search
-          </button>
-        </form>
+        {/* AI-enabled search bar with live autosuggestions */}
+        <AiSearchBar variant="hero" />
 
         {/* CTA row — "Get started for Free" (olive) + "Browse materials"
             (charcoal), directly below the search bar, sized to fit their

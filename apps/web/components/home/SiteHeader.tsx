@@ -7,7 +7,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Menu, Search, X } from "lucide-react";
+import { Menu, X } from "lucide-react";
+import AiSearchBar from "@/components/shared/AiSearchBar";
 
 import { useSession } from "next-auth/react";
 import {
@@ -157,33 +158,8 @@ export default function SiteHeader() {
                 </SheetClose>
               )}
             </div>
-            {/* Mobile search — placed below primary menu options inside the
-                top-anchored drawer so tapping Search never covers navigation links
-                with the mobile soft keyboard. */}
-            <form
-              action="/products"
-              method="GET"
-              role="search"
-              className="relative mt-4"
-            >
-              <Search
-                aria-hidden
-                className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2"
-                style={{ color: "var(--posh-fg-muted)" }}
-              />
-              <input
-                type="search"
-                name="q"
-                aria-label="Search materials, suppliers or grades"
-                placeholder="Search materials or suppliers…"
-                className="w-full rounded-full border py-2.5 pl-11 pr-4 text-sm outline-none transition-colors"
-                style={{
-                  borderColor: "var(--posh-border)",
-                  background: "rgba(var(--posh-wash-rgb),0.06)",
-                  color: "var(--posh-fg)",
-                }}
-              />
-            </form>
+            {/* Mobile AI-enabled search with live autosuggestions */}
+            <AiSearchBar variant="drawer" onNavigate={() => setOpen(false)} />
           </div>
         </SheetContent>
       </Sheet>

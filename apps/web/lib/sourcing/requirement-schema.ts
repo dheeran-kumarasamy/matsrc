@@ -18,10 +18,18 @@
 // which downstream turns into an honest clarification question rather than a
 // fabricated value.
 
-import { EMPTY_REQUIREMENT, type SourcingRequirement, type SourcingUnit } from "./types";
+import {
+  EMPTY_REQUIREMENT,
+  type SourcingRequirement,
+  type SourcingRequirementItem,
+  type SourcingUnit,
+} from "./types";
 
 /** Upper bound on any single-line quantity. Guards against absurd/typo input. */
 export const MAX_QUANTITY = 1_000_000;
+
+/** Max number of line items accepted in a single sourcing session. */
+export const MAX_ITEMS = 20;
 
 /** Max characters retained for any free-text requirement field. */
 export const MAX_TEXT_LENGTH = 120;
@@ -118,10 +126,10 @@ export function normalizeQuantity(value: unknown): number | null {
   if (!Number.isFinite(numeric)) return null;
   if (numeric <= 0) return null;
   if (numeric > MAX_QUANTITY) return null;
-  // Quantities are whole units everywhere in this platform (OrderItem.quantity
-  // and CartItem.quantity are both Int), so round rather than carry a fraction
-  // the order pipeline would silently truncate later.
-  return Math.round(numeric);
+  // CartItem.quantity, OrderItem.quantity and SourcingRecommendation.quantity
+  // are all Float in Prisma, so preserve up to 3 decimal places (e.g. 0.1 MT
+  // for 100 kg, 2.5 tonnes) while keeping integers exact.
+  return Math.round((numeric + Number.EPSILON) * 1000) / 1000;
 }
 
 /** Maps a free-text unit onto the platform vocabulary, or null if unknown. */
@@ -167,6 +175,64 @@ function normalizeConstraints(value: unknown): string[] {
   return cleaned;
 }
 
+function normalizeIdList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const cleaned: string[] = [];
+  for (const entry of value) {
+    const text = cleanText(entry);
+    if (text && !cleaned.includes(text)) cleaned.push(text);
+    if (cleaned.length >= 200) break;
+  }
+  return cleaned;
+}
+
+/** Validates an optional list of sourcing line items. Never throws. */
+export function validateRequirementItems(value: unknown): SourcingRequirementItem[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items: SourcingRequirementItem[] = [];
+  for (let idx = 0; idx < value.length && items.length < MAX_ITEMS; idx += 1) {
+    const entry = value[idx];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const raw = entry as Record<string, unknown>;
+    const material = cleanText(raw.material);
+    const specification = cleanText(raw.specification ?? raw.product_type ?? raw.productType);
+    const quantity = normalizeQuantity(raw.quantity);
+    const unit = normalizeUnit(raw.unit);
+    const brand = cleanText(raw.brand ?? raw.brand_preference ?? raw.brandPreference);
+    if (!material && !specification && quantity === null && !brand) continue;
+    const matchedProductIds = normalizeIdList(raw.matchedProductIds);
+    items.push({
+      id: cleanText(raw.id) ?? `item-${idx}`,
+      material,
+      specification,
+      quantity,
+      unit,
+      brand,
+      ...(matchedProductIds ? { matchedProductIds } : {}),
+    });
+  }
+  return items.length > 0 ? items : undefined;
+}
+
+/**
+ * Mirrors scalar fields with items[0] so single-item consumers always see a
+ * consistent view while multi-item consumers read `items`.
+ */
+export function syncRequirementItems(req: SourcingRequirement): SourcingRequirement {
+  if (req.items && req.items.length > 0) {
+    const first = req.items[0];
+    return {
+      ...req,
+      material: first.material ?? req.material,
+      specification: first.specification ?? req.specification,
+      quantity: first.quantity ?? req.quantity,
+      unit: first.unit ?? req.unit,
+      brand: first.brand ?? null,
+    };
+  }
+  return req;
+}
+
 /**
  * Validates/normalizes an arbitrary untrusted object into a SourcingRequirement.
  * Never throws: unknown/invalid fields collapse to null so the assistant asks
@@ -182,8 +248,9 @@ export function validateRequirement(input: unknown): SourcingRequirement {
   }
 
   const raw = input as Record<string, unknown>;
+  const items = validateRequirementItems(raw.items);
 
-  return {
+  const base: SourcingRequirement = {
     material: cleanText(raw.material),
     specification: cleanText(raw.specification ?? raw.product_type ?? raw.productType),
     quantity: normalizeQuantity(raw.quantity),
@@ -194,7 +261,10 @@ export function validateRequirement(input: unknown): SourcingRequirement {
     brand: cleanText(raw.brand ?? raw.brand_preference ?? raw.brandPreference),
     deliveryRequired: normalizeBoolean(raw.deliveryRequired ?? raw.delivery_required),
     constraints: normalizeConstraints(raw.constraints),
+    ...(items ? { items } : {}),
   };
+
+  return items ? syncRequirementItems(base) : base;
 }
 
 /**
@@ -207,7 +277,8 @@ export function mergeRequirements(
   existing: SourcingRequirement,
   incoming: SourcingRequirement
 ): SourcingRequirement {
-  return {
+  const mergedItems = incoming.items && incoming.items.length > 0 ? incoming.items : existing.items;
+  const merged: SourcingRequirement = {
     material: incoming.material ?? existing.material,
     specification: incoming.specification ?? existing.specification,
     quantity: incoming.quantity ?? existing.quantity,
@@ -220,5 +291,7 @@ export function mergeRequirements(
     constraints: Array.from(
       new Set([...existing.constraints, ...incoming.constraints])
     ).slice(0, MAX_CONSTRAINTS),
+    ...(mergedItems ? { items: mergedItems } : {}),
   };
+  return mergedItems ? syncRequirementItems(merged) : merged;
 }

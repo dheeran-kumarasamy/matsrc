@@ -215,47 +215,80 @@ export function searchProducts({
     extractSizeToken(requirement.specification ?? "") ??
     extractSizeToken(requirement.material ?? "");
 
-  // Try the precise query first, then synonym-substitution variants. The first
-  // variant that yields at least one listing matching the requested size wins;
-  // if none does, the best non-empty result is kept so its listings can be
-  // offered as honest alternatives.
+  // Try the precise query first, then synonym-substitution variants.
+  //
+  // IMPORTANT: When a specific size is requested (e.g. "8mm"), union matches
+  // across ALL query variants rather than breaking on the first variant that
+  // hits a single brand — otherwise "tmt steel 8mm" could match Vizag Steel
+  // (which contains "steel") and drop JSW Neosteel (which says "TMT Bars").
   //
   // Inactive listings are filtered by the underlying matcher (it drops
   // `active !== true` before any stage runs) — not duplicated here.
-  let chosen: {
-    stage: "exact" | "fuzzy" | "category";
-    flattened: Array<{ listing: SourcingMatchableListing; score: number }>;
-  } | null = null;
+  const STAGE_RANK: Record<"exact" | "fuzzy" | "category", number> = {
+    exact: 3,
+    fuzzy: 2,
+    category: 1,
+  };
+
+  let bestStage: "exact" | "fuzzy" | "category" | null = null;
+  const mergedById = new Map<string, { listing: SourcingMatchableListing; score: number }>();
 
   for (const query of queries) {
     const result = matchQuickRequest(query, listings, getSupplierRating);
     if (!result.matched || result.groups.length === 0) continue;
 
-    const seen = new Set<string>();
-    const flattened: Array<{ listing: SourcingMatchableListing; score: number }> = [];
+    const stage = result.stage === "none" ? "category" : result.stage;
+    let queryHasSizeMatch = false;
+
     for (const group of result.groups) {
       for (const candidate of group.candidates) {
-        if (seen.has(candidate.listing.id)) continue;
-        seen.add(candidate.listing.id);
-        flattened.push({ listing: candidate.listing, score: candidate.score });
+        const id = candidate.listing.id;
+        const prev = mergedById.get(id);
+        if (!prev || candidate.score > prev.score) {
+          mergedById.set(id, { listing: candidate.listing, score: candidate.score });
+        }
+        if (requestedSize && listingText(candidate.listing).includes(requestedSize)) {
+          queryHasSizeMatch = true;
+        }
       }
     }
-    if (flattened.length === 0) continue;
 
-    const stage = result.stage === "none" ? "category" : result.stage;
-    if (!chosen) chosen = { stage, flattened };
+    if (
+      bestStage === null ||
+      (requestedSize ? queryHasSizeMatch && STAGE_RANK[stage] > STAGE_RANK[bestStage] : STAGE_RANK[stage] > STAGE_RANK[bestStage])
+    ) {
+      bestStage = stage;
+    }
 
-    // A variant that actually reaches the requested size is definitive.
+    // Without a size constraint, keep the precise first-match fast path.
     if (!requestedSize) break;
-    if (flattened.some((entry) => listingText(entry.listing).includes(requestedSize))) {
-      chosen = { stage, flattened };
-      break;
+  }
+
+  // Fallback safety net for size-constrained steel/TMT requests: ensure NO
+  // active listing carrying the exact size + material family token is ever
+  // missed because of brand naming differences (e.g. "JSW Neosteel 8mm TMT Bar"
+  // vs "Vizag Steel 8mm TMT Bar").
+  if (requestedSize) {
+    const materialTokens = normalizeSizeTokens(requirement.material ?? "")
+      .split(" ")
+      .filter(Boolean)
+      .flatMap((t) => MATERIAL_SYNONYMS[t] ?? [t]);
+    const familyTokens = Array.from(new Set(materialTokens));
+    for (const listing of listings) {
+      if (!listing.active) continue;
+      if (mergedById.has(listing.id)) continue;
+      const text = listingText(listing);
+      if (!new RegExp(`\\b${requestedSize}\\b`).test(text)) continue;
+      if (familyTokens.length === 0 || familyTokens.some((tok) => text.includes(tok))) {
+        mergedById.set(listing.id, { listing, score: 0.85 });
+        if (bestStage === null || bestStage === "category") bestStage = "fuzzy";
+      }
     }
   }
 
-  if (!chosen) return empty;
-
-  const { stage, flattened } = chosen;
+  const flattened = Array.from(mergedById.values());
+  if (flattened.length === 0 || !bestStage) return empty;
+  const stage = bestStage;
 
   // A requested size is a HARD filter. Everything else that matched the
   // material but carries a different size becomes an `alternative` we can

@@ -52,13 +52,25 @@ export async function POST(request: Request, { params }: { params: { id: string 
 
     const body = (await request.json().catch(() => ({}))) as {
       recommendationId?: unknown;
+      recommendationIds?: unknown;
       siteId?: unknown;
     };
 
+    const rawIds: string[] = Array.isArray(body.recommendationIds)
+      ? Array.from(
+          new Set(
+            body.recommendationIds
+              .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+              .map((id) => id.trim())
+          )
+        )
+      : [];
+
     const recommendationId =
-      typeof body.recommendationId === "string" && body.recommendationId.trim()
+      rawIds[0] ??
+      (typeof body.recommendationId === "string" && body.recommendationId.trim()
         ? body.recommendationId.trim()
-        : null;
+        : null);
 
     // EXPLICIT APPROVAL REQUIRED: without a named recommendation there is no
     // approval, and therefore no action.
@@ -69,53 +81,53 @@ export async function POST(request: Request, { params }: { params: { id: string 
       );
     }
 
-    // The recommendation must belong to THIS session, which belongs to THIS
+    const selectedIds = rawIds.length > 0 ? rawIds : [recommendationId];
+
+    // Every recommendation must belong to THIS session, which belongs to THIS
     // user — so a caller cannot approve a recommendation from another session.
     const recommendations = await getRecommendations(user.id, session.id);
-    const approved = recommendations.find((row) => row.id === recommendationId);
-    if (!approved) {
+    const approvedList = selectedIds
+      .map((id) => recommendations.find((row) => row.id === id))
+      .filter((row): row is ApprovedRecommendation => Boolean(row));
+
+    if (approvedList.length !== selectedIds.length) {
       return NextResponse.json({ message: "Recommendation not found" }, { status: 404 });
     }
 
-    if (approved.estimatedLandedCost === null) {
-      // Refuse to commit the customer to an option with no verified cost.
-      return NextResponse.json(
-        {
-          message:
-            "I don't have verified pricing for this supplier yet, so I can't proceed. I can request a fresh quotation instead.",
-        },
-        { status: 409 }
-      );
+    for (const approved of approvedList) {
+      if (approved.estimatedLandedCost === null) {
+        // Refuse to commit the customer to an option with no verified cost.
+        return NextResponse.json(
+          {
+            message:
+              "I don't have verified pricing for this supplier yet, so I can't proceed. I can request a fresh quotation instead.",
+          },
+          { status: 409 }
+        );
+      }
+
+      if (!approved.productId) {
+        return NextResponse.json(
+          { message: "This recommendation is no longer linked to a live product." },
+          { status: 409 }
+        );
+      }
     }
 
-    if (!approved.productId) {
-      return NextResponse.json(
-        { message: "This recommendation is no longer linked to a live product." },
-        { status: 409 }
-      );
-    }
-
-    // Re-verify the product is still active at approval time; a listing may have
-    // been delisted between the recommendation and the click.
-    const product = await prisma.product.findFirst({
-      where: { id: approved.productId, isActive: true },
+    // Re-verify every selected product is still active at approval time.
+    const productIds = approvedList.map((row) => row.productId as string);
+    const activeProducts = await prisma.product.findMany({
+      where: { id: { in: productIds }, isActive: true },
       select: { id: true },
     });
-    if (!product) {
+    const activeSet = new Set(activeProducts.map((p) => p.id));
+    if (productIds.some((id) => !activeSet.has(id))) {
       return NextResponse.json(
         { message: "That product is no longer available. Please run the search again." },
         { status: 409 }
       );
     }
 
-    // §8/§14: a site must be known and valid BEFORE an AI-assisted order can
-    // be confirmed — mirrors checkout's requireSiteId rule (see
-    // components/orders/SiteSelector.tsx / lib/order-checkout.ts). The
-    // session's own siteId (set via PATCH .../sessions/[id] once the
-    // customer answered "which site is this for?") is authoritative; a
-    // request-body siteId is only accepted as a fallback for callers that
-    // pass it directly, and is re-validated identically either way inside
-    // createOrdersFromCart's requireSiteId check below.
     const requestedSiteId = typeof body.siteId === "string" && body.siteId.trim() ? body.siteId.trim() : null;
     const siteId = session.siteId || requestedSiteId;
 
@@ -131,7 +143,8 @@ export async function POST(request: Request, { params }: { params: { id: string 
       sessionId: session.id,
       siteId,
       recommendationId,
-      approved,
+      approved: approvedList[0],
+      approvedList,
     });
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHENTICATED") {
@@ -158,9 +171,15 @@ async function performApprovedSourcing(params: {
   siteId: string;
   recommendationId: string;
   approved: ApprovedRecommendation;
+  approvedList: ApprovedRecommendation[];
 }): Promise<NextResponse> {
-  const { userId, sessionId, recommendationId, approved, siteId } = params;
+  const { userId, sessionId, recommendationId, approved, approvedList, siteId } = params;
   const started = Date.now();
+
+  const totalEstimatedLandedCost = approvedList.reduce(
+    (sum, item) => sum + Number(item.estimatedLandedCost ?? 0),
+    0
+  );
 
   // Record the approval BEFORE acting, so the audit trail always shows the
   // customer's consent preceding the consequential action.
@@ -170,23 +189,26 @@ async function performApprovedSourcing(params: {
     tool: "confirm_recommendation",
     input: {
       recommendationId,
+      recommendationIds: approvedList.map((item) => item.id),
       supplierId: approved.supplierId,
-      productId: approved.productId,
-      quantity: approved.quantity,
+      productIds: approvedList.map((item) => item.productId),
+      quantities: approvedList.map((item) => item.quantity),
     },
-    resultSummary: { estimatedLandedCost: Number(approved.estimatedLandedCost) },
+    resultSummary: { estimatedLandedCost: totalEstimatedLandedCost },
     status: "OK",
     approvalStatus: "APPROVED",
   });
 
-  // Reuse the EXISTING enquiry pipeline: stage the approved line as a cart item,
+  // Reuse the EXISTING enquiry pipeline: stage every approved line as a cart item,
   // then submit through createOrdersFromCart — the same path cart checkout and
   // Quick Material Request use. No forked order-creation logic.
-  await prisma.cartItem.upsert({
-    where: { userId_productId: { userId, productId: approved.productId as string } },
-    update: { quantity: approved.quantity },
-    create: { userId, productId: approved.productId as string, quantity: approved.quantity },
-  });
+  for (const item of approvedList) {
+    await prisma.cartItem.upsert({
+      where: { userId_productId: { userId, productId: item.productId as string } },
+      update: { quantity: item.quantity },
+      create: { userId, productId: item.productId as string, quantity: item.quantity },
+    });
+  }
 
   // §8: requireSiteId enforces the same server-side validation as cart
   // checkout — siteId must belong to this builder and be ACTIVE, or order
@@ -198,7 +220,7 @@ async function performApprovedSourcing(params: {
       userId,
       sessionId,
       tool: "confirm_recommendation",
-      input: { recommendationId },
+      input: { recommendationId, recommendationIds: approvedList.map((item) => item.id) },
       resultSummary: { error: result.error },
       status: "ERROR",
       approvalStatus: "APPROVED",
@@ -210,15 +232,22 @@ async function performApprovedSourcing(params: {
   const orderId = result.orders[0]?.id ?? null;
   await markSessionConfirmed(userId, sessionId, recommendationId, orderId);
 
+  const uniqueSuppliers = Array.from(
+    new Set(approvedList.map((item) => getSupplierDisplayName(item.supplier.companyName, item.supplierId)))
+  );
+
   console.log(
-    `[sourcing] confirmed sessionId=${sessionId} recommendationId=${recommendationId} supplierId=${approved.supplierId} orders=${result.orders.length} latencyMs=${Date.now() - started}`
+    `[sourcing] confirmed sessionId=${sessionId} recommendationIds=${approvedList.map((i) => i.id).join(",")} orders=${result.orders.length} latencyMs=${Date.now() - started}`
   );
 
   return NextResponse.json(
     {
-      message: "Enquiry submitted to the selected supplier.",
+      message:
+        approvedList.length > 1
+          ? `Enquiry submitted for ${approvedList.length} items to ${uniqueSuppliers.join(", ")}.`
+          : "Enquiry submitted to the selected supplier.",
       orders: result.orders,
-      supplierName: getSupplierDisplayName(approved.supplier.companyName, approved.supplierId),
+      supplierName: uniqueSuppliers.join(", "),
     },
     { status: 201 }
   );

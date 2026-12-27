@@ -35,13 +35,34 @@ import {
   resolveDistrictId,
 } from "./sourcing-intelligence-data";
 import { findSuppliers } from "./supplier-search";
+import { convertQuantityToListingUnit } from "./unit-conversion";
 import type {
   ProductSearchOutcome,
   RankedSupplierOption,
   SourcingRequirement,
+  SourcingRequirementItem,
   SourcingSupplierCandidate,
 } from "./types";
 import type { SourcingDecision } from "./decision-engine";
+
+/** Per-item sourcing result, enabling multi-product queries like "8mm 100kg and 10mm 500kg". */
+export type SourcingItemTurnResult = {
+  itemKey: string;
+  label: string;
+  material: string | null;
+  specification: string | null;
+  brand: string | null;
+  requestedQuantity: number | null;
+  requestedUnit: string | null;
+  effectiveQuantity: number | null;
+  effectiveUnit: string | null;
+  convertedNote: string | null;
+  stage: "COLLECTING" | "NO_PRODUCT" | "NO_SUPPLIER" | "RECOMMENDED";
+  productSearch: ProductSearchOutcome | null;
+  suppliers: SourcingSupplierCandidate[];
+  options: RankedSupplierOption[];
+  headline: string | null;
+};
 
 /** What the UI needs to render one assistant turn. */
 export type SourcingTurnResult = {
@@ -60,6 +81,8 @@ export type SourcingTurnResult = {
   awaitingApproval: boolean;
   /** Phase 8 — full sourcing intelligence decision. Null for non-RECOMMENDED stages. */
   decision: SourcingDecision | null;
+  /** Per-item results covering 1 or more products requested in this session. */
+  itemResults: SourcingItemTurnResult[];
   diagnostics: {
     requirementSource: "ai" | "deterministic";
     aiFailed: boolean;
@@ -76,9 +99,37 @@ export type RunTurnInput = {
   urgentDelivery?: boolean;
 };
 
+function formatItemLabel(item: SourcingRequirementItem): string {
+  return [item.specification, item.material].filter(Boolean).join(" ") || "Requested item";
+}
+
+function inr(amount: number): string {
+  return `₹${Math.round(amount).toLocaleString("en-IN")}`;
+}
+
+function itemsFromRequirement(requirement: SourcingRequirement): SourcingRequirementItem[] {
+  if (requirement.items && requirement.items.length > 0) {
+    return requirement.items.map((item, idx) => ({ ...item, id: item.id || `item-${idx}` }));
+  }
+  if (requirement.material || requirement.specification || requirement.quantity !== null) {
+    return [
+      {
+        id: "item-0",
+        material: requirement.material,
+        specification: requirement.specification,
+        quantity: requirement.quantity,
+        unit: requirement.unit,
+        brand: requirement.brand,
+      },
+    ];
+  }
+  return [];
+}
+
 /**
- * Runs one full sourcing turn. Every figure in the result is computed by the
- * deterministic modules; only `message` may have been phrased by the LLM.
+ * Runs one full sourcing turn (single-item OR multi-item). Every figure in the
+ * result is computed by the deterministic modules; only `message` may have been
+ * phrased by the LLM.
  */
 export async function runSourcingTurn(input: RunTurnInput): Promise<SourcingTurnResult> {
   const started = Date.now();
@@ -100,13 +151,100 @@ export async function runSourcingTurn(input: RunTurnInput): Promise<SourcingTurn
     explanationSource: null as "ai" | "template" | null,
   };
 
+  const items = itemsFromRequirement(requirement);
+
   // ── 2. Ask ONLY if something sourcing-critical is missing ──
-  if (!isRequirementComplete(requirement)) {
+  // Still preview product matches when material/spec are already known so the
+  // buyer gets instant feedback while selecting their site/location.
+  if (!isRequirementComplete(requirement) || items.length === 0) {
     const question = nextClarificationQuestion(requirement);
+    let previewItemResults: SourcingItemTurnResult[] = [];
+    let previewMessage = question ?? "Could you tell me a little more about what you need?";
+
+    if (items.length > 0 && items.some((i) => i.material || i.specification)) {
+      try {
+        const { matchable } = await loadSourcingListings();
+        const previewLines: string[] = [];
+        previewItemResults = items.map((item) => {
+          const itemReq: SourcingRequirement = {
+            ...requirement,
+            material: item.material,
+            specification: item.specification,
+            quantity: item.quantity,
+            unit: item.unit,
+            brand: item.brand,
+          };
+          const ps = searchProducts({ requirement: itemReq, listings: matchable });
+          const brands = Array.from(
+            new Set(ps.matches.map((m) => m.brand).filter((b): b is string => Boolean(b)))
+          );
+          const label = formatItemLabel(item);
+          const qtyText =
+            item.quantity !== null && item.unit
+              ? `${item.quantity.toLocaleString("en-IN", { maximumFractionDigits: 3 })} ${item.unit}`
+              : null;
+          if (ps.confident) {
+            previewLines.push(
+              `• ${label}${qtyText ? ` (${qtyText})` : ""} — ${ps.matches.length} listing${ps.matches.length === 1 ? "" : "s"}${brands.length > 0 ? ` across ${brands.join(", ")}` : ""}`
+            );
+          } else {
+            previewLines.push(`• ${label}${qtyText ? ` (${qtyText})` : ""} — no exact match yet`);
+          }
+          return {
+            itemKey: item.id,
+            label,
+            material: item.material,
+            specification: item.specification,
+            brand: item.brand,
+            requestedQuantity: item.quantity,
+            requestedUnit: item.unit,
+            effectiveQuantity: item.quantity,
+            effectiveUnit: ps.matches[0]?.unit ?? item.unit,
+            convertedNote: null,
+            stage: "COLLECTING" as const,
+            productSearch: ps,
+            suppliers: [],
+            options: [],
+            headline: null,
+          };
+        });
+        if (previewLines.length > 0 && question) {
+          previewMessage = `Got it! Here's what I understood:\n${previewLines.join("\n")}\n\n${question}`;
+        }
+      } catch {
+        // Non-fatal: still ask the clarification question cleanly.
+      }
+    }
+
+    const firstPreviewSearch = previewItemResults[0]?.productSearch ?? null;
+    const updatedRequirement: SourcingRequirement =
+      items.length > 0 ? { ...requirement, items } : requirement;
+
     return {
       stage: "COLLECTING",
-      requirement,
-      message: question ?? "Could you tell me a little more about what you need?",
+      requirement: updatedRequirement,
+      message: previewMessage,
+      question,
+      productSearch: firstPreviewSearch,
+      suppliers: [],
+      options: [],
+      headline: null,
+      awaitingApproval: false,
+      decision: null,
+      itemResults: previewItemResults,
+      diagnostics: { ...baseDiagnostics, latencyMs: Date.now() - started },
+    };
+  }
+
+  // Also check if any secondary item is missing its quantity/unit.
+  const itemMissingQty = items.find((item) => item.quantity === null || !item.unit);
+  if (itemMissingQty) {
+    const label = formatItemLabel(itemMissingQty);
+    const question = `What quantity and unit do you need for ${label}?`;
+    return {
+      stage: "COLLECTING",
+      requirement: { ...requirement, items },
+      message: question,
       question,
       productSearch: null,
       suppliers: [],
@@ -114,32 +252,14 @@ export async function runSourcingTurn(input: RunTurnInput): Promise<SourcingTurn
       headline: null,
       awaitingApproval: false,
       decision: null,
+      itemResults: [],
       diagnostics: { ...baseDiagnostics, latencyMs: Date.now() - started },
     };
   }
 
-  // ── 3. search_products ──
-  const { matchable, rows } = await loadSourcingListings();
-  const productSearch = searchProducts({ requirement, listings: matchable });
-
-  if (!productSearch.confident) {
-    return {
-      stage: "NO_PRODUCT",
-      requirement,
-      message: buildNoProductMessage(requirement, productSearch),
-      question: null,
-      productSearch,
-      suppliers: [],
-      options: [],
-      headline: null,
-      awaitingApproval: false,
-      decision: null,
-      diagnostics: { ...baseDiagnostics, latencyMs: Date.now() - started },
-    };
-  }
-
-  // ── 4. find_suppliers ──
-  const [leadTimes, geography] = await Promise.all([
+  // ── 3. Load active listings, lead times and geography ONCE for all items ──
+  const [{ matchable, rows }, leadTimes, geography] = await Promise.all([
+    loadSourcingListings(),
     loadSupplierLeadTimes(),
     // Real district -> state hierarchy, used ONLY to recognise that a
     // supplier's state-level region (e.g. "Tamilnadu") is a pricing match
@@ -151,120 +271,279 @@ export async function runSourcingTurn(input: RunTurnInput): Promise<SourcingTurn
       return undefined;
     }),
   ]);
+
   const rowsWithLeadTimes = rows.map((row) => ({
     ...row,
     leadTimeDays: leadTimes.get(row.supplierId) ?? null,
   }));
 
-  const allCandidates = findSuppliers({
-    requirement,
-    productMatches: productSearch.matches,
-    listings: rowsWithLeadTimes,
-    geography,
+  // ── 4. Run product search + supplier matching for EVERY requested item ──
+  const itemSearchData = items.map((item) => {
+    const itemReq: SourcingRequirement = {
+      ...requirement,
+      material: item.material,
+      specification: item.specification,
+      quantity: item.quantity,
+      unit: item.unit,
+      brand: item.brand,
+    };
+    const productSearch = searchProducts({ requirement: itemReq, listings: matchable });
+    const listingUnit = productSearch.matches[0]?.unit ?? item.unit;
+    const conversion = convertQuantityToListingUnit(item.quantity, item.unit, listingUnit);
+
+    const candidates = productSearch.confident
+      ? findSuppliers({
+          requirement: { ...itemReq, quantity: conversion.quantity },
+          productMatches: productSearch.matches,
+          listings: rowsWithLeadTimes,
+          geography,
+          // Always expose all brands for a given size/dimension so the buyer
+          // can choose across every brand (even if one supplier stocks multiple).
+          preserveBrands: true,
+        })
+      : [];
+
+    return { item, itemReq, productSearch, conversion, listingUnit, candidates };
   });
 
-  // Location is a DISCLOSURE attribute (candidate.locality, set by
-  // find_suppliers), never a hard exclusion filter. A local supplier's
-  // existence must never remove a cheaper non-local/unknown-region supplier
-  // from price comparison — see the /sourcing pricing investigation. Every
-  // active, matched, priced-or-unpriced candidate is carried forward into
-  // landed-cost calculation and ranking; rank_suppliers is what surfaces the
-  // true lowest landed cost, with locality shown as metadata alongside it.
-  const candidates = allCandidates;
+  // Load freight observations across ALL candidate products in a single query.
+  const allProductIds = Array.from(
+    new Set(itemSearchData.flatMap((entry) => entry.candidates.map((c) => c.productId)))
+  );
+  const freightByProduct = await loadFreightObservations(allProductIds);
 
-  if (candidates.length === 0) {
+  // ── 5. Landed cost & deterministic ranking per item ──
+  const itemResults: SourcingItemTurnResult[] = itemSearchData.map(
+    ({ item, productSearch, conversion, listingUnit, candidates }) => {
+      const label = formatItemLabel(item);
+      if (!productSearch.confident) {
+        return {
+          itemKey: item.id,
+          label,
+          material: item.material,
+          specification: item.specification,
+          brand: item.brand,
+          requestedQuantity: item.quantity,
+          requestedUnit: item.unit,
+          effectiveQuantity: conversion.quantity || item.quantity,
+          effectiveUnit: listingUnit,
+          convertedNote: conversion.note,
+          stage: "NO_PRODUCT" as const,
+          productSearch,
+          suppliers: [],
+          options: [],
+          headline: null,
+        };
+      }
+
+      if (candidates.length === 0) {
+        return {
+          itemKey: item.id,
+          label,
+          material: item.material,
+          specification: item.specification,
+          brand: item.brand,
+          requestedQuantity: item.quantity,
+          requestedUnit: item.unit,
+          effectiveQuantity: conversion.quantity,
+          effectiveUnit: listingUnit,
+          convertedNote: conversion.note,
+          stage: "NO_SUPPLIER" as const,
+          productSearch,
+          suppliers: [],
+          options: [],
+          headline: null,
+        };
+      }
+
+      const ranking = candidates.map((candidate) => {
+        const observations = freightByProduct.get(candidate.productId) ?? [];
+        const { freight } = resolveFreight(observations, requirement.location);
+        const itemConv = convertQuantityToListingUnit(item.quantity, item.unit, candidate.unit);
+        return {
+          candidate,
+          landedCost: calculateLandedCost({
+            quantity: itemConv.quantity,
+            unitMaterialPrice: candidate.basePrice,
+            freightCost: freight,
+            deliveryCharges: null,
+            handlingCharges: null,
+          }),
+        };
+      });
+
+      const options = rankSuppliers(ranking);
+      const headline = recommendationHeadline(options);
+
+      return {
+        itemKey: item.id,
+        label,
+        material: item.material,
+        specification: item.specification,
+        brand: item.brand,
+        requestedQuantity: item.quantity,
+        requestedUnit: item.unit,
+        effectiveQuantity: conversion.quantity,
+        effectiveUnit: listingUnit,
+        convertedNote: conversion.note,
+        stage: "RECOMMENDED" as const,
+        productSearch,
+        suppliers: candidates,
+        options,
+        headline,
+      };
+    }
+  );
+
+  // Attach matchedProductIds back onto requirement.items so DB recommendations
+  // can be reliably grouped back to their originating item on session read.
+  const updatedItems: SourcingRequirementItem[] = items.map((item, idx) => ({
+    ...item,
+    matchedProductIds: itemResults[idx]?.productSearch?.matches.map((m) => m.productId) ?? [],
+  }));
+  const updatedRequirement: SourcingRequirement = { ...requirement, items: updatedItems };
+
+  const primary = itemResults[0];
+  const anyRecommended = itemResults.some((r) => r.stage === "RECOMMENDED");
+  const allNoProduct = itemResults.every((r) => r.stage === "NO_PRODUCT");
+  const overallStage = anyRecommended
+    ? "RECOMMENDED"
+    : allNoProduct
+      ? "NO_PRODUCT"
+      : "NO_SUPPLIER";
+
+  if (overallStage === "NO_PRODUCT") {
     return {
-      stage: "NO_SUPPLIER",
-      requirement,
-      message: `I couldn't find a supplier currently matching this requirement${
-        requirement.location ? ` in ${requirement.location}` : ""
-      }. I can request fresh quotations from suppliers who carry this material instead.`,
+      stage: "NO_PRODUCT",
+      requirement: updatedRequirement,
+      message: buildNoProductMessage(updatedRequirement, primary.productSearch ?? { confident: false, matches: [], needsClarification: true, alternatives: [] }),
       question: null,
-      productSearch,
+      productSearch: primary.productSearch,
       suppliers: [],
       options: [],
       headline: null,
       awaitingApproval: false,
       decision: null,
+      itemResults,
       diagnostics: { ...baseDiagnostics, latencyMs: Date.now() - started },
     };
   }
 
-  // ── 5. get_current_prices + calculate_landed_cost (deterministic) ──
-  const freightByProduct = await loadFreightObservations(
-    candidates.map((candidate) => candidate.productId)
-  );
-
-  const ranking = candidates.map((candidate) => {
-    const observations = freightByProduct.get(candidate.productId) ?? [];
-    const { freight } = resolveFreight(observations, requirement.location);
+  if (overallStage === "NO_SUPPLIER") {
     return {
-      candidate,
-      landedCost: calculateLandedCost({
-        quantity: requirement.quantity ?? 0,
-        unitMaterialPrice: candidate.basePrice,
-        freightCost: freight,
-        deliveryCharges: null,
-        handlingCharges: null,
-      }),
+      stage: "NO_SUPPLIER",
+      requirement: updatedRequirement,
+      message: `I couldn't find a supplier currently matching this requirement${
+        updatedRequirement.location ? ` in ${updatedRequirement.location}` : ""
+      }. I can request fresh quotations from suppliers who carry this material instead.`,
+      question: null,
+      productSearch: primary.productSearch,
+      suppliers: [],
+      options: [],
+      headline: null,
+      awaitingApproval: false,
+      decision: null,
+      itemResults,
+      diagnostics: { ...baseDiagnostics, latencyMs: Date.now() - started },
     };
-  });
+  }
 
-  // ── 6. rank_suppliers (deterministic) ──
-  const options = rankSuppliers(ranking);
-  const headline = recommendationHeadline(options);
-
-  // ── 7. Phase 8: Price intelligence from PricingDistrictPriceDaily ──────
+  // ── 6. Phase 8: Price intelligence for the primary item ────────────────
   let priceHistory = null;
   try {
-    const topMatch = productSearch.matches[0];
-    const canonicalProductId = topMatch?.canonicalProductId ?? null;
+    const firstMatchedItem = itemResults.find((r) => r.productSearch?.matches[0]);
+    const canonicalProductId = firstMatchedItem?.productSearch?.matches[0]?.canonicalProductId ?? null;
     if (canonicalProductId) {
       const skuId = await resolveCanonicalSkuId(canonicalProductId);
-      const districtId = requirement.location ? await resolveDistrictId(requirement.location) : null;
+      const districtId = updatedRequirement.location
+        ? await resolveDistrictId(updatedRequirement.location)
+        : null;
       if (skuId) {
         const rows30 = await loadPriceHistoryRows(skuId, districtId, 30);
         priceHistory = computePriceHistory(rows30, 30);
       }
     }
   } catch (err) {
-    // Price intelligence failure must not fail the sourcing turn.
     console.warn("[sourcing] price intelligence failed:", err instanceof Error ? err.message : err);
   }
 
-  // ── 8. Build decision (all deterministic intelligence combined) ──────────
+  const allOptions = itemResults.flatMap((r) => r.options);
+  const allCandidates = itemResults.flatMap((r) => r.suppliers);
+  const primaryOptions = primary.options.length > 0 ? primary.options : allOptions;
+  const primaryHeadline = primary.headline ?? recommendationHeadline(primaryOptions);
+
   const decision = buildDecision({
-    requirement,
-    rankedOptions: options,
+    requirement: updatedRequirement,
+    rankedOptions: primaryOptions,
     priceHistory,
     urgentDelivery: input.urgentDelivery ?? false,
   });
 
-  // ── 9. explain (AI optional; the facts are already fixed) ──
-  const explanation = await explainRecommendation(
-    headline ?? "Available options based on current data",
-    requirement,
-    options
-  );
+  // ── 7. Explanation ──
+  let messageText: string;
+  let explanationSource: "ai" | "template" = "template";
+
+  if (itemResults.length > 1) {
+    const lines = itemResults.map((res) => {
+      const qtyText =
+        res.requestedQuantity !== null && res.requestedUnit
+          ? `${res.requestedQuantity.toLocaleString("en-IN", { maximumFractionDigits: 3 })} ${res.requestedUnit}`
+          : "";
+      const convSuffix = res.convertedNote ? ` (${res.convertedNote})` : "";
+      if (res.stage !== "RECOMMENDED" || res.options.length === 0) {
+        return `• ${res.label} ${qtyText}: no active supplier offers found yet.`;
+      }
+      const brands = Array.from(
+        new Set(res.productSearch?.matches.map((m) => m.brand).filter((b): b is string => Boolean(b)) ?? [])
+      );
+      const top = res.options[0];
+      const priceText =
+        top.landedCost.estimatedLandedCost !== null
+          ? `from ${inr(top.landedCost.estimatedLandedCost)}${top.dataGaps.includes("freight") ? " (excl. freight)" : ""}`
+          : "pricing unavailable";
+      return `• ${res.label} ${qtyText}${convSuffix}: ${res.options.length} option${res.options.length === 1 ? "" : "s"}${brands.length > 0 ? ` across ${brands.join(", ")}` : ""} — lowest ${priceText}`;
+    });
+    messageText = `I found options for your ${itemResults.length} items${
+      updatedRequirement.location ? ` in ${updatedRequirement.location}` : ""
+    }:\n${lines.join("\n")}\n\nPlease confirm your site and pick your preferred brand/supplier for each item below.`;
+  } else {
+    const res = itemResults[0];
+    const brands = Array.from(
+      new Set(res.productSearch?.matches.map((m) => m.brand).filter((b): b is string => Boolean(b)) ?? [])
+    );
+    const explanation = await explainRecommendation(
+      primaryHeadline ?? "Available options based on current data",
+      updatedRequirement,
+      primaryOptions
+    );
+    explanationSource = explanation.source;
+    const convPrefix = res.convertedNote ? `(${res.convertedNote}) ` : "";
+    const brandNote =
+      brands.length > 1
+        ? ` Showing all ${res.options.length} options across ${brands.join(", ")} — select your preferred option below.`
+        : "";
+    messageText = `${convPrefix}${explanation.text}${brandNote}`;
+  }
 
   console.log(
-    `[sourcing] intelligence sessionId=? trend=${decision.trend.direction} confidence=${decision.confidence.level} timing=${decision.timing.recommendation} risks=${decision.risks.length}`
+    `[sourcing] intelligence sessionId=? items=${itemResults.length} trend=${decision.trend.direction} confidence=${decision.confidence.level} timing=${decision.timing.recommendation} risks=${decision.risks.length}`
   );
 
   return {
     stage: "RECOMMENDED",
-    requirement,
-    message: explanation.text,
+    requirement: updatedRequirement,
+    message: messageText,
     question: null,
-    productSearch,
-    suppliers: candidates,
-    options,
-    headline,
-    awaitingApproval: canRecommend(options),
+    productSearch: primary.productSearch,
+    suppliers: allCandidates,
+    options: allOptions,
+    headline: primaryHeadline,
+    awaitingApproval: itemResults.some((r) => canRecommend(r.options)),
     decision,
+    itemResults,
     diagnostics: {
       ...baseDiagnostics,
-      explanationSource: explanation.source,
+      explanationSource,
       latencyMs: Date.now() - started,
     },
   };

@@ -10,6 +10,7 @@ import {
 } from "@/lib/sourcing/session-store";
 import { isSiteLocationMatch } from "@/lib/sourcing/site-location-matcher";
 import { classifyLocality } from "@/lib/sourcing/supplier-search";
+import { convertQuantityToListingUnit } from "@/lib/sourcing/unit-conversion";
 import { getSupplierDisplayName } from "@/lib/supplier-display";
 
 export const dynamic = "force-dynamic";
@@ -96,24 +97,15 @@ export async function GET(request: Request, { params }: { params: { id: string }
         : "USER_OVERRIDE";
     }
 
-    return NextResponse.json({
-      id: session.id,
-      status: session.status,
-      siteId: session.siteId,
-      siteName: site?.name ?? null,
-      siteLocation: site ? [site.city, site.state].filter(Boolean).join(", ") || null : null,
-      siteSelectionReason,
-      requestedLocation: siteMatch.requestedLocation,
-      matchingSites: siteMatch.matches,
-      allSites: siteMatch.allSites,
-      requirement: session.requirement,
-      conversation: session.conversation,
-      candidateProducts: session.candidateProducts,
-      candidateSuppliers: session.candidateSuppliers,
-      confirmedOrderId: session.confirmedOrderId,
-      confirmedAt: session.confirmedAt,
-      recommendations: recommendations.map((row) => ({
+    const serializedRecommendations = recommendations.map((row) => {
+      const productBrand = row.product?.brandRef?.name ?? row.product?.brand ?? null;
+      const productGrade = row.product?.gradeRef?.name ?? row.product?.grade ?? null;
+      const matchedItem = (session.requirement.items ?? []).find((item) =>
+        row.productId ? (item.matchedProductIds ?? []).includes(row.productId) : false
+      );
+      return {
         id: row.id,
+        itemKey: matchedItem?.id ?? session.requirement.items?.[0]?.id ?? "item-0",
         rank: row.rank,
         supplierId: row.supplierId,
         supplierName: getSupplierDisplayName(row.supplier.companyName, row.supplierId, row.rank - 1),
@@ -124,6 +116,9 @@ export async function GET(request: Request, { params }: { params: { id: string }
         locality: classifyLocality(row.supplier.region, session.requirement.location, geography),
         verifiedBadge: row.supplier.verifiedBadge,
         productId: row.productId,
+        productName: row.product?.name ?? null,
+        productBrand,
+        productGrade,
         score: Number(row.score),
         quantity: row.quantity,
         unit: row.unit,
@@ -141,7 +136,48 @@ export async function GET(request: Request, { params }: { params: { id: string }
         specificationMatch: row.specificationMatch,
         reasons: Array.isArray(row.reasonsJson) ? row.reasonsJson : [],
         dataGaps: Array.isArray(row.dataGapsJson) ? row.dataGapsJson : [],
-      })),
+      };
+    });
+
+    const itemGroups = (session.requirement.items ?? []).map((item) => {
+      const groupRecs = serializedRecommendations
+        .filter((rec) => rec.itemKey === item.id)
+        .sort((a, b) => a.rank - b.rank);
+      const listingUnit = groupRecs[0]?.unit ?? item.unit;
+      const conversion = convertQuantityToListingUnit(item.quantity, item.unit, listingUnit);
+      return {
+        itemKey: item.id,
+        label: [item.specification, item.material].filter(Boolean).join(" ") || "Requested item",
+        material: item.material,
+        specification: item.specification,
+        brand: item.brand,
+        requestedQuantity: item.quantity,
+        requestedUnit: item.unit,
+        effectiveQuantity: groupRecs[0]?.quantity ?? conversion.quantity ?? item.quantity,
+        effectiveUnit: listingUnit,
+        convertedNote: conversion.note,
+        recommendations: groupRecs,
+      };
+    });
+
+    return NextResponse.json({
+      id: session.id,
+      status: session.status,
+      siteId: session.siteId,
+      siteName: site?.name ?? null,
+      siteLocation: site ? [site.city, site.state].filter(Boolean).join(", ") || null : null,
+      siteSelectionReason,
+      requestedLocation: siteMatch.requestedLocation,
+      matchingSites: siteMatch.matches,
+      allSites: siteMatch.allSites,
+      requirement: session.requirement,
+      conversation: session.conversation,
+      candidateProducts: session.candidateProducts,
+      candidateSuppliers: session.candidateSuppliers,
+      confirmedOrderId: session.confirmedOrderId,
+      confirmedAt: session.confirmedAt,
+      recommendations: serializedRecommendations,
+      itemGroups,
     });
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHENTICATED") {

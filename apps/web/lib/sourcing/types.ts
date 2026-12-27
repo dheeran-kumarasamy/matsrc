@@ -26,6 +26,23 @@ export type SourcingUnit =
   | "nos";
 
 /**
+ * One requested line item inside a sourcing request. Supports multi-product
+ * prompts like "8mm 100kg and 10mm 500kg" without changing the database schema
+ * (stored inside SourcingSession.requirementJson.items).
+ */
+export type SourcingRequirementItem = {
+  /** Stable identifier within the session (e.g. "item-0", "item-1"). */
+  id: string;
+  material: string | null;
+  specification: string | null;
+  quantity: number | null;
+  unit: SourcingUnit | null;
+  brand: string | null;
+  /** Product IDs matched on the latest search, used to group DB recommendations back to this item. */
+  matchedProductIds?: string[];
+};
+
+/**
  * Structured sourcing requirement — the output of Capability A (§4) and the
  * validated shape stored in SourcingSession.requirementJson.
  */
@@ -46,6 +63,12 @@ export type SourcingRequirement = {
   deliveryRequired: boolean | null;
   /** Any other constraint the customer stated verbatim. */
   constraints: string[];
+  /**
+   * Line items when the request specifies one or more products (e.g.
+   * "8mm 100kg and 10mm 500kg"). Scalar fields above mirror items[0] so
+   * single-item callers remain 100% compatible.
+   */
+  items?: SourcingRequirementItem[];
 };
 
 export const EMPTY_REQUIREMENT: SourcingRequirement = {

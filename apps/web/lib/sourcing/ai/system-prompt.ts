@@ -72,7 +72,16 @@ Respond with ONLY a single JSON object (no prose, no markdown fences):
   "requiredDateText": string|null,   // the phrase used, e.g. "next week"
   "brand": string|null,              // ONLY if the customer named a brand
   "deliveryRequired": boolean|null,
-  "constraints": string[]            // other stated constraints, verbatim
+  "constraints": string[],           // other stated constraints, verbatim
+  "items": [                         // ALL requested products (1 or more), e.g. "8mm 100kg and 10mm 500kg"
+    {
+      "material": string|null,       // e.g. "TMT steel" (standard rebar sizes like 8mm/10mm/12mm imply "TMT steel" if no other material is mentioned)
+      "specification": string|null,  // e.g. "8mm", "10mm", "PPC"
+      "quantity": number|null,       // numeric, decimals allowed
+      "unit": string|null,           // e.g. "kg", "tonnes", "bags", "nos"
+      "brand": string|null           // ONLY if named for this item
+    }
+  ]
 }
 
 Rules:
@@ -80,6 +89,8 @@ Rules:
 - Never invent a brand. If no brand was named, "brand" is null.
 - Only use a brand value that appears in the provided known-brands list.
 - Preserve the customer's own place-name spelling.
+- If the customer mentions multiple products (e.g. "8mm 100kg and 10mm 500kg"), put EVERY item into "items" and mirror the first item into the top-level fields.
+- If the customer says "add ...", "also need ...", "change ... to ...", or "remove ...", reflect the FULL updated item list in "items".
 - If a date is relative, resolve it against TODAY and also return the phrase.`;
 
 /** Explanation-specific instruction: summarise, never add. */

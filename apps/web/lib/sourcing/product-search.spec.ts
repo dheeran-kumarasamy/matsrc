@@ -198,4 +198,45 @@ describe("brand filtering", () => {
     const outcome = searchProducts({ requirement, listings: catalogue });
     expect(outcome.matches.map((match) => match.productId)).toEqual(["pb"]);
   });
+
+  it("returns ALL brands matching 8mm irrespective of brand naming differences", () => {
+    const catalogue = [
+      listing({
+        id: "vizag-8",
+        name: "Vizag Steel 8mm TMT Bar Fe 500/550D",
+        category: "Steel",
+        brand: "Vizag Steel",
+        grade: "Fe 500/550D",
+      }),
+      listing({
+        id: "jsw-8",
+        name: "JSW Neosteel 500/550D 8mm TMT Bar",
+        category: "TMT Bars",
+        brand: "JSW",
+        grade: "Fe 500/550D",
+      }),
+      listing({
+        id: "vizag-10",
+        name: "Vizag Steel 10mm TMT Bar Fe 500/550D",
+        category: "Steel",
+        brand: "Vizag Steel",
+        grade: "Fe 500/550D",
+      }),
+    ];
+
+    const requirement = validateRequirement({
+      material: "TMT steel",
+      specification: "8mm",
+      quantity: 2,
+      unit: "tonnes",
+      location: "Coimbatore",
+    });
+
+    const outcome = searchProducts({ requirement, listings: catalogue });
+    expect(outcome.confident).toBe(true);
+    const ids = outcome.matches.map((m) => m.productId);
+    expect(ids).toContain("vizag-8");
+    expect(ids).toContain("jsw-8");
+    expect(ids).not.toContain("vizag-10");
+  });
 });

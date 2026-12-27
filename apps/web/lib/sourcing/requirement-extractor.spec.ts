@@ -8,7 +8,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   extractRequirementDeterministic,
+  extractRequirementItemsDeterministic,
   isRequirementComplete,
+  mergeFollowUpRequirement,
   missingRequirementFields,
   nextClarificationQuestion,
 } from "./requirement-extractor";
@@ -194,5 +196,77 @@ describe("validateRequirement hardening", () => {
     expect(validateRequirement({ requiredDate: "2026-02-31" }).requiredDate).toBeNull();
     expect(validateRequirement({ requiredDate: "next week" }).requiredDate).toBeNull();
     expect(validateRequirement({ requiredDate: "2026-08-19" }).requiredDate).toBe("2026-08-19");
+  });
+
+  it("preserves fractional quantities up to 3 decimals", () => {
+    expect(validateRequirement({ quantity: 0.1 }).quantity).toBe(0.1);
+    expect(validateRequirement({ quantity: 2.5 }).quantity).toBe(2.5);
+  });
+});
+
+describe("single-shot steel & multi-product extraction", () => {
+  it("extracts 'i want 8mm steel 2 tonnes in coimbatore' in one shot", () => {
+    const result = extractRequirementDeterministic(
+      "i want 8mm steel 2 tonnes in coimbatore",
+      { now: NOW, knownLocations: ["Coimbatore", "Erode", "Salem"] }
+    );
+    expect(result.material).toBe("TMT steel");
+    expect(result.specification).toBe("8mm");
+    expect(result.quantity).toBe(2);
+    expect(result.unit).toBe("tonnes");
+    expect(result.location).toBe("Coimbatore");
+    expect(isRequirementComplete(result)).toBe(true);
+  });
+
+  it("extracts both items from '8mm 100kg and 10mm 500kg'", () => {
+    const items = extractRequirementItemsDeterministic("8mm 100kg and 10mm 500kg", {
+      now: NOW,
+      knownLocations: ["Coimbatore", "Erode"],
+    });
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({
+      material: "TMT steel",
+      specification: "8mm",
+      quantity: 100,
+      unit: "kg",
+    });
+    expect(items[1]).toMatchObject({
+      material: "TMT steel",
+      specification: "10mm",
+      quantity: 500,
+      unit: "kg",
+    });
+  });
+
+  it("preserves all items on follow-up location, add, change, and remove turns", () => {
+    const start = extractRequirementDeterministic("8mm 100kg and 10mm 500kg", {
+      now: NOW,
+      knownLocations: ["Coimbatore", "Erode"],
+    });
+    const withCity = mergeFollowUpRequirement(start, "Deliver to Coimbatore", {
+      now: NOW,
+      knownLocations: ["Coimbatore", "Erode"],
+    }).requirement;
+    expect(withCity.location).toBe("Coimbatore");
+    expect(withCity.items).toHaveLength(2);
+
+    const added = mergeFollowUpRequirement(withCity, "add 12mm 2 tonnes", {
+      now: NOW,
+      knownLocations: ["Coimbatore", "Erode"],
+    }).requirement;
+    expect(added.items).toHaveLength(3);
+    expect(added.items?.[2]).toMatchObject({ specification: "12mm", quantity: 2, unit: "tonnes" });
+
+    const changed = mergeFollowUpRequirement(added, "change 8mm to 300kg", {
+      now: NOW,
+      knownLocations: ["Coimbatore", "Erode"],
+    }).requirement;
+    expect(changed.items?.[0]).toMatchObject({ specification: "8mm", quantity: 300, unit: "kg" });
+
+    const removed = mergeFollowUpRequirement(changed, "remove 10mm", {
+      now: NOW,
+      knownLocations: ["Coimbatore", "Erode"],
+    }).requirement;
+    expect(removed.items?.map((i) => i.specification)).toEqual(["8mm", "12mm"]);
   });
 });

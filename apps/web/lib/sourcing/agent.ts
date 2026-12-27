@@ -17,9 +17,10 @@
 import { getAIProvider, type ExplanationContext } from "./ai/provider";
 import {
   extractRequirementDeterministic,
+  mergeFollowUpRequirement,
   nextClarificationQuestion,
 } from "./requirement-extractor";
-import { mergeRequirements, validateRequirement } from "./requirement-schema";
+import { mergeRequirements, syncRequirementItems, validateRequirement } from "./requirement-schema";
 import type { RankedSupplierOption, SourcingRequirement } from "./types";
 
 /** Structured log line. Never contains keys, prompts or personal data. */
@@ -67,7 +68,7 @@ export async function parseRequirement(
   const started = Date.now();
   const now = input.now ?? new Date();
 
-  const deterministic = extractRequirementDeterministic(input.message, {
+  const deterministicFollowUp = mergeFollowUpRequirement(input.existing, input.message, {
     now,
     knownBrands: input.knownBrands,
     knownLocations: input.knownLocations,
@@ -84,7 +85,7 @@ export async function parseRequirement(
     const latencyMs = Date.now() - started;
     logEvent("parse_requirement", { source: "deterministic", latencyMs });
     return {
-      requirement: mergeRequirements(input.existing, deterministic),
+      requirement: deterministicFollowUp.requirement,
       source: "deterministic",
       aiFailed: false,
       latencyMs,
@@ -100,10 +101,27 @@ export async function parseRequirement(
     });
 
     // The model's output is untrusted: validate, then let the deterministic
-    // extractor fill anything it missed, then merge over prior turns.
+    // extractor fill anything it missed (especially multi-item lists and
+    // follow-up edits), then merge over prior turns.
     const validated = validateRequirement(result.raw);
-    const reconciled = mergeRequirements(deterministic, validated);
-    const merged = mergeRequirements(input.existing, reconciled);
+    const deterministicRaw = extractRequirementDeterministic(input.message, {
+      now,
+      knownBrands: input.knownBrands,
+      knownLocations: input.knownLocations,
+    });
+    const reconciled = mergeRequirements(deterministicRaw, validated);
+    const preferDeterministicItems =
+      (deterministicFollowUp.requirement.items?.length ?? 0) > (validated.items?.length ?? 0);
+    const merged = syncRequirementItems({
+      ...mergeRequirements(input.existing, reconciled),
+      items: preferDeterministicItems
+        ? deterministicFollowUp.requirement.items
+        : validated.items ?? deterministicFollowUp.requirement.items,
+      location:
+        validated.location ??
+        deterministicFollowUp.requirement.location ??
+        input.existing.location,
+    });
 
     const latencyMs = Date.now() - started;
     logEvent("parse_requirement", {
@@ -133,7 +151,7 @@ export async function parseRequirement(
       error: describeError(error),
     });
     return {
-      requirement: mergeRequirements(input.existing, deterministic),
+      requirement: deterministicFollowUp.requirement,
       source: "deterministic",
       aiFailed: true,
       latencyMs,

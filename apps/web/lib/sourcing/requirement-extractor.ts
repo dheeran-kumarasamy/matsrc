@@ -16,13 +16,17 @@
 // clarification question. It never infers a brand, never invents a spec and
 // never assumes a quantity.
 
-import { validateRequirement } from "./requirement-schema";
+import { mergeRequirements, syncRequirementItems, validateRequirement } from "./requirement-schema";
 import {
   EMPTY_REQUIREMENT,
   REQUIRED_REQUIREMENT_FIELDS,
   type RequiredRequirementField,
   type SourcingRequirement,
+  type SourcingRequirementItem,
 } from "./types";
+
+/** Standard TMT rebar diameters (mm) used when a buyer writes bare sizes like "8mm 100kg and 10mm 500kg". */
+const REBAR_DIAMETERS_MM = new Set(["6", "8", "10", "12", "16", "20", "25", "28", "32", "36", "40"]);
 
 /**
  * Known material families and the phrases that indicate them. Ordered
@@ -34,7 +38,28 @@ import {
  * asserts that a material exists in the catalogue.
  */
 const MATERIAL_PATTERNS: Array<{ material: string; phrases: string[] }> = [
-  { material: "TMT steel", phrases: ["tmt steel", "tmt bar", "tmt bars", "tmt rod", "tmt rods", "tmt", "rebar", "steel rod", "steel rods", "reinforcement steel"] },
+  {
+    material: "TMT steel",
+    phrases: [
+      "tmt steel",
+      "tmt bar",
+      "tmt bars",
+      "tmt rod",
+      "tmt rods",
+      "tmt",
+      "rebar",
+      "steel rod",
+      "steel rods",
+      "steel bar",
+      "steel bars",
+      "reinforcement steel",
+      "steel",
+      "rod",
+      "rods",
+      "bar",
+      "bars",
+    ],
+  },
   { material: "Cement", phrases: ["cement", "opc", "ppc", "psc"] },
   { material: "AAC blocks", phrases: ["aac block", "aac blocks", "aac"] },
   { material: "Concrete blocks", phrases: ["concrete block", "concrete blocks", "solid block", "solid blocks", "hollow block", "hollow blocks"] },
@@ -171,25 +196,68 @@ function extractLocation(original: string, knownLocations?: string[]): string | 
   const known = (knownLocations ?? []).map((entry) => entry.toLowerCase());
 
   const anchored = original.match(
-    /\b(?:delivered to|deliver to|delivery to|shipped to|to|near|around|at|in)\s+([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)?)/
+    /\b(?:delivered to|deliver to|delivery to|shipped to|to|near|around|at|in)\s+([A-Za-z][A-Za-z]+(?:\s+[A-Za-z][A-Za-z]+)?)/
   );
   if (anchored) {
-    const candidate = anchored[1].trim();
+    const candidate = anchored[1].replace(/[.,;!?]+$/, "").trim();
+    const firstWord = candidate.split(" ")[0];
+    const lowerFirst = firstWord.toLowerCase();
     const lowerCandidate = candidate.toLowerCase();
-    // Reject anchors that captured a following clause rather than a place.
-    const STOPWORDS = ["I", "We", "My", "Our", "The", "Next", "Tomorrow", "Today", "Delivery", "Site"];
-    if (!STOPWORDS.includes(candidate.split(" ")[0])) {
-      if (known.length === 0 || known.includes(lowerCandidate)) return candidate;
-      // Unknown-but-anchored place names are still accepted: the platform's
-      // district list is not exhaustive of every delivery point a customer
-      // may name, and supplier-search will simply find nothing rather than
-      // fabricate a match.
-      return candidate;
+    // Reject anchors that captured a following clause/unit/timing word rather than a place.
+    const STOPWORDS = [
+      "i",
+      "we",
+      "my",
+      "our",
+      "the",
+      "a",
+      "an",
+      "next",
+      "tomorrow",
+      "today",
+      "delivery",
+      "site",
+      "bulk",
+      "total",
+      "stock",
+      "each",
+      "both",
+      "all",
+      "any",
+      "kg",
+      "kgs",
+      "mt",
+      "ton",
+      "tons",
+      "tonne",
+      "tonnes",
+      "bag",
+      "bags",
+      "mm",
+    ];
+    if (!STOPWORDS.includes(lowerFirst)) {
+      // Exact match against knownLocations takes priority (preserves canonical casing e.g. "Coimbatore").
+      const knownHit = (knownLocations ?? []).find((entry) => entry.toLowerCase() === lowerCandidate);
+      if (knownHit) return knownHit;
+      const knownFirstHit = (knownLocations ?? []).find((entry) => entry.toLowerCase() === lowerFirst);
+      if (knownFirstHit) return knownFirstHit;
+      // Only trust an unknown multi-word/single-word place when it was capitalized like a proper noun
+      // OR when no knownLocations list was provided (keeps "in bulk" / "in stock" from becoming locations).
+      if (/^[A-Z]/.test(firstWord) || known.length === 0) {
+        return firstWord.length < candidate.length && ["and", "for", "with", "tomorrow", "today", "next"].includes(candidate.split(" ")[1]?.toLowerCase() ?? "")
+          ? firstWord
+          : candidate;
+      }
     }
   }
 
-  // Fall back to a bare mention of a known location anywhere in the text.
-  for (const entry of knownLocations ?? []) {
+  // Fall back to a bare mention of a known location anywhere in the text (longest first so
+  // "Coimbatore" doesn't get shadowed by a shorter token).
+  const sortedKnown = [...(knownLocations ?? [])].sort((a, b) => b.length - a.length);
+  for (const entry of sortedKnown) {
+    if (!entry.trim()) continue;
+    // Skip comma-joined multi-region entries like "Coimbatore, Tiruppur, Erode".
+    if (entry.includes(",")) continue;
     if (new RegExp(`\\b${entry.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(original.toLowerCase())) {
       return entry;
     }
@@ -286,6 +354,142 @@ function extractBrand(lower: string, knownBrands?: string[]): string | null {
   return null;
 }
 
+function isBareRebarSizeSpec(spec: string | null): boolean {
+  if (!spec) return false;
+  const match = spec.toLowerCase().match(/\b(\d{1,3}(?:\.\d+)?)mm\b/);
+  return Boolean(match && REBAR_DIAMETERS_MM.has(match[1]));
+}
+
+/**
+ * Splits a single customer message into item clauses while leaving comma-formatted
+ * thousands (e.g. "10,000") intact.
+ */
+function splitIntoItemClauses(original: string): string[] {
+  return original
+    .split(/(?:\s+(?:and|also|plus)\s+|(?<!\d),|,(?!\d)|[&;+\n]+)/i)
+    .map((part) => part.replace(/^(?:i\s+(?:want|need)|we\s+(?:want|need)|looking\s+for|need|want|add|include|also\s+need|show\s+me|get\s+me|quote\s+for)\s+/i, "").trim())
+    .filter(Boolean);
+}
+
+/** Removes trailing delivery-location/date phrases from a clause before parsing item specs. */
+function stripDeliveryContext(clause: string, location: string | null): string {
+  let cleaned = clause;
+  if (location) {
+    const escaped = location.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    cleaned = cleaned.replace(
+      new RegExp(`\\b(?:delivered to|deliver to|delivery to|shipped to|to|near|around|at|in)\\s+${escaped}\\b`, "ig"),
+      " "
+    );
+    cleaned = cleaned.replace(new RegExp(`\\b${escaped}\\b`, "ig"), " ");
+  }
+  return cleaned.replace(/\s+/g, " ").trim();
+}
+
+function itemMatchKey(item: Pick<SourcingRequirementItem, "material" | "specification">): string {
+  return `${(item.material ?? "").toLowerCase()}::${(item.specification ?? "").toLowerCase()}`;
+}
+
+/**
+ * Extracts one or more line items from a free-text prompt.
+ *
+ * Handles:
+ *   - "i want 8mm steel 2 tonnes in coimbatore" -> [TMT steel 8mm, 2 tonnes]
+ *   - "8mm 100kg and 10mm 500kg"                -> [TMT steel 8mm 100kg, TMT steel 10mm 500kg]
+ *   - "2 tonnes 8mm and 10mm steel"             -> [TMT steel 8mm 2 tonnes, TMT steel 10mm 2 tonnes]
+ *   - "500 bags PPC cement and 2t 12mm steel"   -> [Cement PPC 500 bags, TMT steel 12mm 2 tonnes]
+ */
+export function extractRequirementItemsDeterministic(
+  input: string,
+  options: ExtractOptions = {}
+): SourcingRequirementItem[] {
+  if (typeof input !== "string" || !input.trim()) return [];
+
+  const original = input.trim();
+  const location = extractLocation(original, options.knownLocations);
+  const clauses = splitIntoItemClauses(original);
+  const rawItems: Array<{
+    material: string | null;
+    specification: string | null;
+    quantity: number | null;
+    unit: SourcingRequirementItem["unit"];
+    brand: string | null;
+  }> = [];
+
+  for (const clause of clauses) {
+    const stripped = stripDeliveryContext(clause, location);
+    if (!stripped) continue;
+    const lower = normalizeText(stripped);
+    const material = extractMaterial(lower);
+    const specification = extractSpecification(lower, material);
+    const { quantity, unit } = extractQuantityAndUnit(lower);
+    const brand = extractBrand(lower, options.knownBrands);
+
+    if (!material && !specification && quantity === null) continue;
+
+    // Validate through validateRequirement so quantity/unit use the exact same rules.
+    const normalized = validateRequirement({ material, specification, quantity, unit, brand });
+    rawItems.push({
+      material: normalized.material,
+      specification: normalized.specification,
+      quantity: normalized.quantity,
+      unit: normalized.unit,
+      brand: normalized.brand,
+    });
+  }
+
+  if (rawItems.length === 0) return [];
+
+  // Inherit shared material across clauses (e.g. "8mm steel 100kg and 10mm 500kg"
+  // or "2 tonnes 8mm and 10mm steel").
+  const sharedMaterial = rawItems.find((item) => item.material)?.material ?? null;
+  const hasAnyNonRebarMaterial = rawItems.some((item) => item.material && item.material !== "TMT steel");
+
+  // Drop noise-only clauses (e.g. a lone "coimbatore" or "deliver tomorrow" wouldn't appear,
+  // but a stray quantity-less material clause like "steel" when siblings already carry material+spec).
+  const enriched = rawItems
+    .map((item) => {
+      let material = item.material;
+      if (!material && item.specification && sharedMaterial) {
+        material = sharedMaterial;
+      } else if (!material && isBareRebarSizeSpec(item.specification) && !hasAnyNonRebarMaterial) {
+        // Honest domain-grounded inference: standard rebar diameters (6-40mm) with no conflicting
+        // material refer to TMT steel in this steel procurement catalogue.
+        material = "TMT steel";
+      }
+      return { ...item, material };
+    })
+    .filter((item, idx, list) => {
+      if (list.length > 1 && item.specification === null && item.quantity === null && item.material === sharedMaterial) {
+        return false;
+      }
+      return true;
+    });
+
+  // Deduplicate exact same (material, specification, brand) within one prompt — keeping latest non-null values.
+  const deduped: SourcingRequirementItem[] = [];
+  for (const item of enriched) {
+    const existingIdx = deduped.findIndex(
+      (prev) =>
+        itemMatchKey(prev) === itemMatchKey(item) &&
+        (prev.brand ?? "").toLowerCase() === (item.brand ?? "").toLowerCase()
+    );
+    if (existingIdx !== -1 && item.quantity !== null && deduped[existingIdx].quantity === null) {
+      deduped[existingIdx] = { ...deduped[existingIdx], quantity: item.quantity, unit: item.unit ?? deduped[existingIdx].unit };
+    } else if (existingIdx === -1) {
+      deduped.push({
+        id: `item-${deduped.length}`,
+        material: item.material,
+        specification: item.specification,
+        quantity: item.quantity,
+        unit: item.unit,
+        brand: item.brand,
+      });
+    }
+  }
+
+  return deduped;
+}
+
 /**
  * Rule-based extraction of a sourcing requirement from free text.
  *
@@ -305,22 +509,268 @@ export function extractRequirementDeterministic(
   const lower = normalizeText(original);
   const now = options.now ?? new Date();
 
-  const material = extractMaterial(lower);
-  const { quantity, unit } = extractQuantityAndUnit(lower);
+  const items = extractRequirementItemsDeterministic(original, options);
+  const firstItem = items[0] ?? null;
+
+  const material = firstItem?.material ?? extractMaterial(lower);
+  const { quantity: rawQty, unit: rawUnit } = extractQuantityAndUnit(lower);
   const { requiredDate, requiredDateText } = resolveRelativeDate(lower, now);
 
   return validateRequirement({
     material,
-    specification: extractSpecification(lower, material),
-    quantity,
-    unit,
+    specification: firstItem?.specification ?? extractSpecification(lower, material),
+    quantity: firstItem?.quantity ?? rawQty,
+    unit: firstItem?.unit ?? rawUnit,
     location: extractLocation(original, options.knownLocations),
     requiredDate,
     requiredDateText,
-    brand: extractBrand(lower, options.knownBrands),
+    brand: firstItem?.brand ?? extractBrand(lower, options.knownBrands),
     deliveryRequired: extractDeliveryRequired(lower),
     constraints: [],
+    ...(items.length > 0 ? { items } : {}),
   });
+}
+
+function nextItemId(items: SourcingRequirementItem[]): string {
+  const used = new Set(items.map((item) => item.id));
+  let idx = items.length;
+  while (used.has(`item-${idx}`)) idx += 1;
+  return `item-${idx}`;
+}
+
+/**
+ * Applies a conversational follow-up message onto an existing session requirement
+ * without losing earlier line items. Handles:
+ *   - "add 12mm 500kg" / "also need 10mm 2 tonnes"  -> appends item(s)
+ *   - "remove 10mm" / "drop 10mm" / "delete 10mm"   -> removes matching item(s)
+ *   - "change 8mm to 300kg" / "make 8mm 3 tonnes"   -> updates matching item
+ *   - "any brand" / "all brands" / "no brand"       -> clears brand filter
+ *   - "JSW" / "Vizag"                               -> sets brand filter without erasing items
+ *   - "Coimbatore" / "deliver to Erode"             -> updates location, preserves items
+ *   - "500kg" / "2 tonnes"                          -> fills missing qty/unit on existing item
+ */
+export function mergeFollowUpRequirement(
+  existing: SourcingRequirement,
+  message: string,
+  options: ExtractOptions = {}
+): { requirement: SourcingRequirement; editSummary: string | null } {
+  const original = message.trim();
+  const lower = normalizeText(original);
+  const incoming = extractRequirementDeterministic(original, options);
+  const existingItems: SourcingRequirementItem[] =
+    existing.items && existing.items.length > 0
+      ? existing.items.map((item) => ({ ...item }))
+      : existing.material || existing.specification || existing.quantity !== null
+        ? [
+            {
+              id: "item-0",
+              material: existing.material,
+              specification: existing.specification,
+              quantity: existing.quantity,
+              unit: existing.unit,
+              brand: existing.brand,
+            },
+          ]
+        : [];
+
+  // 1. No prior items yet — just return the fresh extraction.
+  if (existingItems.length === 0) {
+    return { requirement: mergeRequirements(existing, incoming), editSummary: null };
+  }
+
+  // 2. "any brand" / "all brands" / "no brand" — clear brand filter across all items.
+  if (/\b(any|all|no)\s+brands?\b|\birrespective of brand\b/i.test(lower)) {
+    const cleared = existingItems.map((item) => ({ ...item, brand: null }));
+    return {
+      requirement: syncRequirementItems({
+        ...existing,
+        brand: null,
+        items: cleared,
+        location: incoming.location ?? existing.location,
+      }),
+      editSummary: "Cleared brand filter — showing all brands.",
+    };
+  }
+
+  // 3. "remove / drop / delete / cancel <spec or material>"
+  const removeMatch = lower.match(/\b(?:remove|drop|delete|without|exclude)\s+(.+)/i);
+  if (removeMatch) {
+    const target = extractSpecification(removeMatch[1], null) ?? removeMatch[1].trim();
+    const targetNorm = target.toLowerCase().replace(/\s+/g, "");
+    const remaining = existingItems.filter((item) => {
+      const hay = `${item.specification ?? ""} ${item.material ?? ""} ${item.brand ?? ""}`
+        .toLowerCase()
+        .replace(/\s+/g, "");
+      return !hay.includes(targetNorm);
+    });
+    if (remaining.length < existingItems.length) {
+      return {
+        requirement: syncRequirementItems({
+          ...existing,
+          location: incoming.location ?? existing.location,
+          items: remaining,
+        }),
+        editSummary: remaining.length > 0 ? `Removed ${target}.` : `Removed ${target}. What material would you like to source now?`,
+      };
+    }
+  }
+
+  // 4. "add / also / include / plus ..." — append new items onto existingItems.
+  if (/^(?:add|include|also(?:\s+need|\s+want|\s+add)?|plus|and\s+add)\b/i.test(lower)) {
+    const added = extractRequirementItemsDeterministic(original, options);
+    if (added.length > 0) {
+      const nextItems = [...existingItems];
+      for (const item of added) {
+        const inheritedMaterial =
+          item.material ?? existingItems[0]?.material ?? null;
+        nextItems.push({
+          ...item,
+          id: nextItemId(nextItems),
+          material: inheritedMaterial,
+        });
+      }
+      return {
+        requirement: syncRequirementItems({
+          ...existing,
+          location: incoming.location ?? existing.location,
+          requiredDate: incoming.requiredDate ?? existing.requiredDate,
+          requiredDateText: incoming.requiredDateText ?? existing.requiredDateText,
+          deliveryRequired: incoming.deliveryRequired ?? existing.deliveryRequired,
+          items: nextItems,
+        }),
+        editSummary: null,
+      };
+    }
+  }
+
+  // 5. "change / make / update <spec> to <qty/unit/brand>"
+  if (/^(?:change|make|update|set|modify)\b/i.test(lower)) {
+    const spec = extractSpecification(lower, null);
+    const { quantity, unit } = extractQuantityAndUnit(lower);
+    const brand = extractBrand(lower, options.knownBrands);
+    const normalizedPatch = validateRequirement({ quantity, unit, brand });
+    if (spec) {
+      const targetIdx = existingItems.findIndex(
+        (item) => (item.specification ?? "").toLowerCase().replace(/\s+/g, "") === spec.toLowerCase().replace(/\s+/g, "")
+      );
+      if (targetIdx !== -1) {
+        const updated = [...existingItems];
+        updated[targetIdx] = {
+          ...updated[targetIdx],
+          quantity: normalizedPatch.quantity ?? updated[targetIdx].quantity,
+          unit: normalizedPatch.unit ?? updated[targetIdx].unit,
+          brand: normalizedPatch.brand ?? updated[targetIdx].brand,
+        };
+        return {
+          requirement: syncRequirementItems({
+            ...existing,
+            location: incoming.location ?? existing.location,
+            items: updated,
+          }),
+          editSummary: null,
+        };
+      }
+    } else if (existingItems.length === 1 && (normalizedPatch.quantity !== null || normalizedPatch.brand !== null)) {
+      const updated = [
+        {
+          ...existingItems[0],
+          quantity: normalizedPatch.quantity ?? existingItems[0].quantity,
+          unit: normalizedPatch.unit ?? existingItems[0].unit,
+          brand: normalizedPatch.brand ?? existingItems[0].brand,
+        },
+      ];
+      return {
+        requirement: syncRequirementItems({
+          ...existing,
+          location: incoming.location ?? existing.location,
+          items: updated,
+        }),
+        editSummary: null,
+      };
+    }
+  }
+
+  // 6. Location-only follow-up (e.g. "Coimbatore" or "deliver to Erode").
+  const hasNewItem = Boolean(incoming.items && incoming.items.length > 0);
+  if (incoming.location && !hasNewItem && !incoming.brand) {
+    return {
+      requirement: syncRequirementItems({
+        ...existing,
+        location: incoming.location,
+        deliveryRequired: incoming.deliveryRequired ?? existing.deliveryRequired,
+        requiredDate: incoming.requiredDate ?? existing.requiredDate,
+        requiredDateText: incoming.requiredDateText ?? existing.requiredDateText,
+        items: existingItems,
+      }),
+      editSummary: null,
+    };
+  }
+
+  // 7. Quantity-only follow-up (e.g. "2 tonnes", "500kg") — fill first item missing qty/unit,
+  // or update single existing item.
+  const onlyQty =
+    incoming.quantity !== null &&
+    !incoming.specification &&
+    !incoming.material &&
+    !incoming.brand;
+  if (onlyQty) {
+    const missingIdx = existingItems.findIndex((item) => item.quantity === null || !item.unit);
+    const targetIdx = missingIdx !== -1 ? missingIdx : existingItems.length === 1 ? 0 : -1;
+    if (targetIdx !== -1) {
+      const updated = [...existingItems];
+      updated[targetIdx] = {
+        ...updated[targetIdx],
+        quantity: incoming.quantity,
+        unit: incoming.unit ?? updated[targetIdx].unit,
+      };
+      return {
+        requirement: syncRequirementItems({
+          ...existing,
+          location: incoming.location ?? existing.location,
+          items: updated,
+        }),
+        editSummary: null,
+      };
+    }
+  }
+
+  // 8. Brand-only follow-up (e.g. "JSW" or "Vizag").
+  if (incoming.brand && !incoming.specification && incoming.quantity === null && !incoming.material) {
+    const updated = existingItems.map((item) => ({ ...item, brand: incoming.brand }));
+    return {
+      requirement: syncRequirementItems({
+        ...existing,
+        brand: incoming.brand,
+        location: incoming.location ?? existing.location,
+        items: updated,
+      }),
+      editSummary: `Filtered options to brand: ${incoming.brand}.`,
+    };
+  }
+
+  // 9. New complete item(s) specified in a follow-up turn: replace items, keep known location/date.
+  if (hasNewItem && incoming.items) {
+    return {
+      requirement: syncRequirementItems({
+        ...existing,
+        ...incoming,
+        location: incoming.location ?? existing.location,
+        requiredDate: incoming.requiredDate ?? existing.requiredDate,
+        requiredDateText: incoming.requiredDateText ?? existing.requiredDateText,
+        deliveryRequired: incoming.deliveryRequired ?? existing.deliveryRequired,
+        items: incoming.items,
+      }),
+      editSummary: null,
+    };
+  }
+
+  return {
+    requirement: syncRequirementItems({
+      ...mergeRequirements(existing, incoming),
+      items: existingItems,
+    }),
+    editSummary: null,
+  };
 }
 
 /**

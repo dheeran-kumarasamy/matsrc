@@ -75,6 +75,12 @@ export type FindSuppliersInput = {
    * NON_LOCAL), never an error and never a change to LOCAL/UNKNOWN behaviour.
    */
   geography?: GeographyIndex;
+  /**
+   * When true, deduplicates per (supplierId, productId) instead of per
+   * supplierId alone — so a supplier selling multiple brands of the same size
+   * (e.g. Vizag 8mm AND JSW 8mm) exposes ALL brands for buyer selection.
+   */
+  preserveBrands?: boolean;
 };
 
 /** Normalizes a name for comparison ("Erode " / "erode" -> "erode"). */
@@ -152,6 +158,7 @@ export function findSuppliers({
   productMatches,
   listings,
   geography,
+  preserveBrands = false,
 }: FindSuppliersInput): SourcingSupplierCandidate[] {
   if (productMatches.length === 0 || listings.length === 0) return [];
 
@@ -217,23 +224,24 @@ export function findSuppliers({
   }
 
   // A supplier may carry several listings in the same canonical group; keep
-  // each supplier's cheapest priced option. Mirrors the supplier-dedup rule in
-  // lib/resolution.ts's rankCandidatesForQuantity.
-  const bestBySupplier = new Map<string, SourcingSupplierCandidate>();
+  // each supplier's cheapest priced option (or cheapest per product/brand when
+  // preserveBrands is enabled so the buyer can choose across all brands).
+  const bestByKey = new Map<string, SourcingSupplierCandidate>();
   for (const candidate of candidates) {
-    const existing = bestBySupplier.get(candidate.supplierId);
+    const key = preserveBrands ? `${candidate.supplierId}::${candidate.productId}` : candidate.supplierId;
+    const existing = bestByKey.get(key);
     if (!existing) {
-      bestBySupplier.set(candidate.supplierId, candidate);
+      bestByKey.set(key, candidate);
       continue;
     }
     const existingPrice = existing.basePrice ?? Number.POSITIVE_INFINITY;
     const candidatePrice = candidate.basePrice ?? Number.POSITIVE_INFINITY;
     if (candidatePrice < existingPrice) {
-      bestBySupplier.set(candidate.supplierId, candidate);
+      bestByKey.set(key, candidate);
     }
   }
 
-  return Array.from(bestBySupplier.values());
+  return Array.from(bestByKey.values());
 }
 
 /**

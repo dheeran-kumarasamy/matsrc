@@ -76,7 +76,9 @@ export function calculateLandedCost(input: LandedCostInput): LandedCostBreakdown
   const assumptions: string[] = [];
 
   const quantity =
-    Number.isFinite(input.quantity) && input.quantity > 0 ? Math.round(input.quantity) : 0;
+    Number.isFinite(input.quantity) && input.quantity > 0
+      ? Math.round((input.quantity + Number.EPSILON) * 1000) / 1000
+      : 0;
   if (quantity === 0) dataGaps.push("quantity");
 
   const unitMaterialPrice =

@@ -370,8 +370,21 @@ export async function getRecommendations(userId: string, sessionId: string) {
 
   return prisma.sourcingRecommendation.findMany({
     where: { sessionId },
-    orderBy: { rank: "asc" },
-    include: { supplier: { select: { companyName: true, region: true, verifiedBadge: true } } },
+    orderBy: [{ rank: "asc" }, { id: "asc" }],
+    include: {
+      supplier: { select: { companyName: true, region: true, verifiedBadge: true } },
+      product: {
+        select: {
+          name: true,
+          brand: true,
+          grade: true,
+          unit: true,
+          brandRef: { select: { name: true } },
+          gradeRef: { select: { name: true } },
+          unitRef: { select: { code: true } },
+        },
+      },
+    },
   });
 }
 

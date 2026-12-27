@@ -1,69 +1,64 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { RotateCcw, Send, Sparkles } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronUp,
+  MapPin,
+  RotateCcw,
+  Send,
+  Sparkles,
+  X,
+} from "lucide-react";
 
 import { ApiError, builderApiGet, builderApiPatch, builderApiPost } from "@/lib/api";
+import { getSupplierDisplayName } from "@/lib/supplier-display";
 
-import ApprovalBar from "./ApprovalBar";
 import PriceHistoryChart from "./PriceHistoryChart";
 import PriceIntelligenceCard from "./PriceIntelligenceCard";
-import ProductMatchCard from "./ProductMatchCard";
-import RecommendationCard from "./RecommendationCard";
-import RequirementCard from "./RequirementCard";
 import RiskPanel from "./RiskPanel";
 import SiteStep from "./SiteStep";
+import SourcingItemOptionsCard from "./SourcingItemOptionsCard";
 import SourcingProgressRail from "./SourcingProgressRail";
-import SupplierComparisonTable from "./SupplierComparisonTable";
-import type {
-  ProductMatchView,
-  RequirementView,
-  SessionResponse,
-  SiteChoice,
-  SiteSelectionReason,
-  SourcingDecisionView,
-  SourcingStage,
-  StoredRecommendationView,
-  TurnResponse,
+import {
+  formatInr,
+  type ItemGroupView,
+  type ProductMatchView,
+  type RequirementView,
+  type SessionResponse,
+  type SiteChoice,
+  type SiteSelectionReason,
+  type SourcingDecisionView,
+  type SourcingStage,
+  type StoredRecommendationView,
+  type TurnResponse,
 } from "./types";
 
-// The AI Sourcing Assistant surface.
-//
-// POSITIONING (§28): this is deliberately NOT a chat window. The customer types
-// what they need once, and the interface then shows the sourcing WORK —
-// requirement understood, products found, suppliers found, costs compared,
-// recommendation, approval. The transcript is secondary to the structured cards.
-//
-// Customer-facing copy never says "AI employee".
-
 const EXAMPLES = [
-  "500 bags PPC cement to Erode",
+  "i want 8mm steel 2 tonnes in coimbatore",
+  "8mm 100kg and 10mm 500kg",
   "20 tonnes 12mm TMT steel to Salem",
-  "10,000 AAC blocks near Coimbatore",
 ];
 
+type ChatMessage = {
+  role: "user" | "assistant";
+  content: string;
+  at: string;
+};
+
 type Props = {
-  /** Existing session to resume, when the customer returns to one. */
   initialSession?: SessionResponse | null;
-  /**
-   * Optional context carried forward from a confirmed order/PO's "Create New
-   * Enquiry" action (see PurchaseOrderApprovalCard.tsx). Deliberately narrow:
-   * only the product/material name and the site are ever prefilled —
-   * quantity is NEVER carried forward, so the builder must explicitly
-   * type/select the new required quantity in the composer below. Ignored
-   * once an initialSession is being resumed (that session already has its
-   * own state).
-   */
   prefill?: { material?: string | null; siteId?: string | null } | null;
 };
 
 export default function SourcingAssistant({ initialSession = null, prefill = null }: Props) {
   const [sessionId, setSessionId] = useState<string | null>(initialSession?.id ?? null);
-  // The material/product name (never quantity) may be pre-populated into the
-  // composer as a starting point when arriving from "Create New Enquiry" —
-  // the builder still explicitly reviews/edits it and must add their own
-  // quantity before sending.
-  const [input, setInput] = useState(!initialSession && prefill?.material ? prefill.material : "");
+  // Top composer is strictly for starting a NEW overall requirement search.
+  const [topSearchInput, setTopSearchInput] = useState(
+    !initialSession && prefill?.material ? prefill.material : ""
+  );
+  // Bottom reply composer keeps the user inside the active chat flow.
+  const [replyInput, setReplyInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,35 +73,36 @@ export default function SourcingAssistant({ initialSession = null, prefill = nul
   const [requirement, setRequirement] = useState<RequirementView | null>(
     initialSession?.requirement ?? null
   );
-  const [assistantMessage, setAssistantMessage] = useState<string | null>(
-    initialSession?.conversation.filter((turn) => turn.role === "assistant").slice(-1)[0]?.content ??
-      null
+  const [conversation, setConversation] = useState<ChatMessage[]>(
+    initialSession?.conversation ?? []
   );
-  const [matches, setMatches] = useState<ProductMatchView[]>(initialSession?.candidateProducts ?? []);
-  const [alternatives, setAlternatives] = useState<ProductMatchView[]>([]);
-  const [supplierCount, setSupplierCount] = useState(initialSession?.candidateSuppliers.length ?? 0);
+  const [matches, setMatches] = useState<ProductMatchView[]>(
+    initialSession?.candidateProducts ?? []
+  );
+  const [supplierCount, setSupplierCount] = useState(
+    initialSession?.candidateSuppliers.length ?? 0
+  );
   const [recommendations, setRecommendations] = useState<StoredRecommendationView[]>(
     initialSession?.recommendations ?? []
   );
-  const [headline, setHeadline] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(
-    initialSession?.recommendations[0]?.id ?? null
+  const [itemGroups, setItemGroups] = useState<ItemGroupView[]>(
+    initialSession?.itemGroups ?? []
   );
+  const [selectedByItem, setSelectedByItem] = useState<Record<string, string>>(() => {
+    const initial: Record<string, string> = {};
+    for (const group of initialSession?.itemGroups ?? []) {
+      const firstPriced = group.recommendations.find((r) => r.estimatedLandedCost !== null);
+      if (firstPriced) initial[group.itemKey] = firstPriced.id;
+    }
+    return initial;
+  });
   const [confirmedMessage, setConfirmedMessage] = useState<string | null>(
     initialSession?.confirmedAt ? "This sourcing request has already been confirmed." : null
   );
-  const [showAllOptions, setShowAllOptions] = useState(false);
-  // Phase 8 — sourcing intelligence decision
+  const [showMarketDetails, setShowMarketDetails] = useState(false);
   const [decision, setDecision] = useState<SourcingDecisionView | null>(null);
 
-  // Site the order is for — now LOCATION-AWARE ("Make AI Site Selection
-  // Location-Aware"). siteId is the authoritative id persisted on the
-  // session/order; every other site.* field is display-only and always
-  // re-derived server-side (never trusted from client state alone at
-  // confirm time). matchingSites/allSites/requestedLocation/
-  // siteSelectionReason all come from the SAME server response
-  // (GET /sourcing/sessions/[id]) — this component never decides matching
-  // independently (§24).
+  // Location-aware site state (server is authoritative).
   const [sitesLoading, setSitesLoading] = useState(true);
   const [siteId, setSiteId] = useState<string | null>(initialSession?.siteId ?? null);
   const [siteName, setSiteName] = useState<string | null>(initialSession?.siteName ?? null);
@@ -126,11 +122,15 @@ export default function SourcingAssistant({ initialSession = null, prefill = nul
   const [savingSiteId, setSavingSiteId] = useState<string | null>(null);
   const [showSiteOverride, setShowSiteOverride] = useState(false);
 
-  // Loads location-aware site data for a session that already exists, via
-  // the single authoritative server route. Used both right after a turn
-  // (fresh requirement -> fresh location) and after an explicit site pick.
-  const refreshSiteMatch = useCallback(async (id: string) => {
-    const session = await builderApiGet<SessionResponse>(`/sourcing/sessions/${id}`);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (conversation.length > 0) {
+      chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [conversation.length, itemGroups.length, confirmedMessage]);
+
+  const applySessionSnapshot = useCallback((session: SessionResponse) => {
     setSiteId(session.siteId);
     setSiteName(session.siteName);
     setSiteLocation(session.siteLocation);
@@ -138,22 +138,71 @@ export default function SourcingAssistant({ initialSession = null, prefill = nul
     setRequestedLocation(session.requestedLocation);
     setMatchingSites(session.matchingSites);
     setAllSites(session.allSites);
+    setRequirement(session.requirement);
+    setConversation(session.conversation);
+    setRecommendations(session.recommendations);
+
+    const groups: ItemGroupView[] =
+      session.itemGroups && session.itemGroups.length > 0
+        ? session.itemGroups
+        : session.recommendations.length > 0
+          ? [
+              {
+                itemKey: "item-0",
+                label:
+                  [session.requirement.specification, session.requirement.material]
+                    .filter(Boolean)
+                    .join(" ") || "Requested item",
+                material: session.requirement.material,
+                specification: session.requirement.specification,
+                brand: session.requirement.brand,
+                requestedQuantity: session.requirement.quantity,
+                requestedUnit: session.requirement.unit,
+                effectiveQuantity: session.recommendations[0]?.quantity ?? session.requirement.quantity,
+                effectiveUnit: session.recommendations[0]?.unit ?? session.requirement.unit,
+                convertedNote: null,
+                recommendations: session.recommendations,
+              },
+            ]
+          : [];
+    setItemGroups(groups);
+
+    // Preserve valid prior selections per item; default newly appearing priced groups to rank #1.
+    setSelectedByItem((prev) => {
+      const next: Record<string, string> = {};
+      for (const group of groups) {
+        const prevId = prev[group.itemKey];
+        if (prevId && group.recommendations.some((r) => r.id === prevId && r.estimatedLandedCost !== null)) {
+          next[group.itemKey] = prevId;
+        } else {
+          const firstPriced = group.recommendations.find((r) => r.estimatedLandedCost !== null);
+          if (firstPriced) next[group.itemKey] = firstPriced.id;
+        }
+      }
+      return next;
+    });
+
     return session;
   }, []);
 
-  // Before any session exists, still show the customer's active sites (with
-  // no location context yet) so SiteStep isn't stuck on "loading" forever if
-  // the customer looks at the page before typing anything. Reuses the same
-  // GET /sites endpoint the checkout SiteSelector uses — no parallel site API.
+  const refreshSession = useCallback(
+    async (id: string) => {
+      const session = await builderApiGet<SessionResponse>(`/sourcing/sessions/${id}`);
+      return applySessionSnapshot(session);
+    },
+    [applySessionSnapshot]
+  );
+
+  // Load active sites before any session exists so inline site buttons work right away.
   useEffect(() => {
     if (sessionId) {
       setSitesLoading(false);
       return;
     }
     let active = true;
-    builderApiGet<Array<{ id: string; name: string; city: string | null; state: string | null; status: string }>>(
-      "/sites"
-    )
+    builderApiGet<
+      Array<{ id: string; name: string; city: string | null; state: string | null; status: string }>
+    >("/sites")
       .then((data) => {
         if (!active) return;
         setAllSites(
@@ -177,76 +226,155 @@ export default function SourcingAssistant({ initialSession = null, prefill = nul
     };
   }, [sessionId]);
 
-  /** Reloads the persisted session so the UI has the stored recommendation ids. */
-  const refreshSession = useCallback(
-    async (id: string) => {
-      const session = await refreshSiteMatch(id);
-      setRecommendations(session.recommendations);
-      setSelectedId((current) => current ?? session.recommendations[0]?.id ?? null);
-    },
-    [refreshSiteMatch]
-  );
-
-  async function ensureSession(): Promise<string> {
-    if (sessionId) return sessionId;
-    // Carry the prefilled site forward (§1: "carry forward useful context...
-    // site") as a starting point only — POST /sourcing/sessions independently
-    // re-verifies this Site actually belongs to the caller before persisting
-    // it (see createSession in session-store.ts), and the existing
-    // site-selection UI (SiteStep) still runs on top of it, so none of the
-    // existing site-selection rules are bypassed.
+  const createNewSession = useCallback(async (): Promise<string> => {
     const created = await builderApiPost<{ id: string }>("/sourcing/sessions", {
       siteId: prefill?.siteId ?? undefined,
     });
     setSessionId(created.id);
     return created.id;
+  }, [prefill?.siteId]);
+
+  const resetClientState = useCallback(() => {
+    setSessionId(null);
+    setReplyInput("");
+    setBusy(false);
+    setSubmitting(false);
+    setError(null);
+    setStage(null);
+    setRequirement(null);
+    setConversation([]);
+    setMatches([]);
+    setSupplierCount(0);
+    setRecommendations([]);
+    setItemGroups([]);
+    setSelectedByItem({});
+    setConfirmedMessage(null);
+    setShowMarketDetails(false);
+    setDecision(null);
+    setSiteId(null);
+    setSiteName(null);
+    setSiteLocation(null);
+    setSiteSelectionReason("NO_SITE");
+    setRequestedLocation(null);
+    setMatchingSites([]);
+    setShowSiteOverride(false);
+  }, []);
+
+  const sendMessageOnSession = useCallback(
+    async (targetSessionId: string, message: string) => {
+      const trimmed = message.trim();
+      if (!trimmed) return;
+
+      setBusy(true);
+      setError(null);
+
+      // Optimistically append the user's bubble so the chat feels immediate.
+      setConversation((prev) => [
+        ...prev,
+        { role: "user", content: trimmed, at: new Date().toISOString() },
+      ]);
+
+      try {
+        const result = await builderApiPost<TurnResponse>(
+          `/sourcing/sessions/${targetSessionId}/message`,
+          { message: trimmed }
+        );
+
+        setStage(result.stage);
+        setRequirement(result.requirement);
+        setMatches(result.productMatches);
+        setSupplierCount(result.suppliers.length);
+        setDecision(result.decision ?? null);
+        setReplyInput("");
+
+        // Re-read the authoritative persisted session (DB recommendation IDs,
+        // grouped item options, conversation transcript, and location-matched sites).
+        await refreshSession(targetSessionId);
+      } catch (caught) {
+        if (caught instanceof ApiError && caught.status === 429) {
+          setError("You're sending requests too quickly. Please wait a moment and try again.");
+        } else if (caught instanceof ApiError && caught.status === 409) {
+          resetClientState();
+          setError(caught.message);
+        } else {
+          setError("I couldn't complete that sourcing request. Please try again.");
+        }
+      } finally {
+        setBusy(false);
+      }
+    },
+    [refreshSession, resetClientState]
+  );
+
+  // Top search bar ALWAYS starts a brand-new overall requirement search.
+  async function startNewSearchAndSend(query: string) {
+    const trimmed = query.trim();
+    if (!trimmed || busy) return;
+    resetClientState();
+    setTopSearchInput("");
+    setBusy(true);
+    setError(null);
+    try {
+      const freshId = await createNewSession();
+      await sendMessageOnSession(freshId, trimmed);
+    } catch {
+      setError("I couldn't start a new sourcing request. Please try again.");
+      setBusy(false);
+    }
   }
 
-  /**
-   * Persists the customer's explicit choice (a location-matched site, the
-   * sole no-location option, or an explicit override) as the session's
-   * authoritative siteId. The server re-validates ownership and ACTIVE
-   * status (setSessionSite) — the client never writes siteId anywhere else,
-   * so the AI cannot bypass this check with a free-form site name.
-   */
+  // Bottom reply box ALWAYS continues the current interactive chat session.
+  async function sendFollowUp(message: string) {
+    const trimmed = message.trim();
+    if (!trimmed || busy) return;
+    if (!sessionId) {
+      await startNewSearchAndSend(trimmed);
+      return;
+    }
+    await sendMessageOnSession(sessionId, trimmed);
+  }
+
   const selectSite = useCallback(
-    async (chosenSiteId: string) => {
+    async (chosenSiteId: string, options?: { autoContinue?: boolean }) => {
       setSavingSiteId(chosenSiteId);
       try {
-        const id = await ensureSession();
+        const id = sessionId ?? (await createNewSession());
         const updated = await builderApiPatch<{
           siteId: string | null;
           siteName: string | null;
           siteSelectionReason: SiteSelectionReason;
         }>(`/sourcing/sessions/${id}`, { siteId: chosenSiteId });
+        const chosenSite = allSites.find((s) => s.id === updated.siteId) ?? null;
         setSiteId(updated.siteId);
         setSiteName(updated.siteName);
-        setSiteLocation(allSites.find((s) => s.id === updated.siteId)?.location ?? null);
+        setSiteLocation(chosenSite?.location ?? null);
         setSiteSelectionReason(updated.siteSelectionReason);
         if (updated.siteSelectionReason !== "USER_OVERRIDE") setShowSiteOverride(false);
+
+        // Zero-friction handoff: if the user typed "8mm 100kg and 10mm 500kg"
+        // (no city yet) and then clicked a site button, immediately continue
+        // the chat with that site's city so all-brand options load right away.
+        if (
+          options?.autoContinue &&
+          stage === "COLLECTING" &&
+          !requestedLocation &&
+          chosenSite?.location
+        ) {
+          const city = chosenSite.location.split(",")[0]?.trim();
+          if (city) {
+            await sendMessageOnSession(id, `Deliver to ${city}`);
+          }
+        }
       } catch {
-        // Leave the previous selection in place; the ApprovalBar continues
-        // to require a valid siteId before Proceed is enabled.
+        // Leave prior selection intact; Proceed remains disabled without a valid site.
       } finally {
         setSavingSiteId(null);
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sessionId, allSites]
+    [allSites, createNewSession, requestedLocation, sendMessageOnSession, sessionId, stage]
   );
 
-  /**
-   * §7: exactly one MATCHING site — may be auto-selected, but it must still
-   * be persisted (not just assumed) and remains visible before confirmation
-   * via SiteStep's "Site detected for this order" line.
-   *
-   * CRITICAL RULE CHANGE from the previous (location-unaware) behaviour: the
-   * trigger is now `matchingSites.length === 1` (a requested location was
-   * resolved AND exactly one active site matches it) — NEVER
-   * `allSites.length === 1`. A single active site whose location does not
-   * match the requirement, or when no location could be determined at all,
-   * must NOT be auto-selected (§2/§4/§13).
-   */
+  // Auto-select ONLY when a requested location is resolved AND exactly one active site matches.
   useEffect(() => {
     if (
       sessionId &&
@@ -261,124 +389,67 @@ export default function SourcingAssistant({ initialSession = null, prefill = nul
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, sitesLoading, requestedLocation, matchingSites, siteId, savingSiteId]);
 
-  /**
-   * Clears every piece of client state back to its pre-search default and
-   * drops the current session id, so the NEXT `send()` creates a brand new
-   * `SourcingSession` instead of reusing (and re-merging requirement fields
-   * into) the old one. This is the customer's only way to definitively start
-   * over — without it, a confirmed/completed session's stale requirement,
-   * recommendations and "already confirmed" banner would persist forever and
-   * silently bleed into whatever the customer types next.
-   */
-  function startNewSearch() {
-    setSessionId(null);
-    setInput("");
-    setBusy(false);
-    setSubmitting(false);
-    setError(null);
-    setStage(null);
-    setRequirement(null);
-    setAssistantMessage(null);
-    setMatches([]);
-    setAlternatives([]);
-    setSupplierCount(0);
-    setRecommendations([]);
-    setHeadline(null);
-    setSelectedId(null);
-    setConfirmedMessage(null);
-    setShowAllOptions(false);
-    setDecision(null);
-    // A new session starts with no site tagged yet — the location-match
-    // auto-select effect (or SiteStep) re-runs against it once the next
-    // message resolves a fresh requirement/location.
-    setSiteId(null);
-    setSiteName(null);
-    setSiteLocation(null);
-    setSiteSelectionReason("NO_SITE");
-    setRequestedLocation(null);
-    setMatchingSites([]);
-    setShowSiteOverride(false);
-  }
+  const handleSelectOption = useCallback((itemKey: string, recommendationId: string) => {
+    setSelectedByItem((prev) => ({ ...prev, [itemKey]: recommendationId }));
+  }, []);
 
-  async function send(message: string) {
-    const trimmed = message.trim();
-    if (!trimmed || busy) return;
+  const selectedRecommendations = useMemo(() => {
+    return itemGroups
+      .map((group) => {
+        const recId = selectedByItem[group.itemKey];
+        if (!recId) return null;
+        const rec = group.recommendations.find((r) => r.id === recId) ?? null;
+        return rec ? { group, rec } : null;
+      })
+      .filter(
+        (entry): entry is { group: ItemGroupView; rec: StoredRecommendationView } => entry !== null
+      );
+  }, [itemGroups, selectedByItem]);
 
-    setBusy(true);
-    setError(null);
+  const combinedTotal = useMemo(
+    () =>
+      selectedRecommendations.reduce((sum, entry) => sum + (entry.rec.estimatedLandedCost ?? 0), 0),
+    [selectedRecommendations]
+  );
 
-    try {
-      const id = await ensureSession();
-      const result = await builderApiPost<TurnResponse>(`/sourcing/sessions/${id}/message`, {
-        message: trimmed,
-      });
+  const anySelectedHasFreightGap = useMemo(
+    () => selectedRecommendations.some((entry) => entry.rec.dataGaps.includes("freight")),
+    [selectedRecommendations]
+  );
 
-      setStage(result.stage);
-      setRequirement(result.requirement);
-      setAssistantMessage(result.message);
-      setMatches(result.productMatches);
-      setAlternatives(result.productAlternatives);
-      setSupplierCount(result.suppliers.length);
-      setHeadline(result.headline);
-      setDecision(result.decision ?? null);
-      setInput("");
-      setShowAllOptions(false);
-
-      // Recommendations carry DB ids (needed for approval), so re-read them.
-      // Either way, the requirement's location may have changed THIS turn
-      // (e.g. the customer just said "for my Chennai project"), so the
-      // location match must always be re-resolved — never left stale from
-      // a previous turn's location (or lack thereof).
-      if (result.options.length > 0) {
-        setSelectedId(null);
-        await refreshSession(id);
-      } else {
-        setRecommendations([]);
-        setSelectedId(null);
-        await refreshSiteMatch(id);
-      }
-    } catch (caught) {
-      // §24: show a normal application-level error, never provider internals.
-      if (caught instanceof ApiError && caught.status === 429) {
-        setError("You're sending requests too quickly. Please wait a moment and try again.");
-      } else if (caught instanceof ApiError && caught.status === 409) {
-        // The session this message targeted was already CONFIRMED (server-side
-        // backstop — see the /message route). The customer's fix is the same
-        // "New search" action, so reset first, then surface the server's own
-        // explanation (startNewSearch() clears `error`, so it must run first).
-        startNewSearch();
-        setError(caught.message);
-      } else {
-        setError("I couldn't complete that sourcing request. Please try again.");
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
+  const canProceed =
+    Boolean(sessionId) &&
+    Boolean(siteId) &&
+    !submitting &&
+    selectedRecommendations.length > 0 &&
+    selectedRecommendations.every((entry) => entry.rec.estimatedLandedCost !== null);
 
   async function proceed() {
-    // A site must be selected (auto or explicit) before this order can be
-    // confirmed — mirrors the same requirement enforced server-side in
-    // /sourcing/sessions/[id]/confirm (§8: never trust the client alone).
-    if (!sessionId || !selectedId || !siteId || submitting) return;
+    if (!canProceed || !sessionId || !siteId) return;
 
     setSubmitting(true);
     setError(null);
 
+    const recommendationIds = selectedRecommendations.map((entry) => entry.rec.id);
+
     try {
       const result = await builderApiPost<{ message: string; supplierName?: string }>(
         `/sourcing/sessions/${sessionId}/confirm`,
-        { recommendationId: selectedId, siteId }
+        {
+          recommendationId: recommendationIds[0],
+          recommendationIds,
+          siteId,
+        }
       );
-      const baseMessage = result.supplierName
-        ? `Enquiry submitted to ${result.supplierName}. You can track it under My Orders.`
-        : result.message;
-      // §2/§9: creating a new enquiry from a PO/order's "Create New Enquiry"
-      // action must NEVER be mistaken for cancelling the original order — the
-      // original order is never touched by this confirm call (it only ever
-      // creates a brand-new Order/enquiry through the existing checkout
-      // pipeline, see createOrdersFromCart). Make that explicit right here,
-      // using the same success-notification surface already shown above.
+      const baseMessage =
+        selectedRecommendations.length > 1
+          ? `Enquiry submitted for ${selectedRecommendations.length} items${
+              result.supplierName ? ` (${result.supplierName})` : ""
+            }. You can track it under My Orders.`
+          : result.supplierName
+            ? `Enquiry submitted to ${result.supplierName}. You can track it under My Orders.`
+            : result.message;
+
       setConfirmedMessage(
         prefill?.material || prefill?.siteId
           ? `${baseMessage} Your existing order is still active. If you no longer need it, you can cancel it from the order page, provided cancellation is available.`
@@ -395,37 +466,129 @@ export default function SourcingAssistant({ initialSession = null, prefill = nul
     }
   }
 
-  const selected = recommendations.find((row) => row.id === selectedId) ?? null;
-  const otherPriced = recommendations.filter(
-    (row) => row.id !== selected?.id && row.unitLandedCost !== null
-  );
-  const alternativeRange =
-    otherPriced.length > 0
-      ? {
-          min: Math.min(...otherPriced.map((row) => row.unitLandedCost as number)),
-          max: Math.max(...otherPriced.map((row) => row.unitLandedCost as number)),
-        }
-      : null;
-
   const requirementComplete = Boolean(
     requirement?.material && requirement?.quantity && requirement?.unit && requirement?.location
   );
+  const siteLabel =
+    siteId && siteName ? `${siteName}${siteLocation ? ` – ${siteLocation}` : ""}` : null;
 
-  const siteLabel = siteId && siteName ? `${siteName}${siteLocation ? ` – ${siteLocation}` : ""}` : null;
+  const quickReplies = useMemo(() => {
+    if (confirmedMessage) return [];
+    if (stage === "COLLECTING" && !requestedLocation) {
+      const cities = Array.from(
+        new Set(
+          allSites
+            .map((s) => s.location?.split(",")[0]?.trim())
+            .filter((c): c is string => Boolean(c))
+        )
+      ).slice(0, 4);
+      return cities.map((city) => ({ label: city, message: `Deliver to ${city}` }));
+    }
+    if (itemGroups.length > 0) {
+      const chips: Array<{ label: string; message: string }> = [
+        { label: "+ Add 12mm 500kg", message: "add 12mm 500kg" },
+        { label: "All brands", message: "show all brands" },
+      ];
+      return chips;
+    }
+    return [];
+  }, [allSites, confirmedMessage, itemGroups.length, requestedLocation, stage]);
+
+  const replyPlaceholder = useMemo(() => {
+    if (stage === "COLLECTING" && !requestedLocation) {
+      return "Reply with delivery city or select a site above (e.g. Coimbatore)…";
+    }
+    if (stage === "COLLECTING" && !requirement?.quantity) {
+      return "Reply with quantity and unit (e.g. 2 tonnes or 500kg)…";
+    }
+    if (itemGroups.length > 0) {
+      return "Reply to add items (e.g. add 12mm 500kg), change qty, remove an item, or filter brand…";
+    }
+    return "Type your reply to continue…";
+  }, [itemGroups.length, requestedLocation, requirement?.quantity, stage]);
 
   return (
-    <div className="space-y-4">
-      <Composer input={input} setInput={setInput} busy={busy} started={Boolean(stage)} onSend={send} />
+    <div className="space-y-4 pb-24">
+      {/* Top search bar — strictly for starting a NEW overall requirement search */}
+      <section className="panel p-4">
+        {!stage && (
+          <>
+            <div className="mb-1 flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-[color:var(--posh-fg)]" aria-hidden="true" />
+              <h1 className="text-base font-semibold text-slate-900">
+                What materials are you looking for?
+              </h1>
+            </div>
+            <p className="mb-3 text-sm text-slate-500">
+              Ask for one or multiple products at once — we&apos;ll guide site selection, show all
+              brands, and prepare your enquiry in one conversation.
+            </p>
+          </>
+        )}
+
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void startNewSearchAndSend(topSearchInput);
+          }}
+          className="flex gap-2"
+        >
+          <input
+            value={topSearchInput}
+            onChange={(event) => setTopSearchInput(event.target.value)}
+            placeholder={
+              stage
+                ? "Start a new search (e.g. 8mm 100kg and 10mm 500kg in Coimbatore)…"
+                : "Try: i want 8mm steel 2 tonnes in coimbatore"
+            }
+            maxLength={1000}
+            disabled={busy}
+            className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm transition-colors focus:border-[color:var(--posh-primary)] focus:bg-[color:var(--posh-bg-card)] focus:outline-none focus:ring-2 focus:ring-[color:var(--posh-primary)] disabled:opacity-60"
+            aria-label={stage ? "Start a new overall requirement search" : "Describe the materials you need"}
+          />
+          <button
+            type="submit"
+            disabled={busy || !topSearchInput.trim()}
+            className="posh-btn-solid flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Send className="h-4 w-4" aria-hidden="true" />
+            {busy && !stage ? "Working…" : stage ? "New search" : "Search"}
+          </button>
+        </form>
+
+        {!stage && (
+          <div className="mt-3">
+            <p className="mb-1.5 text-xs text-slate-400">Try an example:</p>
+            <div className="flex flex-wrap gap-2">
+              {EXAMPLES.map((example) => (
+                <button
+                  key={example}
+                  type="button"
+                  onClick={() => void startNewSearchAndSend(example)}
+                  disabled={busy}
+                  className="rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-600 transition-colors hover:border-[color:var(--posh-primary)] hover:text-[color:var(--posh-fg)] disabled:opacity-50"
+                >
+                  {example}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
 
       {error && (
-        <p className="panel border-[color:var(--posh-border)] bg-[rgba(var(--posh-wash-rgb),0.04)] p-3 text-sm text-[color:var(--posh-fg)]" role="alert">
+        <p
+          className="panel border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"
+          role="alert"
+        >
           {error}
         </p>
       )}
 
       {stage && (
         <>
-          <div className="panel flex flex-wrap items-center justify-between gap-3 p-4">
+          {/* Progress header + reset */}
+          <div className="panel flex flex-wrap items-center justify-between gap-3 p-3.5">
             <SourcingProgressRail
               stage={stage}
               requirementComplete={requirementComplete}
@@ -433,31 +596,92 @@ export default function SourcingAssistant({ initialSession = null, prefill = nul
               supplierCount={supplierCount}
               optionCount={recommendations.length}
             />
-            {/* Always available once a session has started — the only reliable
-                way to leave stale requirement/recommendation state behind and
-                begin sourcing a genuinely new request (see startNewSearch). */}
             <button
               type="button"
-              onClick={startNewSearch}
+              onClick={resetClientState}
               className="flex shrink-0 items-center gap-1.5 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:border-[color:var(--posh-olive)] hover:text-[color:var(--posh-olive)]"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              New search
+              Clear chat
             </button>
           </div>
 
-          {assistantMessage && (
-            <div className="panel p-4">
-              <p className="whitespace-pre-line text-sm text-slate-700">{assistantMessage}</p>
+          {/* Active parsed items strip — shows multi-item state at a glance */}
+          {requirement && (requirement.items?.length || requirement.location) ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {(requirement.items ?? []).map((item) => {
+                const label =
+                  [item.specification, item.material].filter(Boolean).join(" ") || "Item";
+                const qty =
+                  item.quantity !== null && item.unit
+                    ? `${item.quantity.toLocaleString("en-IN", { maximumFractionDigits: 3 })} ${item.unit}`
+                    : "qty needed";
+                return (
+                  <span
+                    key={item.id}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 shadow-sm"
+                  >
+                    <span>
+                      {label} · <strong className="text-slate-900">{qty}</strong>
+                      {item.brand ? ` (${item.brand})` : ""}
+                    </span>
+                    {!confirmedMessage && (requirement.items?.length ?? 0) > 1 && item.specification ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void sendFollowUp(`remove ${item.specification}`)}
+                        className="rounded-full p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        aria-label={`Remove ${label}`}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    ) : null}
+                  </span>
+                );
+              })}
+              {requirement.location ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">
+                  <MapPin className="h-3 w-3" aria-hidden="true" />
+                  {requirement.location}
+                </span>
+              ) : null}
             </div>
-          )}
+          ) : null}
+
+          {/* Interactive conversation thread */}
+          <div className="panel space-y-3 p-4">
+            {conversation.map((turn, idx) => (
+              <div
+                key={`${turn.at}-${idx}`}
+                className={`flex ${turn.role === "user" ? "justify-end" : "justify-start"}`}
+              >
+                <div
+                  className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm whitespace-pre-line ${
+                    turn.role === "user"
+                      ? "bg-[color:var(--posh-primary)] text-[color:var(--posh-primary-fg)]"
+                      : "border border-slate-200 bg-slate-50 text-slate-800"
+                  }`}
+                >
+                  {turn.content}
+                </div>
+              </div>
+            ))}
+            {busy && (
+              <div className="flex justify-start">
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-500">
+                  Searching products and comparing all brands…
+                </div>
+              </div>
+            )}
+            <div ref={chatEndRef} />
+          </div>
 
           {confirmedMessage && (
-            <div className="panel border-[color:var(--posh-border)] bg-[rgba(var(--posh-wash-rgb),0.04)] p-4 space-y-3">
-              <p className="text-sm text-[color:var(--posh-fg)]">{confirmedMessage}</p>
+            <div className="panel space-y-3 border-emerald-200 bg-emerald-50 p-4">
+              <p className="text-sm font-medium text-emerald-900">{confirmedMessage}</p>
               <button
                 type="button"
-                onClick={startNewSearch}
+                onClick={resetClientState}
                 className="posh-btn-solid flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-medium"
               >
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
@@ -466,13 +690,7 @@ export default function SourcingAssistant({ initialSession = null, prefill = nul
             </div>
           )}
 
-          {requirement && <RequirementCard requirement={requirement} />}
-
-          {/* "Which site is this order for?" (§2-4 of the site-selection
-              requirement) — shown as soon as a session exists so the answer
-              is already known well before the customer reaches
-              confirmation. Not shown once confirmed: the site is now fixed
-              on the resulting order. */}
+          {/* Step 1 — Inline site selection */}
           {!confirmedMessage && (
             <SiteStep
               loading={sitesLoading}
@@ -484,151 +702,190 @@ export default function SourcingAssistant({ initialSession = null, prefill = nul
               savingSiteId={savingSiteId}
               showOverride={showSiteOverride}
               onToggleOverride={() => setShowSiteOverride((v) => !v)}
-              onSelect={selectSite}
+              onSelect={(id) => void selectSite(id, { autoContinue: true })}
             />
           )}
 
-          <ProductMatchCard matches={matches} alternatives={alternatives} />
+          {/* Step 2 — All-brand selectable options per requested item */}
+          {!confirmedMessage &&
+            itemGroups.map((group, idx) => (
+              <SourcingItemOptionsCard
+                key={group.itemKey}
+                group={group}
+                itemIndex={idx}
+                totalItems={itemGroups.length}
+                selectedId={selectedByItem[group.itemKey] ?? null}
+                onSelect={handleSelectOption}
+                disabled={submitting || busy}
+              />
+            ))}
 
-          {selected && !confirmedMessage && (
-            <RecommendationCard
-              headline={headline}
-              recommendation={selected}
-              alternativeCount={otherPriced.length}
-              alternativeRange={alternativeRange}
-              unit={selected.unit}
-            />
+          {/* Step 3 — Combined Order Review & Explicit Approval */}
+          {!confirmedMessage && selectedRecommendations.length > 0 && (
+            <section className="panel space-y-3 border-[color:var(--posh-primary)] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Order Summary ({selectedRecommendations.length} of {itemGroups.length} item
+                  {itemGroups.length === 1 ? "" : "s"} selected)
+                </h3>
+                <div className="text-right">
+                  <div className="text-base font-bold text-slate-900">
+                    {formatInr(combinedTotal)}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Est. total incl. GST{anySelectedHasFreightGap ? " · excl. freight" : ""}
+                  </div>
+                </div>
+              </div>
+
+              <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-slate-50/70">
+                {selectedRecommendations.map(({ group, rec }) => (
+                  <div
+                    key={rec.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-semibold text-slate-900">
+                        {rec.productName || group.label}
+                      </span>
+                      <span className="ml-1.5 text-slate-500">
+                        · {group.requestedQuantity} {group.requestedUnit}
+                        {group.convertedNote ? ` (${group.convertedNote.split(" = ")[1]})` : ""}
+                        {" · "}
+                        {getSupplierDisplayName(rec.supplierName, rec.supplierId, rec.rank - 1)}
+                      </span>
+                    </div>
+                    <span className="font-semibold text-slate-800">
+                      {formatInr(rec.estimatedLandedCost)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <p className="text-xs text-slate-500">
+                {siteLabel ? (
+                  <>
+                    Delivery site: <span className="font-semibold text-slate-700">{siteLabel}</span>
+                  </>
+                ) : (
+                  "Select a delivery site above before proceeding."
+                )}
+              </p>
+
+              {siteLabel && siteSelectionReason === "USER_OVERRIDE" && requestedLocation ? (
+                <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800">
+                  ⚠ The requirement mentions{" "}
+                  <span className="font-semibold">{requestedLocation}</span>, but you selected{" "}
+                  <span className="font-semibold">{siteLabel}</span>. Continue with this site?
+                </p>
+              ) : null}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void proceed()}
+                  disabled={!canProceed}
+                  className="posh-btn-solid rounded-xl px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {submitting
+                    ? "Submitting…"
+                    : selectedRecommendations.length > 1
+                      ? `Proceed with ${selectedRecommendations.length} items`
+                      : "Proceed"}
+                </button>
+                <span className="text-xs text-slate-500">
+                  Proceeding submits an enquiry only — no order or payment is made yet.
+                </span>
+              </div>
+            </section>
           )}
 
-          {/* Phase 8 — Price intelligence */}
+          {/* Collapsible Market & Price Intelligence */}
           {decision && decision.priceIntelligence && (
-            <PriceIntelligenceCard
-              priceIntelligence={decision.priceIntelligence}
-              trend={decision.trend}
-              confidence={decision.confidence}
-              timing={decision.timing}
-            />
+            <section className="panel overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowMarketDetails((v) => !v)}
+                className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <span>Market &amp; Price Intelligence</span>
+                {showMarketDetails ? (
+                  <ChevronUp className="h-4 w-4 text-slate-400" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 text-slate-400" />
+                )}
+              </button>
+              {showMarketDetails && (
+                <div className="space-y-4 border-t border-slate-100 p-4">
+                  <PriceIntelligenceCard
+                    priceIntelligence={decision.priceIntelligence}
+                    trend={decision.trend}
+                    confidence={decision.confidence}
+                    timing={decision.timing}
+                  />
+                  <PriceHistoryChart
+                    points={decision.priceIntelligence.historyPoints ?? []}
+                    forecastPoints={decision.forecast?.hasEnoughData ? decision.forecast.points : []}
+                    averagePrice={decision.priceIntelligence.averagePrice}
+                    method={decision.forecast?.method ?? "Statistical trend projection"}
+                  />
+                  {decision.risks.length > 0 && (
+                    <RiskPanel risks={decision.risks} dataGaps={decision.dataGaps} />
+                  )}
+                </div>
+              )}
+            </section>
           )}
 
-          {/* Phase 8 — Price history chart */}
-          {decision && decision.priceIntelligence && (
-            <PriceHistoryChart
-              points={decision.priceIntelligence.historyPoints ?? []}
-              forecastPoints={decision.forecast?.hasEnoughData ? decision.forecast.points : []}
-              averagePrice={decision.priceIntelligence.averagePrice}
-              method={decision.forecast?.method ?? "Statistical trend projection"}
-            />
+          {/* Sticky bottom chat reply bar — never scroll back to top! */}
+          {!confirmedMessage && (
+            <div className="sticky bottom-3 z-30">
+              <div className="panel space-y-2 border-slate-300 bg-white/95 p-3 shadow-lg backdrop-blur">
+                {quickReplies.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {quickReplies.map((chip) => (
+                      <button
+                        key={chip.label}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void sendFollowUp(chip.message)}
+                        className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-[color:var(--posh-primary)] hover:text-[color:var(--posh-fg)] disabled:opacity-50"
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void sendFollowUp(replyInput);
+                  }}
+                  className="flex gap-2"
+                >
+                  <input
+                    value={replyInput}
+                    onChange={(event) => setReplyInput(event.target.value)}
+                    placeholder={replyPlaceholder}
+                    maxLength={1000}
+                    disabled={busy}
+                    className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm focus:border-[color:var(--posh-primary)] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[color:var(--posh-primary)] disabled:opacity-60"
+                    aria-label="Reply in the sourcing chat"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busy || !replyInput.trim()}
+                    className="posh-btn-solid flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Send className="h-4 w-4" aria-hidden="true" />
+                    Send
+                  </button>
+                </form>
+              </div>
+            </div>
           )}
-
-          {/* The full comparison is shown by default when nothing is selected
-              yet, and on demand via "View alternatives". */}
-          {(showAllOptions || !selected) && !confirmedMessage && (
-            <SupplierComparisonTable
-              recommendations={recommendations}
-              selectedId={selectedId}
-              onSelect={setSelectedId}
-            />
-          )}
-
-          {/* Phase 8 — Risk panel */}
-          {decision && decision.risks.length > 0 && (
-            <RiskPanel risks={decision.risks} dataGaps={decision.dataGaps} />
-          )}
-
-          {selected && !confirmedMessage && (
-            <ApprovalBar
-              recommendation={selected}
-              submitting={submitting}
-              onProceed={proceed}
-              onViewAlternatives={() => setShowAllOptions(true)}
-              onCancel={() => setSelectedId(null)}
-              siteLabel={siteLabel}
-              siteSelectionReason={siteSelectionReason}
-              requestedLocation={requestedLocation}
-            />
-          )}
-
         </>
       )}
     </div>
-  );
-}
-
-/** The single input. Shown large on first load, compact once work has started. */
-function Composer({
-  input,
-  setInput,
-  busy,
-  started,
-  onSend,
-}: {
-  input: string;
-  setInput: (value: string) => void;
-  busy: boolean;
-  started: boolean;
-  onSend: (message: string) => void;
-}) {
-  return (
-    <section className="panel p-4">
-      {!started && (
-        <>
-          <div className="mb-1 flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-[color:var(--posh-fg)]" aria-hidden="true" />
-            <h1 className="text-base font-semibold text-slate-900">
-              What material are you looking for?
-            </h1>
-          </div>
-          <p className="mb-3 text-sm text-slate-500">
-            Tell us what you need and the AI Sourcing Assistant will help you find the best sourcing
-            option.
-          </p>
-        </>
-      )}
-
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          onSend(input);
-        }}
-        className="flex gap-2"
-      >
-        <input
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          placeholder="Describe what you need..."
-          maxLength={1000}
-          disabled={busy}
-          className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm transition-colors focus:border-[color:var(--posh-primary)] focus:bg-[color:var(--posh-bg-card)] focus:outline-none focus:ring-2 focus:ring-[color:var(--posh-primary)] disabled:opacity-60"
-          aria-label="Describe the material you need"
-        />
-        <button
-          type="submit"
-          disabled={busy || !input.trim()}
-          className="posh-btn-solid flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <Send className="h-4 w-4" aria-hidden="true" />
-          {busy ? "Working…" : "Send"}
-        </button>
-      </form>
-
-      {!started && (
-        <div className="mt-3">
-          <p className="mb-1.5 text-xs text-slate-400">Examples:</p>
-          <div className="flex flex-wrap gap-2">
-            {EXAMPLES.map((example) => (
-              <button
-                key={example}
-                type="button"
-                onClick={() => onSend(example)}
-                disabled={busy}
-                className="rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-600 transition-colors hover:border-[color:var(--posh-primary)] hover:text-[color:var(--posh-fg)] disabled:opacity-50"
-              >
-                {example}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </section>
   );
 }

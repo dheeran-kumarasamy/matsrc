@@ -6,6 +6,16 @@
 
 export type SourcingStage = "COLLECTING" | "NO_PRODUCT" | "NO_SUPPLIER" | "RECOMMENDED";
 
+export type RequirementItemView = {
+  id: string;
+  material: string | null;
+  specification: string | null;
+  quantity: number | null;
+  unit: string | null;
+  brand: string | null;
+  matchedProductIds?: string[];
+};
+
 export type RequirementView = {
   material: string | null;
   specification: string | null;
@@ -17,6 +27,7 @@ export type RequirementView = {
   brand: string | null;
   deliveryRequired: boolean | null;
   constraints: string[];
+  items?: RequirementItemView[];
 };
 
 export type ProductMatchView = {
@@ -85,6 +96,7 @@ export type OptionView = {
 /** A persisted recommendation (has a DB id, so it can be approved). */
 export type StoredRecommendationView = {
   id: string;
+  itemKey?: string;
   rank: number;
   supplierId: string;
   supplierName: string;
@@ -92,6 +104,9 @@ export type StoredRecommendationView = {
   locality: SourcingLocalityView;
   verifiedBadge: boolean;
   productId: string | null;
+  productName?: string | null;
+  productBrand?: string | null;
+  productGrade?: string | null;
   score: number;
   quantity: number;
   unit: string | null;
@@ -105,6 +120,43 @@ export type StoredRecommendationView = {
   specificationMatch: boolean;
   reasons: string[];
   dataGaps: string[];
+};
+
+export type ItemGroupView = {
+  itemKey: string;
+  label: string;
+  material: string | null;
+  specification: string | null;
+  brand: string | null;
+  requestedQuantity: number | null;
+  requestedUnit: string | null;
+  effectiveQuantity: number | null;
+  effectiveUnit: string | null;
+  convertedNote: string | null;
+  recommendations: StoredRecommendationView[];
+};
+
+export type ItemTurnResultView = {
+  itemKey: string;
+  label: string;
+  material: string | null;
+  specification: string | null;
+  brand: string | null;
+  requestedQuantity: number | null;
+  requestedUnit: string | null;
+  effectiveQuantity: number | null;
+  effectiveUnit: string | null;
+  convertedNote: string | null;
+  stage: SourcingStage;
+  productSearch: {
+    confident: boolean;
+    matches: ProductMatchView[];
+    needsClarification: boolean;
+    alternatives: ProductMatchView[];
+  } | null;
+  suppliers: SupplierCandidateView[];
+  options: OptionView[];
+  headline: string | null;
 };
 
 /** Phase 8 — price intelligence decision returned by the message API. */
@@ -161,6 +213,7 @@ export type TurnResponse = {
   productAlternatives: ProductMatchView[];
   suppliers: SupplierCandidateView[];
   options: OptionView[];
+  itemResults?: ItemTurnResultView[];
   headline: string | null;
   awaitingApproval: boolean;
   /** Phase 8 — null for non-RECOMMENDED stages. */
@@ -204,6 +257,7 @@ export type SessionResponse = {
   confirmedOrderId: string | null;
   confirmedAt: string | null;
   recommendations: StoredRecommendationView[];
+  itemGroups?: ItemGroupView[];
 };
 
 /** A customer's construction Site/Project — reused from the existing Site

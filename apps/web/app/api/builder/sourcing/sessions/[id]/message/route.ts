@@ -92,7 +92,10 @@ export async function POST(request: Request, { params }: { params: { id: string 
       status,
       requirement: result.requirement,
       conversation,
-      candidateProducts: result.productSearch?.matches ?? [],
+      candidateProducts:
+        result.itemResults.length > 0
+          ? result.itemResults.flatMap((item) => item.productSearch?.matches ?? [])
+          : result.productSearch?.matches ?? [],
       candidateSuppliers: result.suppliers,
     });
 
@@ -129,10 +132,17 @@ export async function POST(request: Request, { params }: { params: { id: string 
       requirement: result.requirement,
       message: result.message,
       question: result.question,
-      productMatches: result.productSearch?.matches ?? [],
-      productAlternatives: result.productSearch?.alternatives ?? [],
+      productMatches:
+        result.itemResults.length > 0
+          ? result.itemResults.flatMap((item) => item.productSearch?.matches ?? [])
+          : result.productSearch?.matches ?? [],
+      productAlternatives:
+        result.itemResults.length > 0
+          ? result.itemResults.flatMap((item) => item.productSearch?.alternatives ?? [])
+          : result.productSearch?.alternatives ?? [],
       suppliers: result.suppliers,
       options: result.options,
+      itemResults: result.itemResults,
       headline: result.headline,
       awaitingApproval: result.awaitingApproval,
       // Phase 8 — sourcing intelligence decision (null for non-RECOMMENDED stages)

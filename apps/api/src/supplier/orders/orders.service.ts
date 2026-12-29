@@ -1,11 +1,14 @@
-import { Injectable, NotFoundException, BadRequestException, Logger } from "@nestjs/common";
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Logger } from "@nestjs/common";
 import { waitUntil } from "@vercel/functions";
 import {
   OrderStatus,
   PaymentStatus,
   OrderItemCandidateStatus,
   GENERIC_ORDER_CLOSURE_REASON,
+  ISSUED_PO_STATUSES,
+  assertSupplierCanTransitionOrder,
   generateOrderNumber,
+  isSupplierApproved,
   lockAdvanceAccountRow,
   releaseAdvanceReservation,
   resolveMarkupForProduct,
@@ -238,11 +241,34 @@ export class OrdersService {
   }
 
   async updateStatus(id: string, status: OrderStatus, user: any, note?: string): Promise<{ id: string; status: OrderStatus }> {
-    const { supplierProfile } = await this.supplierContext.getOrCreateSupplier(user.userId, user.email, user.name);
+    const { user: dbUser, supplierProfile } = await this.supplierContext.getOrCreateSupplier(user.userId, user.email, user.name);
     const current = await this.findOne(id, user);
 
     if (current.isClosedToSupplier) {
       throw new BadRequestException("This order is assigned to another supplier and cannot be updated.");
+    }
+
+    if (!isSupplierApproved(dbUser.kycStatus)) {
+      const issuedPoCount =
+        typeof this.prisma.purchaseOrder?.count === "function"
+          ? await this.prisma.purchaseOrder.count({
+              where: {
+                orderId: id,
+                supplierId: supplierProfile.id,
+                status: { in: [...ISSUED_PO_STATUSES] },
+              },
+            })
+          : 0;
+      try {
+        assertSupplierCanTransitionOrder({
+          kycStatus: dbUser.kycStatus,
+          currentStatus: current.status,
+          nextStatus: status,
+          hasIssuedPo: issuedPoCount > 0,
+        });
+      } catch (err) {
+        throw new ForbiddenException(err instanceof Error ? err.message : "Vendor is not approved by Admin.");
+      }
     }
 
     if (status === OrderStatus.DELIVERED) {
@@ -603,7 +629,12 @@ export class OrdersService {
       include: {
         items: {
           include: {
-            candidates: { orderBy: { rank: "asc" } },
+            candidates: {
+              orderBy: { rank: "asc" },
+              include: {
+                supplier: { select: { user: { select: { kycStatus: true } } } },
+              },
+            },
             product: { select: { categoryId: true } },
           },
         },
@@ -632,7 +663,10 @@ export class OrdersService {
       }
 
       const nextCandidate = item.candidates.find(
-        (c) => c.supplierId !== supplierId && c.status === "PENDING"
+        (c: any) =>
+          c.supplierId !== supplierId &&
+          c.status === "PENDING" &&
+          (c.supplier?.user?.kycStatus === undefined || isSupplierApproved(c.supplier?.user?.kycStatus))
       );
 
       if (nextCandidate) {

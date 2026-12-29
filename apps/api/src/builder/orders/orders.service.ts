@@ -6,6 +6,7 @@ import {
   PaymentStatus,
   createSupplierAnonymizer,
   generateEnquiryId,
+  isSupplierApproved,
   sanitizeOrderTrackingNote,
 } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
@@ -188,7 +189,7 @@ export class BuilderOrdersService {
       include: {
         product: {
           include: {
-            supplier: true,
+            supplier: { include: { user: { select: { kycStatus: true } } } },
             pricingTiers: { orderBy: { minQty: "asc" } },
           },
         },
@@ -229,6 +230,11 @@ export class BuilderOrdersService {
     >();
 
     for (const item of cartItems) {
+      if (!isSupplierApproved((item.product as any).supplier?.user?.kycStatus)) {
+        throw new BadRequestException(
+          `Product "${item.product.name}" is currently unavailable because its supplier is not approved by Admin.`
+        );
+      }
       const supplierUnitPrice = resolveUnitPrice(item.product, item.quantity);
       // Admin-Configurable Product Markup: mirrors the identical fix in
       // apps/web/lib/order-checkout.ts (the real production checkout

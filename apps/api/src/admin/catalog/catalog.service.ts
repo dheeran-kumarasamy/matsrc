@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { isSupplierApproved } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 
 export type CatalogEntity = "category" | "brand" | "grade" | "unit";
@@ -156,8 +157,17 @@ export class CatalogService {
     data: { isOrderable?: boolean; isActive?: boolean },
     actorId: string
   ) {
-    const existing = await this.prisma.product.findUnique({ where: { id } });
+    const existing = await this.prisma.product.findUnique({
+      where: { id },
+      include: { supplier: { include: { user: { select: { kycStatus: true } } } } },
+    });
     if (!existing) throw new NotFoundException("Product not found");
+
+    if (data.isActive === true && !isSupplierApproved(existing.supplier?.user?.kycStatus)) {
+      throw new BadRequestException(
+        "Cannot activate a product for a vendor who is not approved by Admin."
+      );
+    }
 
     const payload: { isOrderable?: boolean; isActive?: boolean } = {};
     if (data.isOrderable !== undefined) payload.isOrderable = data.isOrderable;

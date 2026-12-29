@@ -43,7 +43,7 @@ function createHarness(orderOverrides: Partial<any> = {}) {
   };
 
   const supplierContext = {
-    getOrCreateSupplier: vi.fn().mockResolvedValue({ supplierProfile: { id: "sup-1" } }),
+    getOrCreateSupplier: vi.fn().mockResolvedValue({ user: { kycStatus: "APPROVED" }, supplierProfile: { id: "sup-1" } }),
   };
 
   const bestPriceSelectionService = {
@@ -342,7 +342,7 @@ describe("RfqsService.createQuote", () => {
 
     const service = new RfqsService(
       prisma as any,
-      { getOrCreateSupplier: vi.fn().mockResolvedValue({ supplierProfile: { id: "sup-1" } }) } as any,
+      { getOrCreateSupplier: vi.fn().mockResolvedValue({ user: { kycStatus: "APPROVED" }, supplierProfile: { id: "sup-1" } }) } as any,
       { selectAndFinalizeIfEligible: vi.fn().mockResolvedValue({ finalized: false }) } as any,
       { notifyBuilderBestPriceSelected: vi.fn() } as any,
       { sendRfqQuoteReceived: vi.fn() } as any,

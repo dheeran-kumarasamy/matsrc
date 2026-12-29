@@ -180,7 +180,7 @@ function buildService(orderRow: {
   };
 
   const supplierContext = {
-    getOrCreateSupplier: vi.fn(async () => ({ supplierProfile: { id: "sup-1" } })),
+    getOrCreateSupplier: vi.fn(async () => ({ user: { kycStatus: "APPROVED" }, supplierProfile: { id: "sup-1" } })),
   };
 
   const notificationService = { notifyBuilderOrderDecision: vi.fn(async () => ({})) };

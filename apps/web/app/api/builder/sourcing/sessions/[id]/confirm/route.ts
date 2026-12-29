@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { APPROVED_SUPPLIER_PRODUCT_WHERE } from "@matsrc/db";
 import { getOrCreateBuilder, getUserCtx, prisma } from "@/lib/builder-db";
 import { createOrdersFromCart } from "@/lib/order-checkout";
 import { getSupplierDisplayName } from "@/lib/supplier-display";
@@ -117,7 +118,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
     // Re-verify every selected product is still active at approval time.
     const productIds = approvedList.map((row) => row.productId as string);
     const activeProducts = await prisma.product.findMany({
-      where: { id: { in: productIds }, isActive: true },
+      where: { id: { in: productIds }, isActive: true, ...APPROVED_SUPPLIER_PRODUCT_WHERE },
       select: { id: true },
     });
     const activeSet = new Set(activeProducts.map((p) => p.id));

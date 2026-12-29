@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { Injectable, Logger } from "@nestjs/common";
+import { isSupplierApproved, supplierApprovalMessage } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { ListingsService } from "src/supplier/listings/listings.service";
 import { SupplierDailyPriceCompletenessService } from "src/notification-engine/supplier-daily-price/supplier-daily-price-completeness.service";
@@ -121,6 +122,13 @@ export class SupplierDailyPriceReplyFlow {
     if (!identity) {
       this.logger.warn(`Daily price reply from unrecognized WhatsApp number — no price update applied`);
       return null;
+    }
+
+    if (identity.kycStatus !== undefined && !isSupplierApproved(identity.kycStatus)) {
+      return {
+        kind: "text",
+        text: supplierApprovalMessage(identity.kycStatus, "update product prices"),
+      };
     }
 
     const businessDate = this.completeness.getBusinessDateKey();

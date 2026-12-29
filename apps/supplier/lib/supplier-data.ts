@@ -27,6 +27,11 @@ import {
   resolveSitePincode,
   getConsolidatedSupplierRating,
   syncSupplierListingPriceFromQuote,
+  ISSUED_PO_STATUSES,
+  assertSupplierApproved,
+  assertSupplierCanTransitionOrder,
+  isSupplierApproved,
+  shouldDeactivateProductsForKycStatus,
   type ConsolidatedSupplierRating,
   type SyncSupplierListingPriceResult,
 } from "@matsrc/db";
@@ -743,6 +748,7 @@ export async function getSupplierListings(email: string): Promise<SupplierListin
 export async function getPublicSupplierListings(options?: { fullImages?: boolean }) {
   await ensurePricingSchema();
   let listings: any[] = [];
+  const approvedSupplierWhere = { supplier: { user: { kycStatus: "APPROVED" as const } } };
 
   try {
     listings = await prisma.product.findMany({
@@ -752,6 +758,7 @@ export async function getPublicSupplierListings(options?: { fullImages?: boolean
         category: {
           isOrderable: true,
         },
+        ...approvedSupplierWhere,
       },
       include: { category: true, brandRef: true, pricingTiers: { orderBy: { minQty: "asc" } } },
       orderBy: { updatedAt: "desc" },
@@ -767,6 +774,7 @@ export async function getPublicSupplierListings(options?: { fullImages?: boolean
           category: {
             isOrderable: true,
           },
+          ...approvedSupplierWhere,
         },
         include: { category: true, brandRef: true, pricingTiers: { orderBy: { minQty: "asc" } } },
         orderBy: { updatedAt: "desc" },
@@ -775,6 +783,7 @@ export async function getPublicSupplierListings(options?: { fullImages?: boolean
       listings = await prisma.product.findMany({
         where: {
           isActive: true,
+          ...approvedSupplierWhere,
         },
         include: { category: true, brandRef: true },
         orderBy: { updatedAt: "desc" },
@@ -1123,6 +1132,7 @@ export async function getPublicSupplierProductById(id: string): Promise<{
   }
 
   await ensurePricingSchema();
+  const approvedSupplierWhere = { supplier: { user: { kycStatus: "APPROVED" as const } } };
   // Step A — Fetch the requested listing directly from the database
   let requestedProduct: any = null;
   try {
@@ -1130,6 +1140,7 @@ export async function getPublicSupplierProductById(id: string): Promise<{
       where: {
         OR: [{ id }, { slug: id }],
         isActive: true,
+        ...approvedSupplierWhere,
       },
       include: { category: true, brandRef: true, pricingTiers: { orderBy: { minQty: "asc" } } },
     });
@@ -1141,6 +1152,7 @@ export async function getPublicSupplierProductById(id: string): Promise<{
         where: {
           OR: [{ id }, { slug: id }],
           isActive: true,
+          ...approvedSupplierWhere,
         },
         include: { category: true, brandRef: true, pricingTiers: { orderBy: { minQty: "asc" } } },
       });
@@ -1149,6 +1161,7 @@ export async function getPublicSupplierProductById(id: string): Promise<{
         where: {
           OR: [{ id }, { slug: id }],
           isActive: true,
+          ...approvedSupplierWhere,
         },
         include: { category: true, brandRef: true },
       });
@@ -1618,7 +1631,8 @@ async function resolveCanonicalAssignment(
 }
 
 export async function createSupplierListing(input: ListingInput, email: string) {
-  const { supplierProfile } = await ensureSupplierContext(email);
+  const { user, supplierProfile } = await ensureSupplierContext(email);
+  assertSupplierApproved(user.kycStatus, "list products");
   const categoryName = input.category.trim();
   const category = await prisma.category.upsert({
     where: { slug: slugify(categoryName) },
@@ -1711,7 +1725,8 @@ export async function createSupplierListing(input: ListingInput, email: string) 
 }
 
 export async function updateSupplierListing(id: string, input: ListingInput, email: string) {
-  const { supplierProfile } = await ensureSupplierContext(email);
+  const { user, supplierProfile } = await ensureSupplierContext(email);
+  assertSupplierApproved(user.kycStatus, "update product listings");
   const existing = await getSupplierListingById(id, email);
   if (!existing) return null;
 
@@ -2337,7 +2352,10 @@ export async function getSupplierOrderDetail(orderId: string, email: string): Pr
 // to DEFAULT_TAX_RATE_PERCENT via calculateLineGst — never hard-coded).
 export async function getEnquiryQuotationContext(enquiryId: string, email: string): Promise<RfqQuotationContext | null> {
   await ensurePricingSchema();
-  const { supplierProfile } = await ensureSupplierContext(email);
+  const { user, supplierProfile } = await ensureSupplierContext(email);
+  if (!isSupplierApproved(user.kycStatus)) {
+    return null;
+  }
 
   const order = await prisma.order.findUnique({
     where: { id: enquiryId },
@@ -2488,7 +2506,10 @@ async function declineOrderForSupplier(orderId: string, supplierId: string, reas
     include: {
       items: {
         include: {
-          candidates: { orderBy: { rank: "asc" } },
+          candidates: {
+            orderBy: { rank: "asc" },
+            include: { supplier: { select: { user: { select: { kycStatus: true } } } } },
+          },
           product: { select: { categoryId: true } },
         },
       },
@@ -2520,7 +2541,10 @@ async function declineOrderForSupplier(orderId: string, supplierId: string, reas
     }
 
     const nextCandidate = item.candidates.find(
-      (c) => c.supplierId !== supplierId && c.status === "PENDING"
+      (c: any) =>
+        c.supplierId !== supplierId &&
+        c.status === "PENDING" &&
+        (c.supplier?.user?.kycStatus === undefined || isSupplierApproved(c.supplier?.user?.kycStatus))
     );
 
     if (nextCandidate) {
@@ -2762,6 +2786,29 @@ export async function updateSupplierOrderStatus(
   });
   if (!current) {
     throw new Error("Order not found");
+  }
+
+  if (actingSupplierId) {
+    const actingSupplier = await prisma.supplierProfile.findUnique({
+      where: { id: actingSupplierId },
+      select: { user: { select: { kycStatus: true } } },
+    });
+    const actingKycStatus = actingSupplier?.user?.kycStatus;
+    if (!isSupplierApproved(actingKycStatus)) {
+      const issuedPoCount = await prisma.purchaseOrder.count({
+        where: {
+          orderId,
+          supplierId: actingSupplierId,
+          status: { in: [...ISSUED_PO_STATUSES] },
+        },
+      });
+      assertSupplierCanTransitionOrder({
+        kycStatus: actingKycStatus,
+        currentStatus: current.status,
+        nextStatus: status,
+        hasIssuedPo: issuedPoCount > 0,
+      });
+    }
   }
 
   // Competing supplier protection: If the order has already been assigned to another supplier,
@@ -3156,7 +3203,10 @@ export async function updateSupplierOrderStatus(
 // Confirm/Decline on the order detail page). No data is invented — each
 // entry maps 1:1 to a real QuickRequest or a real pending OrderItem.
 export async function getSupplierRfqs(email: string): Promise<SupplierRfqCard[]> {
-  const { supplierProfile } = await ensureSupplierContext(email);
+  const { user, supplierProfile } = await ensureSupplierContext(email);
+  if (!isSupplierApproved(user.kycStatus)) {
+    return [];
+  }
 
   const [rfqs, pendingEnquiryItems] = await Promise.all([
     prisma.quickRequest.findMany({
@@ -3295,7 +3345,8 @@ export async function createSupplierQuote(
   email: string
 ) {
   await ensurePricingSchema();
-  const { supplierProfile } = await ensureSupplierContext(email);
+  const { user, supplierProfile } = await ensureSupplierContext(email);
+  assertSupplierApproved(user.kycStatus, "submit quotations or respond to RFQs");
 
   // Supplier RFQ Price Revision & GST-Inclusive Order Value: when the
   // caller submits `lineQuotes`, this is a real enquiry (OrderItem-backed)
@@ -3924,9 +3975,18 @@ export async function upsertKycDocument(email: string, type: KycDocType, fileUrl
 export async function submitOnboardingForReview(email: string) {
   const { user } = await ensureSupplierContext(email);
 
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { kycStatus: "PENDING" },
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
+      where: { id: user.id },
+      data: { kycStatus: "PENDING" },
+    });
+
+    if (shouldDeactivateProductsForKycStatus("PENDING")) {
+      await tx.product.updateMany({
+        where: { supplier: { userId: user.id }, isActive: true },
+        data: { isActive: false },
+      });
+    }
   });
 }
 
@@ -3977,7 +4037,8 @@ export async function updateListingAggregationSettings(
   input: { aggregationEnabled: boolean; priceTiers?: AggregationPriceTierInput[]; defaultWindowDays?: string },
   email: string
 ) {
-  const { supplierProfile } = await ensureSupplierContext(email);
+  const { user, supplierProfile } = await ensureSupplierContext(email);
+  assertSupplierApproved(user.kycStatus, "update listing aggregation settings");
 
   const listing = await prisma.product.findFirst({
     where: { id: listingId, supplierId: supplierProfile.id },
@@ -4061,6 +4122,8 @@ export async function getSupplierAggregationPools(email: string): Promise<Suppli
 }
 
 export async function forceLockAggregationPool(poolId: string, email: string) {
+  const { user } = await ensureSupplierContext(email);
+  assertSupplierApproved(user.kycStatus, "lock aggregation pools");
   return callAggregationBackend(`/supplier/aggregation/pools/${poolId}/force-lock`, email, { method: "POST" });
 }
 

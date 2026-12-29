@@ -5,7 +5,8 @@ import { requireSupplierSession } from "@/lib/supplier-session";
 import { getSupplierListings } from "@/lib/supplier-data";
 
 export default async function SupplierListingsPage() {
-  const { email } = await requireSupplierSession();
+  const { email, user } = await requireSupplierSession();
+  const isApproved = user.kycStatus === "APPROVED";
   const listings = await getSupplierListings(email);
 
   return (
@@ -15,9 +16,18 @@ export default async function SupplierListingsPage() {
           <h3 className="text-xl font-extrabold text-slate-900">Your Listings</h3>
           <p className="text-sm text-slate-600">Manage price visibility, MOQ, and dispatch city per SKU.</p>
         </div>
-        <Link href="/listings/new" className="rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white">
-          New Listing
-        </Link>
+        {isApproved ? (
+          <Link href="/listings/new" className="rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white">
+            New Listing
+          </Link>
+        ) : (
+          <span
+            aria-disabled="true"
+            className="cursor-not-allowed rounded-lg bg-slate-200 px-3 py-2 text-sm font-bold text-slate-500"
+          >
+            New Listing (Approval Required)
+          </span>
+        )}
       </div>
 
       <div className="overflow-x-auto">
@@ -53,9 +63,15 @@ export default async function SupplierListingsPage() {
                 <td className="px-4 py-3 text-slate-700">{row.price}</td>
                 <td className="px-4 py-3 text-slate-700">{row.stock}</td>
                 <td className="px-4 py-3">
-                  <Link href={`/listings/${row.id}/edit`} className="rounded-md border border-slate-300 px-3 py-1 text-xs font-semibold text-slate-700">
-                    Edit
-                  </Link>
+                  {isApproved ? (
+                    <Link href={`/listings/${row.id}/edit`} className="rounded-md border border-slate-300 px-3 py-1 text-xs font-semibold text-slate-700">
+                      Edit
+                    </Link>
+                  ) : (
+                    <span className="inline-block rounded-md border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-400">
+                      Inactive
+                    </span>
+                  )}
                 </td>
               </tr>
             ))}

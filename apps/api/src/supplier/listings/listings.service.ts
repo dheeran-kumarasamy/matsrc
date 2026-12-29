@@ -1,4 +1,5 @@
-import { Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { isSupplierApproved, supplierApprovalMessage } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { SupplierContextService } from "src/supplier/supplier-context.service";
 import { formatCurrency, formatProductPrice, slugify } from "src/supplier/utils";
@@ -66,7 +67,10 @@ export class ListingsService {
   }
 
   async create(dto: CreateListingDto, user: any): Promise<{ id: string; name: string; category: string; unit: string }> {
-    const { supplierProfile } = await this.supplierContext.getOrCreateSupplier(user.userId, user.email, user.name);
+    const { user: dbUser, supplierProfile } = await this.supplierContext.getOrCreateSupplier(user.userId, user.email, user.name);
+    if (!isSupplierApproved(dbUser.kycStatus)) {
+      throw new ForbiddenException(supplierApprovalMessage(dbUser.kycStatus, "list products"));
+    }
     const categoryName = dto.category.trim();
     const category = await this.prisma.category.upsert({
       where: { slug: slugify(categoryName) },
@@ -130,6 +134,10 @@ export class ListingsService {
 
 
   async update(id: string, dto: UpdateListingDto, user: any): Promise<{ id: string; name: string; unit: string }> {
+    const { user: dbUser } = await this.supplierContext.getOrCreateSupplier(user.userId, user.email, user.name);
+    if (!isSupplierApproved(dbUser.kycStatus)) {
+      throw new ForbiddenException(supplierApprovalMessage(dbUser.kycStatus, "update product listings"));
+    }
     const previous = await this.findOne(id, user);
     const categoryName = dto.category?.trim();
 
@@ -307,7 +315,10 @@ export class ListingsService {
     aggregationWindowDays: number | null;
     aggregationZoneRules: unknown;
   }> {
-    const { supplierProfile } = await this.supplierContext.getOrCreateSupplier(user.userId, user.email, user.name);
+    const { user: dbUser, supplierProfile } = await this.supplierContext.getOrCreateSupplier(user.userId, user.email, user.name);
+    if (!isSupplierApproved(dbUser.kycStatus)) {
+      throw new ForbiddenException(supplierApprovalMessage(dbUser.kycStatus, "update listing aggregation settings"));
+    }
 
     const listing = await this.prisma.product.findFirst({
       where: { id, supplierId: supplierProfile.id },

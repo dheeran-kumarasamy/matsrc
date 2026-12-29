@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { prisma } from "@matsrc/db";
+import { prisma, isOrderAlreadyCommitted, isSupplierApproved, supplierApprovalMessage } from "@matsrc/db";
 import { ensureSupplierContext } from "@/lib/supplier-data";
 import { validateSupplierInvoiceFile, buildSafeSupplierInvoiceFileName } from "@/lib/supplier-invoice-validation";
 
@@ -88,7 +88,14 @@ export async function POST(request: Request, { params }: { params: { id: string 
 
     const order = await prisma.order.findFirst({
       where: { id: params.id, items: { some: { supplierId: supplierProfile.id } } },
-      select: { id: true, status: true },
+      select: {
+        id: true,
+        status: true,
+        purchaseOrders: {
+          where: { supplierId: supplierProfile.id },
+          select: { status: true },
+        },
+      },
     });
     if (!order) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
@@ -98,6 +105,24 @@ export async function POST(request: Request, { params }: { params: { id: string 
       return NextResponse.json(
         { error: "Invoices cannot be uploaded for a cancelled order" },
         { status: 400 }
+      );
+    }
+
+    if (
+      !isSupplierApproved(user.kycStatus) &&
+      !isOrderAlreadyCommitted({
+        orderStatus: order.status,
+        purchaseOrderStatuses: order.purchaseOrders.map((po) => po.status),
+      })
+    ) {
+      return NextResponse.json(
+        {
+          error: supplierApprovalMessage(
+            user.kycStatus,
+            "upload invoices for unconfirmed orders"
+          ),
+        },
+        { status: 403 }
       );
     }
 

@@ -10,7 +10,7 @@
 //   - PricePoint.freight for real freight observations
 //   - Brand + PricingDistrict master data to keep extraction grounded
 
-import { computeConsolidatedSupplierRating } from "@matsrc/db";
+import { APPROVED_SUPPLIER_PRODUCT_WHERE, computeConsolidatedSupplierRating } from "@matsrc/db";
 import { prisma } from "@/lib/builder-db";
 import { getSupplierDisplayName } from "@/lib/supplier-display";
 
@@ -155,6 +155,7 @@ export async function loadSourcingListings(): Promise<{
         isActive: true,
         isOrderable: true,
         category: { isOrderable: true },
+        ...APPROVED_SUPPLIER_PRODUCT_WHERE,
       },
       select: {
         id: true,

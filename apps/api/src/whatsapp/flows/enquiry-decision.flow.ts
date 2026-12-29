@@ -97,6 +97,23 @@ export class EnquiryDecisionFlow {
     }
 
     if (choice === "accept") {
+      const dbUser =
+        typeof this.prisma.user?.findUnique === "function"
+          ? await this.prisma.user.findUnique({
+              where: { id: session.userId },
+              select: { kycStatus: true },
+            })
+          : null;
+      if (dbUser && dbUser.kycStatus !== "APPROVED") {
+        this.sessionService.resetToMainMenu(session.phone);
+        return {
+          kind: "text",
+          text:
+            dbUser.kycStatus === "REJECTED"
+              ? "Your vendor account was rejected by Admin. You cannot accept new enquiries until your account is approved."
+              : "Your vendor account is pending Admin approval. You cannot accept new enquiries until your KYC is approved.",
+        };
+      }
       this.sessionService.update(session.phone, { step: "ENTER_QUOTED_PRICE" });
       return { kind: "text", text: "Enter your quoted price (or leave blank to use the listed price):" };
     }

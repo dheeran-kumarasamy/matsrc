@@ -10,6 +10,7 @@ export type WhatsAppIdentity = {
   supplierProfileId: string;
   email: string | null;
   name: string | null;
+  kycStatus?: string | null;
   language: "en" | "regional";
 };
 
@@ -73,6 +74,7 @@ export class WhatsAppAuthService {
       supplierProfileId: user.supplierProfile.id,
       email: user.email,
       name: user.name,
+      kycStatus: user.kycStatus,
       language: "en",
     };
   }
@@ -155,6 +157,7 @@ export class WhatsAppAuthService {
       supplierProfileId: user.supplierProfile.id,
       email: user.email,
       name: user.name,
+      kycStatus: user.kycStatus,
       language: "en",
     };
   }

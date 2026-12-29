@@ -8,7 +8,18 @@ import { getRfqMarketGuidance } from "@/lib/market-intelligence-data";
 import { AutoRefresh } from "@/components/supplier/AutoRefresh";
 
 export default async function SupplierRfqsPage({ searchParams }: { searchParams?: { respond?: string } }) {
-  const { email } = await requireSupplierSession();
+  const { email, user } = await requireSupplierSession();
+  const isApproved = user.kycStatus === "APPROVED";
+  if (!isApproved) {
+    return (
+      <section className="panel space-y-2 p-5">
+        <h3 className="text-xl font-extrabold text-slate-900">Open RFQs &amp; Enquiries</h3>
+        <p className="text-sm text-slate-600">
+          RFQs and enquiries are hidden until Admin approves your vendor account.
+        </p>
+      </section>
+    );
+  }
   const rfqs = await getSupplierRfqs(email);
 
   // Phase 6B — RFQ Quote Assist (spec §7): fetch read-only, aggregate-only

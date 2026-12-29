@@ -100,6 +100,7 @@
 // transaction.
 
 import { resolveSitePincode } from "./supplier-display";
+import { isSupplierApproved } from "./supplier-approval";
 
 const EVENT_TYPE = "SUPPLIER_RFQ_RECEIVED";
 const CHANNEL = "WHATSAPP";
@@ -304,6 +305,7 @@ export function collectOrderSupplierTargets<T extends SupplierRfqNotificationIte
 
   const attachItem = (supplierId: string | null | undefined, user: any, item: T) => {
     if (!supplierId || !user) return;
+    if (user.kycStatus !== undefined && user.kycStatus !== null && !isSupplierApproved(user.kycStatus)) return;
     if (supplierFilter && !supplierFilter.has(supplierId)) return;
     let entry = grouped.get(supplierId);
     if (!entry) {

@@ -1,6 +1,6 @@
 import { Injectable, Logger, UnprocessableEntityException } from "@nestjs/common";
 import { waitUntil } from "@vercel/functions";
-import { OrderStatus } from "@matsrc/db";
+import { OrderStatus, isSupplierApproved } from "@matsrc/db";
 import {
   resolveOrderConfirmationSnapshot,
   assertFullOrderSnapshotIntegrity,
@@ -162,10 +162,15 @@ export class BestPriceSelectionService {
       };
     }
 
-    const quotes = await this.prisma.supplierQuote.findMany({
+    const rawQuotes = await this.prisma.supplierQuote.findMany({
       where: { enquiryId },
+      include: { supplier: { select: { user: { select: { kycStatus: true } } } } },
       orderBy: { createdAt: "desc" },
     });
+
+    const quotes = rawQuotes.filter(
+      (q: any) => q.supplier?.user?.kycStatus === undefined || isSupplierApproved(q.supplier.user.kycStatus)
+    );
 
     if (!quotes.length || !order.items.length) {
       return null;

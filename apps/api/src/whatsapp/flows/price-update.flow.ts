@@ -100,6 +100,24 @@ export class PriceUpdateFlow {
   }
 
   async start(session: WhatsAppSession): Promise<BotMessage> {
+    const dbUser =
+      typeof this.prisma.user?.findUnique === "function"
+        ? await this.prisma.user.findUnique({
+            where: { id: session.userId },
+            select: { kycStatus: true },
+          })
+        : null;
+    if (dbUser && dbUser.kycStatus !== "APPROVED") {
+      this.sessionService.resetToMainMenu(session.phone);
+      return {
+        kind: "text",
+        text:
+          dbUser.kycStatus === "REJECTED"
+            ? "Your vendor account was rejected by Admin. You cannot update product prices until your account is approved."
+            : "Your vendor account is pending Admin approval. You cannot update product prices until your KYC is approved.",
+      };
+    }
+
     const serialMapping = await this.ensureCatalogueSession(session);
 
     if (serialMapping.length === 0) {

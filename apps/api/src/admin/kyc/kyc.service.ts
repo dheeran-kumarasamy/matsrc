@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException, Optional } from "@nestjs/common";
-import { KycStatus, maskEmail } from "@matsrc/db";
+import { KycStatus, maskEmail, shouldDeactivateProductsForKycStatus } from "@matsrc/db";
 import { AuditService } from "src/admin/audit/audit.service";
 import { PrismaService } from "src/prisma/prisma.service";
 
@@ -56,28 +56,38 @@ export class KycService {
     if (!document) throw new NotFoundException("KYC document not found");
     const beforeState = { verified: document.verified, kycStatus: document.user.kycStatus };
 
-    const updatedDoc = await this.prisma.kycDocument.update({
-      where: { id: documentId },
-      data: { verified },
+    const updatedDoc = await this.prisma.$transaction(async (tx) => {
+      const doc = await tx.kycDocument.update({
+        where: { id: documentId },
+        data: { verified },
+      });
+
+      let computedStatus: KycStatus;
+      if (verified) {
+        const unverifiedCount = await tx.kycDocument.count({
+          where: { userId: document.userId, verified: false },
+        });
+        computedStatus = unverifiedCount === 0 ? KycStatus.APPROVED : KycStatus.PENDING;
+      } else {
+        computedStatus = KycStatus.REJECTED;
+      }
+
+      await tx.user.update({
+        where: { id: document.userId },
+        data: { kycStatus: computedStatus },
+      });
+
+      if (shouldDeactivateProductsForKycStatus(computedStatus)) {
+        await tx.product.updateMany({
+          where: { supplier: { userId: document.userId }, isActive: true },
+          data: { isActive: false },
+        });
+      }
+
+      return { doc, computedStatus };
     });
 
-    let nextKycStatus: KycStatus;
-    if (verified) {
-      const unverifiedCount = await this.prisma.kycDocument.count({
-        where: { userId: document.userId, verified: false },
-      });
-      nextKycStatus = unverifiedCount === 0 ? KycStatus.APPROVED : KycStatus.PENDING;
-      await this.prisma.user.update({
-        where: { id: document.userId },
-        data: { kycStatus: nextKycStatus },
-      });
-    } else {
-      nextKycStatus = KycStatus.REJECTED;
-      await this.prisma.user.update({
-        where: { id: document.userId },
-        data: { kycStatus: KycStatus.REJECTED },
-      });
-    }
+    const nextKycStatus = updatedDoc.computedStatus;
 
     await this.auditService?.recordAudit({
       actorId,
@@ -85,12 +95,12 @@ export class KycService {
       entityType: "KycDocument",
       entityId: documentId,
       beforeState,
-      afterState: { verified: updatedDoc.verified, kycStatus: nextKycStatus },
+      afterState: { verified: updatedDoc.doc.verified, kycStatus: nextKycStatus },
       ip: meta?.ip ?? null,
       userAgent: meta?.userAgent ?? null,
       metadata: { verified, note: note || null },
     });
 
-    return { id: updatedDoc.id, verified: updatedDoc.verified };
+    return { id: updatedDoc.doc.id, verified: updatedDoc.doc.verified };
   }
 }

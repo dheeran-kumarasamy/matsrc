@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getConsolidatedSupplierRatings } from "@matsrc/db";
+import { getConsolidatedSupplierRatings, isSupplierApproved } from "@matsrc/db";
 import { prisma, getOrCreateBuilder, getUserCtx } from "@/lib/builder-db";
 import { getSupplierListings, type SupplierListing } from "@/lib/listings";
 import { createOrdersFromCart } from "@/lib/order-checkout";
@@ -220,16 +220,20 @@ export async function POST(request: Request) {
 
       let product = await prisma.product.findUnique({
         where: { id: winnerListing.id },
-        select: { id: true, isActive: true },
+        select: {
+          id: true,
+          isActive: true,
+          supplier: { select: { user: { select: { kycStatus: true } } } },
+        },
       });
 
       if (!product || !product.isActive) {
         if (!winnerListing.active) continue; // never materialize/add an inactive listing
         const created = await ensureMarketplaceProduct(winnerListing);
-        product = { id: created.id, isActive: created.isActive };
+        product = { id: created.id, isActive: created.isActive, supplier: { user: { kycStatus: "APPROVED" } } };
       }
 
-      if (!product.isActive) continue;
+      if (!product.isActive || !isSupplierApproved(product.supplier?.user?.kycStatus)) continue;
 
       const existingMax = await prisma.cartItem.aggregate({
         where: { userId: user.id },

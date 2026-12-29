@@ -1,4 +1,5 @@
 import {
+  APPROVED_SUPPLIER_PRODUCT_WHERE,
   calculateMarkup,
   isValidSupplierPrice,
   resolveEffectiveMarkupPercent,
@@ -149,6 +150,7 @@ export async function getPublicListingsFromDb(): Promise<SupplierListing[]> {
         isActive: true,
         isOrderable: true,
         category: { isOrderable: true },
+        ...APPROVED_SUPPLIER_PRODUCT_WHERE,
       },
       include: {
         category: true,
@@ -160,7 +162,7 @@ export async function getPublicListingsFromDb(): Promise<SupplierListing[]> {
   } catch {
     try {
       products = await prisma.product.findMany({
-        where: { isActive: true },
+        where: { isActive: true, ...APPROVED_SUPPLIER_PRODUCT_WHERE },
         include: { category: true, brandRef: true },
         orderBy: { updatedAt: "desc" },
       });
@@ -182,6 +184,7 @@ export async function getPublicProductGroupFromDb(slugOrId: string): Promise<Pro
       where: {
         OR: [{ id: slugOrId }, { slug: slugOrId }],
         isActive: true,
+        ...APPROVED_SUPPLIER_PRODUCT_WHERE,
       },
       select: { id: true, canonicalProductId: true },
     });
@@ -193,8 +196,8 @@ export async function getPublicProductGroupFromDb(slugOrId: string): Promise<Pro
 
   let groupProducts: any[] = [];
   const whereClause = target.canonicalProductId
-    ? { canonicalProductId: target.canonicalProductId, isActive: true }
-    : { id: target.id, isActive: true };
+    ? { canonicalProductId: target.canonicalProductId, isActive: true, ...APPROVED_SUPPLIER_PRODUCT_WHERE }
+    : { id: target.id, isActive: true, ...APPROVED_SUPPLIER_PRODUCT_WHERE };
 
   try {
     groupProducts = await prisma.product.findMany({

@@ -10,6 +10,7 @@ import {
   type ResolutionCandidate,
 } from "@/lib/resolution";
 import {
+  APPROVED_SUPPLIER_PRODUCT_WHERE,
   resolveAndCalculateMarkup,
   resolveMarkupForProductsBatch,
   sortLineItemsByCartOrder,
@@ -145,6 +146,7 @@ export async function resolveProductGroupForCart(productId: string, quantity: nu
       where: {
         OR: [{ id: productId }, { slug: productId }],
         isActive: true,
+        ...APPROVED_SUPPLIER_PRODUCT_WHERE,
       },
       include: {
         category: true,
@@ -161,6 +163,7 @@ export async function resolveProductGroupForCart(productId: string, quantity: nu
           where: {
             OR: [{ id: productId }, { slug: productId }],
             isActive: true,
+            ...APPROVED_SUPPLIER_PRODUCT_WHERE,
           },
           select: safeProductSelect,
         });
@@ -185,6 +188,7 @@ export async function resolveProductGroupForCart(productId: string, quantity: nu
         where: {
           canonicalProductId: product.canonicalProductId,
           isActive: true,
+          ...APPROVED_SUPPLIER_PRODUCT_WHERE,
         },
         include: {
           category: true,
@@ -199,6 +203,7 @@ export async function resolveProductGroupForCart(productId: string, quantity: nu
           where: {
             canonicalProductId: product.canonicalProductId,
             isActive: true,
+            ...APPROVED_SUPPLIER_PRODUCT_WHERE,
           },
           select: safeProductSelect,
           orderBy: { updatedAt: "desc" },

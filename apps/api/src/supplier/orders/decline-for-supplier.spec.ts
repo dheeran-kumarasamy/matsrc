@@ -116,7 +116,7 @@ function buildDeclineService(orderRow: {
     $transaction: vi.fn(async (fn: any) => fn(prisma)),
   };
 
-  const supplierContext = { getOrCreateSupplier: vi.fn(async () => ({ supplierProfile: { id: "sup-declining" } })) };
+  const supplierContext = { getOrCreateSupplier: vi.fn(async () => ({ user: { kycStatus: "APPROVED" }, supplierProfile: { id: "sup-declining" } })) };
   const notificationService = {
     notifySupplierOrderSubmitted: vi.fn(async () => ({})),
     notifyBuilderOrderDecision: vi.fn(async () => ({})),

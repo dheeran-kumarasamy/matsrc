@@ -8,6 +8,7 @@ import {
   maskGst,
   maskPhone,
   Role,
+  shouldDeactivateProductsForKycStatus,
 } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { AdminContextService } from "src/admin/admin-context.service";
@@ -303,21 +304,34 @@ export class VendorsService {
     const vendor = await this.prisma.user.findFirst({ where: { id, role: Role.SUPPLIER } });
     if (!vendor) throw new NotFoundException("Vendor not found");
 
-    const updated = await this.prisma.user.update({
-      where: { id },
-      data: { kycStatus: status },
+    const { updated, deactivatedCount } = await this.prisma.$transaction(async (tx) => {
+      const updatedUser = await tx.user.update({
+        where: { id },
+        data: { kycStatus: status },
+      });
+
+      let deactivated = 0;
+      if (shouldDeactivateProductsForKycStatus(status)) {
+        const res = await tx.product.updateMany({
+          where: { supplier: { userId: id }, isActive: true },
+          data: { isActive: false },
+        });
+        deactivated = res.count;
+      }
+
+      await tx.auditLog.create({
+        data: {
+          actorId,
+          action: "VENDOR_KYC_UPDATED",
+          entityType: "User",
+          entityId: id,
+          metadata: { status, note: note || null, deactivatedProductsCount: deactivated },
+        },
+      });
+
+      return { updated: updatedUser, deactivatedCount: deactivated };
     });
 
-    await this.prisma.auditLog.create({
-      data: {
-        actorId,
-        action: "VENDOR_KYC_UPDATED",
-        entityType: "User",
-        entityId: id,
-        metadata: { status, note: note || null },
-      },
-    });
-
-    return { id: updated.id, kycStatus: updated.kycStatus };
+    return { id: updated.id, kycStatus: updated.kycStatus, deactivatedProductsCount: deactivatedCount };
   }
 }

@@ -1,11 +1,13 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { waitUntil } from "@vercel/functions";
 import {
   calculateLineGst,
+  isSupplierApproved,
   parseOptionalDispatchDate,
   parseOptionalQuoteCharge,
   parseQuotedPrice,
   resolveSitePincode,
+  supplierApprovalMessage,
   syncSupplierListingPriceFromQuote,
   type SyncSupplierListingPriceResult,
 } from "@matsrc/db";
@@ -38,7 +40,10 @@ export class RfqsService {
   // calls POST /builder/rfqs, so QuickRequest stays empty while real PLACED
   // enquiries keep arriving. Surface both sources here for the same reason.
   async findAll(user: any) {
-    const { supplierProfile } = await this.supplierContext.getOrCreateSupplier(user.userId, user.email, user.name);
+    const { user: dbUser, supplierProfile } = await this.supplierContext.getOrCreateSupplier(user.userId, user.email, user.name);
+    if (!isSupplierApproved(dbUser.kycStatus)) {
+      return [];
+    }
 
     const [rfqs, pendingEnquiryItems] = await Promise.all([
       this.prisma.quickRequest.findMany({
@@ -116,7 +121,10 @@ export class RfqsService {
   }
 
   async findEnquiryQuotes(enquiryId: string, user: any) {
-    const { supplierProfile } = await this.supplierContext.getOrCreateSupplier(user.userId, user.email, user.name);
+    const { user: dbUser, supplierProfile } = await this.supplierContext.getOrCreateSupplier(user.userId, user.email, user.name);
+    if (!isSupplierApproved(dbUser.kycStatus)) {
+      return [];
+    }
 
     const quotes = await this.prisma.supplierQuote.findMany({
       where: {
@@ -152,7 +160,10 @@ export class RfqsService {
       return this.createEnquiryLineQuotes(rfqId, dto, user);
     }
 
-    const { supplierProfile } = await this.supplierContext.getOrCreateSupplier(user.userId, user.email, user.name);
+    const { user: dbUser, supplierProfile } = await this.supplierContext.getOrCreateSupplier(user.userId, user.email, user.name);
+    if (!isSupplierApproved(dbUser.kycStatus)) {
+      throw new ForbiddenException(supplierApprovalMessage(dbUser.kycStatus, "submit quotations or respond to RFQs"));
+    }
     const rfq = await this.prisma.quickRequest.findUnique({ where: { id: rfqId } });
 
     if (!rfq) {
@@ -181,7 +192,10 @@ export class RfqsService {
     dto: CreateQuoteDto,
     user: any
   ): Promise<{ id: string; rfqId: string; price: string }> {
-    const { supplierProfile } = await this.supplierContext.getOrCreateSupplier(user.userId, user.email, user.name);
+    const { user: dbUser, supplierProfile } = await this.supplierContext.getOrCreateSupplier(user.userId, user.email, user.name);
+    if (!isSupplierApproved(dbUser.kycStatus)) {
+      throw new ForbiddenException(supplierApprovalMessage(dbUser.kycStatus, "submit quotations or respond to RFQs"));
+    }
 
     let freightCharges: number | null = null;
     let loadingCharges: number | null = null;

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { APPROVED_SUPPLIER_PRODUCT_WHERE } from "@matsrc/db";
 import { prisma, getOrCreateBuilder, getUserCtx, resolveUserCtx } from "@/lib/builder-db";
 import { getSupplierDisplayName } from "@/lib/supplier-display";
 
@@ -51,6 +52,7 @@ export async function GET(request: Request, { params }: { params: { canonicalPro
             isActive: true,
             isOrderable: true,
             category: { isOrderable: true },
+            ...APPROVED_SUPPLIER_PRODUCT_WHERE,
           },
           select: {
             id: true,
@@ -90,6 +92,7 @@ export async function GET(request: Request, { params }: { params: { canonicalPro
           where: {
             canonicalProductId,
             isActive: true,
+            ...APPROVED_SUPPLIER_PRODUCT_WHERE,
           },
           select: {
             id: true,

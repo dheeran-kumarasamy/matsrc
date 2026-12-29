@@ -16,6 +16,7 @@
 // reuse rather than reimplement.
 
 import {
+  APPROVED_SUPPLIER_PRODUCT_WHERE,
   OrderStatus,
   PaymentStatus,
   PaymentMethod,
@@ -203,6 +204,7 @@ export async function createOrdersFromCart(
   const dbProducts = await prisma.product.findMany({
     where: {
       isActive: true,
+      ...APPROVED_SUPPLIER_PRODUCT_WHERE,
       OR: [
         { id: { in: productIds } },
         ...(canonicalProductIds.length > 0 ? [{ canonicalProductId: { in: canonicalProductIds } }] : []),

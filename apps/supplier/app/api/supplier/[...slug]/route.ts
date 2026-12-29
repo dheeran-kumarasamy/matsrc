@@ -174,6 +174,9 @@ export async function POST(req: NextRequest) {
     if (error?.name === "SupplierUserNotFoundError" || error?.code === "P2025") {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
+    if (error?.name === "SupplierNotApprovedError") {
+      return NextResponse.json({ message: error.message }, { status: 403 });
+    }
     if (error?.name === "SupplierProfileValidationError") {
       const status = typeof error?.statusCode === "number" ? error.statusCode : 400;
       return NextResponse.json({ message: error.message }, { status });
@@ -255,6 +258,9 @@ export async function PATCH(req: NextRequest) {
         ) {
           return NextResponse.json({ message: transitionError.message }, { status: 400 });
         }
+        if (transitionError?.name === "SupplierNotApprovedError") {
+          return NextResponse.json({ message: transitionError.message }, { status: 403 });
+        }
         if (transitionError?.message === "Order not found") {
           return NextResponse.json({ message: "Order not found" }, { status: 404 });
         }
@@ -289,6 +295,9 @@ export async function PATCH(req: NextRequest) {
   } catch (error: any) {
     if (error?.name === "SupplierUserNotFoundError" || error?.code === "P2025") {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
+    }
+    if (error?.name === "SupplierNotApprovedError") {
+      return NextResponse.json({ message: error.message }, { status: 403 });
     }
     if (error?.name === "SupplierProfileValidationError") {
       const status = typeof error?.statusCode === "number" ? error.statusCode : 400;

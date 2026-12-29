@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { APPROVED_SUPPLIER_PRODUCT_WHERE } from "@matsrc/db";
 import { prisma, getOrCreateBuilder, getUserCtx } from "@/lib/builder-db";
 import type { HistoryPoint } from "@/lib/price-forecast";
 import { getOrRefreshMarketInsight } from "@/lib/market-insight";
@@ -70,6 +71,7 @@ export async function GET(request: Request, { params }: { params: { canonicalPro
           isActive: true,
           isOrderable: true,
           category: { isOrderable: true },
+          ...APPROVED_SUPPLIER_PRODUCT_WHERE,
         },
         select: {
           id: true,

@@ -5,6 +5,7 @@ import {
   calculateLineGst,
   calculateQuoteChargesGst,
   formatDispatchDateIn,
+  isSupplierApproved,
   roundCurrency,
   sortLineItemsByCartOrder,
   SupplierQuoteStatus,
@@ -455,6 +456,7 @@ export class AdminOrderQuotesService {
       where: { id: quoteId, enquiryId: orderId },
       include: {
         lineItem: { include: { product: true } },
+        supplier: { include: { user: { select: { kycStatus: true } } } },
       },
     });
 
@@ -486,6 +488,14 @@ export class AdminOrderQuotesService {
     }
 
     // Handle SEND_TO_BUYER
+    if (
+      quote.supplier?.user?.kycStatus !== undefined &&
+      !isSupplierApproved(quote.supplier.user.kycStatus)
+    ) {
+      throw new BadRequestException(
+        "Cannot send this quotation to the buyer because the vendor is not approved by Admin."
+      );
+    }
     const supplierUnitPrice = Number(quote.unitPrice);
     let buyerUnitPrice: number;
     let markupPercent: number;

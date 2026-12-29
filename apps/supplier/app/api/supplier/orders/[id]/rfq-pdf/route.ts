@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { sortLineItemsByCartOrder } from "@matsrc/db";
 import { auth } from "@/auth";
 import { prisma } from "@matsrc/db";
 import { ensureSupplierContext } from "@/lib/supplier-data";
@@ -61,7 +62,10 @@ export async function GET(request: Request, { params }: { params: { id: string }
           where: supplierItemFilter,
           select: {
             quantity: true,
-            product: { select: { name: true, description: true, unit: true } },
+            sortOrder: true,
+            product: {
+              select: { name: true, description: true, unit: true, category: { select: { name: true } } },
+            },
           },
         },
       },
@@ -86,7 +90,11 @@ export async function GET(request: Request, { params }: { params: { id: string }
       deliveryAddress: order.deliveryAddress,
       deliveryDate: order.deliveryDate ?? order.tentativeDeliveryDate,
       notes: null,
-      lineItems: order.items.map((item) => ({
+      lineItems: sortLineItemsByCartOrder(order.items, (item) => ({
+        sortOrder: item.sortOrder ?? null,
+        productName: item.product.name,
+        category: item.product.category?.name ?? null,
+      })).map((item) => ({
         productName: item.product.name,
         description: item.product.description,
         quantity: item.quantity,

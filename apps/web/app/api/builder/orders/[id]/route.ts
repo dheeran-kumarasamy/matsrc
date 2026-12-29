@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { sortLineItemsByCartOrder } from "@matsrc/db";
 import {
   OrderStatus,
   PaymentStatus,
@@ -121,11 +122,13 @@ export async function GET(
             id: true,
             quantity: true,
             unitPrice: true,
+            sortOrder: true,
             product: {
               select: {
                 id: true,
                 name: true,
                 unit: true,
+                category: { select: { name: true } },
                 supplier: { select: { id: true, companyName: true } },
               },
             },
@@ -363,7 +366,11 @@ export async function GET(
             totalAmount: Number(order.invoice.totalAmount),
           }
         : null,
-      items: order.items.map((item) => ({
+      items: sortLineItemsByCartOrder(order.items, (item) => ({
+        sortOrder: item.sortOrder ?? null,
+        productName: item.product.name,
+        category: item.product.category?.name ?? null,
+      })).map((item) => ({
         id: item.id,
         productId: item.product.id,
         name: item.product.name,

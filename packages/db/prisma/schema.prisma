@@ -1090,6 +1090,7 @@ model CartItem {
   productId String
   product   Product  @relation(fields: [productId], references: [id])
   quantity  Float
+  sortOrder Int?
   updatedAt DateTime @updatedAt
 
   // Cross-supplier resolution snapshot (populated at add-to-cart time; re-resolved
@@ -2110,6 +2111,7 @@ model InvoiceLineItem {
   uqc           String?
   unit          String?
   isService     Boolean  @default(false)
+  sortOrder     Int?
   taxableAmount Decimal? @db.Decimal(12, 2)
   cgstRate      Decimal? @db.Decimal(5, 2)
   cgstAmount    Decimal  @default(0) @db.Decimal(12, 2)
@@ -2332,6 +2334,7 @@ model SupplierInvoiceLineItem {
   // see SupplierInvoicesService.reviewLineItems, the only writer.
   originalQuantity  Float
   originalUnitPrice Decimal @db.Decimal(12, 2)
+  sortOrder         Int?
 
   // Authoritative unit-of-measurement snapshot, frozen at review time from
   // the underlying OrderItem.product (Product.unit, falling back to
@@ -2542,6 +2545,7 @@ model OrderItem {
   tierMaxQty         Int?
   priceAtResolution  Decimal?  @db.Decimal(12, 2)
   resolvedAt         DateTime?
+  sortOrder          Int?
 
   // REQ-06: the minimum price across the canonical product's cross-supplier
   // price range at the time the enquiry was submitted — this is the only
@@ -2960,6 +2964,7 @@ model PurchaseOrderLineItem {
   productId         String
   product           Product       @relation(fields: [productId], references: [id])
   quantity          Float
+  sortOrder         Int?
   // Admin-Configurable Product Markup: this single PurchaseOrder row is
   // rendered in TWO directions from the SAME underlying data (see
   // apps/web/lib/purchase-order-pdf.ts's PoDocumentMode doc comment) —

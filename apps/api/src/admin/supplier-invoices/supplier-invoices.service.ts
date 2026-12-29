@@ -12,6 +12,7 @@ import {
   MAX_BULK_INVOICE_ZIP_COUNT,
   parseFilterDateEnd,
   parseFilterDateStart,
+  sortLineItemsByCartOrder,
   type SupplierSettlementStatus,
 } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
@@ -323,6 +324,9 @@ export class SupplierInvoicesService {
             supplierInvoiceId: id,
             orderItemId: line.orderItemId,
             originalQuantity: orderItem.quantity,
+            ...((orderItem as any).sortOrder !== null && (orderItem as any).sortOrder !== undefined
+              ? { sortOrder: (orderItem as any).sortOrder }
+              : {}),
             // Admin-Configurable Product Markup: the agreed SUPPLIER rate
             // (see the resolvedLines computation above), never the buyer's
             // marked-up OrderItem.unitPrice.
@@ -868,7 +872,11 @@ export class SupplierInvoicesService {
       rejectionReason: invoice.rejectionReason,
       confirmedAt: invoice.confirmedAt,
       confirmedBy: invoice.confirmedBy,
-      lineItems: (invoice.lineItems ?? []).map((li: any) => ({
+      lineItems: sortLineItemsByCartOrder(invoice.lineItems ?? [], (li: any) => ({
+        sortOrder: li.sortOrder ?? li.orderItem?.sortOrder ?? null,
+        productName: li.orderItem?.product?.name ?? null,
+        category: li.orderItem?.product?.category?.name ?? null,
+      })).map((li: any) => ({
         id: li.id,
         orderItemId: li.orderItemId,
         productName: li.orderItem?.product?.name ?? null,

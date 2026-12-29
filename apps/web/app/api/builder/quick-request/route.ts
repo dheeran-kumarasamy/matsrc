@@ -231,10 +231,17 @@ export async function POST(request: Request) {
 
       if (!product.isActive) continue;
 
+      const existingMax = await prisma.cartItem.aggregate({
+        where: { userId: user.id },
+        _max: { sortOrder: true },
+      }).catch(() => null);
+      const nextSortOrder =
+        typeof existingMax?._max?.sortOrder === "number" ? existingMax._max.sortOrder + 1 : 0;
+
       await prisma.cartItem.upsert({
         where: { userId_productId: { userId: user.id, productId: product.id } },
         update: { quantity },
-        create: { userId: user.id, productId: product.id, quantity },
+        create: { userId: user.id, productId: product.id, quantity, sortOrder: nextSortOrder },
       });
     }
 

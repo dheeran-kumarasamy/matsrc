@@ -4,6 +4,7 @@ import {
   PaymentStatus,
   Prisma,
   generateInvoiceNumber,
+  sortLineItemsByCartOrder,
   calculateLineGst,
   calculateLineTaxSplit,
   getStateCode,
@@ -120,7 +121,13 @@ export class InvoicesService {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
       include: {
-        items: { include: { product: { include: { supplier: true, unitRef: true } } } },
+        items: {
+          include: {
+            product: {
+              include: { supplier: true, unitRef: true, category: { select: { name: true } } },
+            },
+          },
+        },
         site: true,
         user: true,
         invoice: true,
@@ -259,7 +266,19 @@ export class InvoicesService {
       getStateName(placeOfSupplyStateCode) ??
       "Tamil Nadu";
 
-    const lineItems = supplierInvoice.lineItems.map((sli: any, index: number) => {
+    const orderedSupplierInvoiceLines = sortLineItemsByCartOrder(
+      supplierInvoice.lineItems,
+      (sli: any) => {
+        const oi = orderItemById.get(sli.orderItemId);
+        return {
+          sortOrder: sli.sortOrder ?? (oi as any)?.sortOrder ?? null,
+          productName: (oi?.product?.name as string | undefined) ?? null,
+          category: (oi?.product as any)?.category?.name ?? null,
+        };
+      }
+    );
+
+    const lineItems = orderedSupplierInvoiceLines.map((sli: any, index: number) => {
       const item = orderItemById.get(sli.orderItemId);
       const approvedUnitPrice = Number(sli.approvedUnitPrice);
       const { buyerUnitPrice, markupPercent, markupAmount } = resolveBuyerBilledLineRate({
@@ -296,7 +315,7 @@ export class InvoicesService {
 
       return {
         slNo: index + 1,
-        productId: (item?.productId as string) ?? null,
+        productId: (item?.productId as string | undefined) ?? null,
         productName: (item?.product?.name as string) ?? "Product",
         description: (item?.product?.description as string | null) ?? null,
         quantity: Number(sli.actualQuantity),
@@ -323,6 +342,7 @@ export class InvoicesService {
         supplierUnitPrice: new Prisma.Decimal(approvedUnitPrice.toString()),
         markupPercent: new Prisma.Decimal(markupPercent.toString()),
         markupAmount: new Prisma.Decimal(markupAmount.toString()),
+        sortOrder: (sli.sortOrder ?? (item as any)?.sortOrder ?? null) as number | null,
       };
     });
 
@@ -379,6 +399,7 @@ export class InvoicesService {
         supplierUnitPrice: freightChargeAmount,
         markupPercent: new Prisma.Decimal("0"),
         markupAmount: new Prisma.Decimal("0"),
+        sortOrder: null,
       });
       adjustmentCgst = adjustmentCgst.plus(fCgst);
       adjustmentSgst = adjustmentSgst.plus(fSgst);
@@ -427,6 +448,7 @@ export class InvoicesService {
         supplierUnitPrice: otherChargesAmount,
         markupPercent: new Prisma.Decimal("0"),
         markupAmount: new Prisma.Decimal("0"),
+        sortOrder: null,
       });
       adjustmentCgst = adjustmentCgst.plus(oCgst);
       adjustmentSgst = adjustmentSgst.plus(oSgst);
@@ -648,6 +670,7 @@ export class InvoicesService {
                 supplierUnitPrice: li.supplierUnitPrice,
                 markupPercent: li.markupPercent,
                 markupAmount: li.markupAmount,
+                ...(li.sortOrder !== null && li.sortOrder !== undefined ? { sortOrder: li.sortOrder } : {}),
               })),
             },
           },
@@ -945,7 +968,11 @@ export class InvoicesService {
               pincode: invoice.site?.pincode ?? invoice.shipToPincode ?? null,
             }
           : null,
-      lineItems: (invoice.lineItems ?? []).map((li: any, index: number) => {
+      lineItems: sortLineItemsByCartOrder(invoice.lineItems ?? [], (li: any) => ({
+        sortOrder: li.sortOrder ?? null,
+        productName: li.productName ?? null,
+        category: null,
+      })).map((li: any, index: number) => {
         const lineTaxRate = li.taxRate !== null && li.taxRate !== undefined ? Number(li.taxRate) : null;
         const lineTaxAmount = Number(li.taxAmount);
         let lineCgst = Number(li.cgstAmount ?? 0);

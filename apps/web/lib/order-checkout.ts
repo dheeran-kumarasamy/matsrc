@@ -19,6 +19,7 @@ import {
   OrderStatus,
   PaymentStatus,
   PaymentMethod,
+  assignGroupedSortOrder,
   generateEnquiryId,
   allocateEnquiryNumbers,
   notifySupplierRfqReceived,
@@ -243,6 +244,9 @@ export async function createOrdersFromCart(
     // suppliers (rank 0 = current winner, matches supplierId above).
     // Empty when no live resolution was available (legacy fallback).
     candidates: ResolutionResult[];
+    cartSortOrder?: number | null;
+    productName?: string | null;
+    categoryName?: string | null;
   };
 
   // Load order splitting configuration.
@@ -451,6 +455,9 @@ export async function createOrdersFromCart(
         tierMinQty: resolution.tierMinQty,
         tierMaxQty: resolution.tierMaxQty,
         candidates: ranked,
+        cartSortOrder: (item as any).sortOrder ?? null,
+        productName: (item.product as any).name ?? null,
+        categoryName: (item.product as any).category?.name ?? null,
       });
       continue;
     }
@@ -566,6 +573,9 @@ export async function createOrdersFromCart(
         tierMinQty: suppRes.tierMinQty,
         tierMaxQty: suppRes.tierMaxQty,
         candidates,
+        cartSortOrder: (it.item as any).sortOrder ?? null,
+        productName: (it.item.product as any).name ?? null,
+        categoryName: (it.item.product as any).category?.name ?? null,
       });
     }
   }
@@ -814,7 +824,17 @@ export async function createOrdersFromCart(
 
         for (const group of groups.values()) {
           const currentGroupIdx = groupIdx++;
-          const totalAmount = group.items.reduce((acc, item) => acc + item.unitPrice * item.quantity, 0);
+          // Sort items by add-to-cart order grouped stably by category + product family
+          // and persist sequential 0-based sortOrder on every new OrderItem.
+          const orderedGroupItems = assignGroupedSortOrder(group.items, (li) => ({
+            sortOrder: li.cartSortOrder,
+            productName: li.productName,
+            category: li.categoryName,
+          }));
+          const totalAmount = orderedGroupItems.reduce(
+            (acc, entry) => acc + entry.item.unitPrice * entry.item.quantity,
+            0
+          );
           const resolvedAt = new Date();
 
           // P0: Use the pre-allocated enquiry ID, falling back to generateEnquiryId(tx) if not pre-allocated
@@ -842,10 +862,11 @@ export async function createOrdersFromCart(
               siteId: siteId ?? undefined,
 
               items: {
-                create: group.items.map((item) => ({
+                create: orderedGroupItems.map(({ item, sortOrder }) => ({
                   productId: item.productId,
                   supplierId: group.supplierId,
                   quantity: item.quantity,
+                  sortOrder,
                   unitPrice: item.unitPrice,
                   supplierUnitPrice: item.supplierUnitPrice,
                   markupPercent: item.markupPercent,
@@ -896,8 +917,8 @@ export async function createOrdersFromCart(
 
           // P0: If batch candidate insertion is supported, collect candidate records with real OrderItem IDs
           if (supportsBatchCandidates && Array.isArray(order?.items)) {
-            for (let i = 0; i < group.items.length; i++) {
-              const lineItem = group.items[i];
+            for (let i = 0; i < orderedGroupItems.length; i++) {
+              const lineItem = orderedGroupItems[i].item;
               const createdOrderItem = order.items[i];
               if (createdOrderItem && lineItem.candidates && lineItem.candidates.length > 0) {
                 for (let cIdx = 0; cIdx < lineItem.candidates.length; cIdx++) {

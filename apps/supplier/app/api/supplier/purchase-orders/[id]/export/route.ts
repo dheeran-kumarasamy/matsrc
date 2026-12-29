@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { sortLineItemsByCartOrder } from "@matsrc/db";
 import PDFDocument from "pdfkit";
 import { auth } from "@/auth";
 import { prisma, checkOrderDispatchEligibility, resolveSitePincode } from "@matsrc/db";
@@ -42,7 +43,7 @@ export async function GET(request: Request, { params }: { params: { id: string }
       include: {
         supplier: { include: { user: { select: { email: true, phone: true } } } },
         builder: true,
-        lineItems: { include: { product: true } },
+        lineItems: { include: { product: { include: { category: { select: { name: true } } } } } },
         order: {
           select: {
             id: true,
@@ -76,7 +77,15 @@ export async function GET(request: Request, { params }: { params: { id: string }
       }
     }
 
-    const payload = serializeForExport(po, isReadyForDispatch);
+    const sortedPo = {
+      ...po,
+      lineItems: sortLineItemsByCartOrder(po.lineItems, (li: any) => ({
+        sortOrder: li.sortOrder ?? null,
+        productName: li.product?.name ?? null,
+        category: li.product?.category?.name ?? null,
+      })),
+    };
+    const payload = serializeForExport(sortedPo, isReadyForDispatch);
 
     const url = new URL(request.url);
     const format = url.searchParams.get("format");

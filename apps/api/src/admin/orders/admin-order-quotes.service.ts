@@ -6,6 +6,7 @@ import {
   calculateQuoteChargesGst,
   formatDispatchDateIn,
   roundCurrency,
+  sortLineItemsByCartOrder,
   SupplierQuoteStatus,
 } from "@matsrc/db";
 import { MarkupType, ReviewAction, ReviewSupplierQuoteDto, ReviewSupplierQuotesBatchDto } from "./dto/review-supplier-quote.dto";
@@ -52,7 +53,9 @@ export class AdminOrderQuotesService {
         user: { select: { id: true, name: true, email: true, phone: true } },
         items: {
           include: {
-            product: { select: { id: true, name: true, unit: true } },
+            product: {
+              select: { id: true, name: true, unit: true, category: { select: { name: true } } },
+            },
           },
         },
         purchaseOrders: {
@@ -105,7 +108,11 @@ export class AdminOrderQuotesService {
         createdAt: order.createdAt,
         builder: order.user ? { name: order.user.name, email: order.user.email, phone: order.user.phone } : null,
         itemCount: order.items.length,
-        items: order.items.map((i) => ({
+        items: sortLineItemsByCartOrder(order.items, (i) => ({
+          sortOrder: (i as any).sortOrder ?? null,
+          productName: i.product.name,
+          category: (i.product as any).category?.name ?? null,
+        })).map((i) => ({
           id: i.id,
           name: i.product.name,
           quantity: i.quantity,
@@ -127,7 +134,15 @@ export class AdminOrderQuotesService {
         user: { select: { id: true, name: true, email: true, phone: true } },
         items: {
           include: {
-            product: { select: { id: true, name: true, unit: true, categoryId: true } },
+            product: {
+              select: {
+                id: true,
+                name: true,
+                unit: true,
+                categoryId: true,
+                category: { select: { name: true } },
+              },
+            },
           },
         },
         purchaseOrders: {
@@ -260,8 +275,17 @@ export class AdminOrderQuotesService {
 
     const supplierSummaries = Array.from(bySupplier.entries())
       .map(([supplierId, supplierLines]) => {
-        const activeLines = supplierLines.filter((q) => q.status !== SupplierQuoteStatus.REJECTED);
-        const linesForTotals = activeLines.length > 0 ? activeLines : supplierLines;
+        const orderItemById = new Map(order.items.map((oi) => [oi.id, oi]));
+        const orderedSupplierLines = sortLineItemsByCartOrder(supplierLines, (q) => {
+          const oi = orderItemById.get(q.lineItemId);
+          return {
+            sortOrder: (oi as any)?.sortOrder ?? null,
+            productName: q.materialName,
+            category: (oi?.product as any)?.category?.name ?? null,
+          };
+        });
+        const activeLines = orderedSupplierLines.filter((q) => q.status !== SupplierQuoteStatus.REJECTED);
+        const linesForTotals = activeLines.length > 0 ? activeLines : orderedSupplierLines;
 
         const supplierBaseSubtotal = roundCurrency(
           linesForTotals.reduce((sum, q) => sum + q.supplierUnitPrice * q.quantity, 0)
@@ -354,14 +378,25 @@ export class AdminOrderQuotesService {
       selectedSupplierId: order.selectedSupplierId,
       selectedQuoteId: order.selectedQuoteId,
       builder: order.user ? { name: order.user.name, email: order.user.email, phone: order.user.phone } : null,
-      items: order.items.map((i) => ({
+      items: sortLineItemsByCartOrder(order.items, (i) => ({
+        sortOrder: (i as any).sortOrder ?? null,
+        productName: i.product.name,
+        category: (i.product as any).category?.name ?? null,
+      })).map((i) => ({
         id: i.id,
         productId: i.product.id,
         name: i.product.name,
         quantity: i.quantity,
         unit: i.product.unit,
       })),
-      quotes: mappedQuotes,
+      quotes: sortLineItemsByCartOrder(mappedQuotes, (q) => {
+        const oi = order.items.find((item) => item.id === q.lineItemId);
+        return {
+          sortOrder: (oi as any)?.sortOrder ?? null,
+          productName: q.materialName,
+          category: (oi?.product as any)?.category?.name ?? null,
+        };
+      }),
       supplierSummaries,
     };
   }

@@ -9,7 +9,11 @@ import {
   resolveLowestPriceForQuantity,
   type ResolutionCandidate,
 } from "@/lib/resolution";
-import { resolveAndCalculateMarkup, resolveMarkupForProductsBatch } from "@matsrc/db";
+import {
+  resolveAndCalculateMarkup,
+  resolveMarkupForProductsBatch,
+  sortLineItemsByCartOrder,
+} from "@matsrc/db";
 
 export type CartItemData = {
   id: string;
@@ -347,6 +351,7 @@ export async function getCartForUser(userId: string, dbClient?: any): Promise<Ca
           id: true,
           productId: true,
           quantity: true,
+          sortOrder: true,
           resolvedUnitPrice: true,
           resolvedSupplierId: true,
           product: {
@@ -357,6 +362,7 @@ export async function getCartForUser(userId: string, dbClient?: any): Promise<Ca
               categoryId: true,
               basePrice: true,
               images: true,
+              category: { select: { name: true } },
               supplier: { select: { companyName: true } },
               pricingTiers: {
                 select: { minQty: true, maxQty: true, tierPrice: true },
@@ -406,7 +412,11 @@ export async function getCartForUser(userId: string, dbClient?: any): Promise<Ca
       throw err;
     }
   }
-  const items = rawItems ?? [];
+  const items = sortLineItemsByCartOrder(rawItems ?? [], (item: any) => ({
+    sortOrder: item.sortOrder,
+    productName: item.product?.name,
+    category: item.product?.category?.name,
+  }));
 
   const batchParams = items.map((item: any) => {
     const supplierUnitPrice =

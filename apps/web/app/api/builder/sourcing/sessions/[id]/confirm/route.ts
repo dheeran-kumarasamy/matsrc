@@ -202,12 +202,32 @@ async function performApprovedSourcing(params: {
   // Reuse the EXISTING enquiry pipeline: stage every approved line as a cart item,
   // then submit through createOrdersFromCart — the same path cart checkout and
   // Quick Material Request use. No forked order-creation logic.
+  const existingMax = await prisma.cartItem
+    .aggregate({ where: { userId }, _max: { sortOrder: true } })
+    .catch(() => null);
+  let nextSortOrder =
+    typeof existingMax?._max?.sortOrder === "number" ? existingMax._max.sortOrder + 1 : 0;
+
   for (const item of approvedList) {
-    await prisma.cartItem.upsert({
+    const existingCartItem = await prisma.cartItem.findUnique({
       where: { userId_productId: { userId, productId: item.productId as string } },
-      update: { quantity: item.quantity },
-      create: { userId, productId: item.productId as string, quantity: item.quantity },
+      select: { id: true },
     });
+    if (existingCartItem) {
+      await prisma.cartItem.update({
+        where: { id: existingCartItem.id },
+        data: { quantity: item.quantity },
+      });
+    } else {
+      await prisma.cartItem.create({
+        data: {
+          userId,
+          productId: item.productId as string,
+          quantity: item.quantity,
+          sortOrder: nextSortOrder++,
+        },
+      });
+    }
   }
 
   // §8: requireSiteId enforces the same server-side validation as cart

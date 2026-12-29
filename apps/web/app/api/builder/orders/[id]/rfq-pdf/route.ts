@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { sortLineItemsByCartOrder } from "@matsrc/db";
 import { prisma, getOrCreateBuilder, resolveUserCtx } from "@/lib/builder-db";
 import { renderRfqPdf, type RfqPdfData } from "@/lib/rfq-pdf";
 
@@ -45,7 +46,10 @@ export async function GET(request: Request, { params }: { params: { id: string }
         items: {
           select: {
             quantity: true,
-            product: { select: { name: true, description: true, unit: true } },
+            sortOrder: true,
+            product: {
+              select: { name: true, description: true, unit: true, category: { select: { name: true } } },
+            },
           },
         },
       },
@@ -71,7 +75,11 @@ export async function GET(request: Request, { params }: { params: { id: string }
       // No RFQ-level notes field exists on Order itself — never
       // substituted with a SupplierQuote's own quotation remarks.
       notes: null,
-      lineItems: order.items.map((item) => ({
+      lineItems: sortLineItemsByCartOrder(order.items, (item) => ({
+        sortOrder: item.sortOrder ?? null,
+        productName: item.product.name,
+        category: item.product.category?.name ?? null,
+      })).map((item) => ({
         productName: item.product.name,
         description: item.product.description,
         quantity: item.quantity,

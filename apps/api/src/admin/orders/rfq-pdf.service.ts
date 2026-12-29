@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
-import { InvoiceStatus } from "@matsrc/db";
+import { InvoiceStatus, sortLineItemsByCartOrder } from "@matsrc/db";
 import { PrismaService } from "src/prisma/prisma.service";
 import { renderRfqPdf, type RfqPdfData } from "src/common/rfq-pdf.util";
 
@@ -31,7 +31,15 @@ export class AdminRfqPdfService {
         items: {
           select: {
             quantity: true,
-            product: { select: { name: true, description: true, unit: true } },
+            sortOrder: true,
+            product: {
+              select: {
+                name: true,
+                description: true,
+                unit: true,
+                category: { select: { name: true } },
+              },
+            },
           },
         },
       },
@@ -66,7 +74,11 @@ export class AdminRfqPdfService {
       // own quotation remarks; see rfq-pdf.util.ts's doc comment on why
       // that would leak an unintended, supplier-specific note).
       notes: null,
-      lineItems: order.items.map((item) => ({
+      lineItems: sortLineItemsByCartOrder(order.items, (item) => ({
+        sortOrder: item.sortOrder ?? null,
+        productName: item.product.name,
+        category: item.product.category?.name ?? null,
+      })).map((item) => ({
         productName: item.product.name,
         description: item.product.description,
         quantity: item.quantity,

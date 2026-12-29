@@ -1,4 +1,9 @@
-import { numberToIndianWords, getStateCode, getStateName } from "@matsrc/db";
+import {
+  numberToIndianWords,
+  getStateCode,
+  getStateName,
+  sortLineItemsByCartOrder,
+} from "@matsrc/db";
 import { BUILDOHUB_COMPANY } from "./company-info";
 
 // Shared Invoice serialization for the Contractor/Client-facing builder
@@ -139,7 +144,11 @@ export function serializeInvoice(invoice: any) {
             pincode: invoice.site?.pincode ?? invoice.shipToPincode ?? null,
           }
         : null,
-    lineItems: (invoice.lineItems ?? []).map((li: any, index: number) => {
+    lineItems: sortLineItemsByCartOrder(invoice.lineItems ?? [], (li: any) => ({
+      sortOrder: li.sortOrder ?? null,
+      productName: li.productName ?? null,
+      category: null,
+    })).map((li: any, index: number) => {
       const lineTaxRate = li.taxRate !== null && li.taxRate !== undefined ? toNumber(li.taxRate) : null;
       const lineTaxAmount = toNumber(li.taxAmount);
       let lineCgst = toNumber(li.cgstAmount);

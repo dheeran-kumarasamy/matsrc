@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { sortLineItemsByCartOrder } from "@matsrc/db";
 import {
   prisma,
   resolveUnitPrice,
@@ -49,6 +50,7 @@ export async function GET(request: Request) {
               unit: true,
               supplierId: true,
               basePrice: true,
+              category: { select: { name: true } },
               supplier: { select: { companyName: true } },
               pricingTiers: {
                 select: { minQty: true, maxQty: true, tierPrice: true },
@@ -81,6 +83,14 @@ export async function GET(request: Request) {
         throw findErr;
       }
     }
+
+    // Apply stable add-to-cart order grouped by category + product family
+    // whenever any item carries a recorded sortOrder (legacy items untouched).
+    items = sortLineItemsByCartOrder(items, (item) => ({
+      sortOrder: item.sortOrder,
+      productName: item.product?.name,
+      category: item.product?.category?.name,
+    }));
 
     const subtotal = items.reduce(
       (acc, item) =>
@@ -533,6 +543,25 @@ export async function POST(request: Request) {
                 }
               : {};
 
+            let nextSortOrder: number | undefined;
+            if (!current && typeof tx.cartItem?.aggregate === "function") {
+              try {
+                const maxRow = await runWithSavepoint<{ _max?: { sortOrder?: number | null } }>(
+                  tx,
+                  "sp_cart_sort",
+                  () =>
+                    tx.cartItem.aggregate({
+                      where: { userId: user.id },
+                      _max: { sortOrder: true },
+                    })
+                );
+                const prevMax = maxRow?._max?.sortOrder;
+                nextSortOrder = typeof prevMax === "number" ? prevMax + 1 : 0;
+              } catch {
+                nextSortOrder = undefined;
+              }
+            }
+
             let savedItem: any;
             try {
               savedItem = await runWithSavepoint(tx, "sp_cart_upsert", () =>
@@ -546,6 +575,7 @@ export async function POST(request: Request) {
                     userId: user.id,
                     productId: product.id,
                     quantity: targetQuantity,
+                    ...(nextSortOrder !== undefined ? { sortOrder: nextSortOrder } : {}),
                     ...resolvedFields,
                   },
                 })

@@ -1,6 +1,6 @@
 import { PDF_BASE_FONT_BOLD } from "@/lib/pdf-fonts";
 import { BUILDOHUB_COMPANY } from "@/lib/company-info";
-import { calculateLineGst } from "@matsrc/db";
+import { calculateLineGst, sortLineItemsByCartOrder } from "@matsrc/db";
 
 // Which commercial direction this PDF represents — the two directions
 // share every layout/table/pagination detail below and differ ONLY in
@@ -385,8 +385,13 @@ export function renderPoPdfContent(doc: PDFKit.PDFDocument, po: any, mode: PoDoc
   // full rationale — this mirrors the already-approved treatment
   // InvoicesService.generate() applies to the buyer Invoice, so the PO and
   // the eventual Invoice for the same order reconcile to the same basis.
-  const computedTotals = resolvePoLineItemTotals(po, mode);
-  const displayLineItems = po.lineItems.map((li: any, index: number) => ({
+  const orderedLineItems = sortLineItemsByCartOrder(po.lineItems ?? [], (li: any) => ({
+    sortOrder: li.sortOrder ?? null,
+    productName: li.product?.name ?? null,
+    category: li.product?.category?.name ?? null,
+  }));
+  const computedTotals = resolvePoLineItemTotals({ ...po, lineItems: orderedLineItems }, mode);
+  const displayLineItems = orderedLineItems.map((li: any, index: number) => ({
     ...li,
     displayUnitPrice: computedTotals.lineItems[index].displayUnitPrice,
     displayTax: computedTotals.lineItems[index].displayTax,

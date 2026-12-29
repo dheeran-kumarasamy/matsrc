@@ -9,6 +9,7 @@ import {
   parseOptionalQuoteCharge,
   parseQuotedPrice,
   roundCurrency,
+  sortLineItemsByCartOrder,
   lockAdvanceAccountRow,
   releaseAdvanceReservation,
   generateOrderNumber,
@@ -2119,13 +2120,19 @@ export async function getSupplierOrderDetail(orderId: string, email: string): Pr
           site: { select: { pincode: true } },
         },
       },
-      product: { include: { brandRef: true } },
+      product: { include: { brandRef: true, category: { select: { name: true } } } },
       candidates: {
         where: { supplierId: supplierProfile.id },
         select: { unitPrice: true, status: true, declineReason: true, respondedAt: true },
       },
     },
   });
+
+  items = sortLineItemsByCartOrder(items, (item: any) => ({
+    sortOrder: item.sortOrder ?? null,
+    productName: item.product?.name ?? null,
+    category: item.product?.category?.name ?? null,
+  }));
 
   // Fallback to findFirst if findMany returned empty or without order relation (e.g. in test stubs where only findFirst is mocked or findMany is stubbed for hasMultipleEligibleCandidates)
   if (!items.length || !items[0]?.order) {
@@ -2145,7 +2152,7 @@ export async function getSupplierOrderDetail(orderId: string, email: string): Pr
             site: { select: { pincode: true } },
           },
         },
-        product: { include: { brandRef: true } },
+        product: { include: { brandRef: true, category: { select: { name: true } } } },
         candidates: {
           where: { supplierId: supplierProfile.id },
           select: { unitPrice: true, status: true, declineReason: true, respondedAt: true },
@@ -2346,6 +2353,7 @@ export async function getEnquiryQuotationContext(enquiryId: string, email: strin
           product: {
             include: {
               brandRef: true,
+              category: { select: { name: true } },
               pricingTiers: { select: { minQty: true, maxQty: true, tierPrice: true } },
             },
           },
@@ -2367,7 +2375,11 @@ export async function getEnquiryQuotationContext(enquiryId: string, email: strin
 
   const quotable = !order.quoteSelectionCompletedAt && order.status !== "CANCELLED";
 
-  const lines: RfqQuotationLine[] = order.items.map((item: any) => {
+  const lines: RfqQuotationLine[] = sortLineItemsByCartOrder(order.items, (item: any) => ({
+    sortOrder: item.sortOrder ?? null,
+    productName: item.product?.name ?? null,
+    category: item.product?.category?.name ?? null,
+  })).map((item: any) => {
     const priorQuote = item.supplierQuotes[0];
 
     let initialUnitPrice: number;

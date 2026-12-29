@@ -3,6 +3,7 @@ import {
   PurchaseOrderStatus,
   calculateLineGst,
   createSupplierAnonymizer,
+  sortLineItemsByCartOrder,
   type SupplierAnonymizer,
 } from "@matsrc/db";
 
@@ -196,7 +197,11 @@ export function serializePurchaseOrder(po: any, anonymizer: SupplierAnonymizer =
       : po.order?.deliveryAddress
         ? { name: null, addressLine: po.order.deliveryAddress, city: null, state: null, pincode: null, gstin: null }
         : null,
-    lineItems: po.lineItems.map((li: any) => buildBuyerPoLineItemView(li)),
+    lineItems: sortLineItemsByCartOrder(po.lineItems, (li: any) => ({
+      sortOrder: li.sortOrder ?? null,
+      productName: li.product?.name ?? null,
+      category: li.product?.category?.name ?? null,
+    })).map((li: any) => buildBuyerPoLineItemView(li)),
     // Uniform GST on Marked-Up Buyer Price: this JSON serialization is
     // consumed ONLY by apps/web's builder (buyer)-facing routes
     // (GET/POST/PATCH /api/builder/purchase-orders). subtotal/taxAmount/
@@ -276,7 +281,7 @@ function buildBuyerPoLineItemView(li: any) {
 export const purchaseOrderInclude = {
   supplier: { include: { user: { select: { email: true, phone: true } } } },
   builder: true,
-  lineItems: { include: { product: true } },
+  lineItems: { include: { product: { include: { category: { select: { name: true } } } } } },
   order: {
     select: {
       enquiryId: true,

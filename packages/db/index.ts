@@ -208,6 +208,9 @@ export * from "./lib/otp-login-token";
 // Deterministic PII masking & salted HMAC hashing for audit logs and message logs.
 export * from "./lib/pii-masking";
 
+// Cart-add sequence + category/product-family grouping for future orders, POs, invoices & PDFs.
+export * from "./lib/line-item-order";
+
 import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };

@@ -13,6 +13,7 @@ import {
   calculateLineGst,
   createSupplierAnonymizer,
   resolveInvoiceDisplayUnit,
+  sortLineItemsByCartOrder,
   verifyOtpChallenge,
   type SupplierAnonymizer,
 } from "@matsrc/db";
@@ -112,7 +113,11 @@ export class PurchaseOrdersService {
         name: po.builder.name,
         email: po.builder.email,
       },
-      lineItems: po.lineItems.map((li: any) => this.buildBuyerPoLineItemView(li)),
+      lineItems: sortLineItemsByCartOrder(po.lineItems, (li: any) => ({
+        sortOrder: li.sortOrder ?? null,
+        productName: li.product?.name ?? null,
+        category: li.product?.category?.name ?? null,
+      })).map((li: any) => this.buildBuyerPoLineItemView(li)),
       // Uniform GST on Marked-Up Buyer Price: this is the builder
       // (buyer)-facing serialization — see this NestJS PurchaseOrdersModule's
       // own doc comment, mirroring apps/web's lib/purchase-order-utils.ts
@@ -227,7 +232,7 @@ export class PurchaseOrdersService {
     const order = await this.prisma.order.findFirst({
       where: { id: dto.orderId, userId: user.id },
       include: {
-        items: { include: { product: true, supplier: true } },
+        items: { include: { product: { include: { category: { select: { name: true } } } }, supplier: true } },
       },
     });
 
@@ -326,7 +331,11 @@ export class PurchaseOrdersService {
           // existing OrderItem.taxRatePercent (falls back to
           // DEFAULT_TAX_RATE_PERCENT when absent — never hard-coded to a
           // single rate).
-          create: order.items.map((item) => {
+          create: sortLineItemsByCartOrder(order.items, (item) => ({
+            sortOrder: (item as any).sortOrder ?? null,
+            productName: item.product?.name ?? null,
+            category: (item.product as any)?.category?.name ?? null,
+          })).map((item) => {
             const supplierUnitPrice =
               item.supplierUnitPrice !== null && item.supplierUnitPrice !== undefined
                 ? Number(item.supplierUnitPrice)
@@ -341,6 +350,9 @@ export class PurchaseOrdersService {
             return {
               productId: item.productId,
               quantity: item.quantity,
+              ...((item as any).sortOrder !== null && (item as any).sortOrder !== undefined
+                ? { sortOrder: (item as any).sortOrder }
+                : {}),
               unitPrice: gst.unitPrice,
               tax: gst.gstAmount,
               // Persist the RATE alongside the computed amount — see

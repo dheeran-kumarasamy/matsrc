@@ -66,7 +66,7 @@ const ALLOWED_FUNCTIONAL_ROLES = new Set<string>(Object.values(AdminFunctionalRo
 function getIdleTimeoutMs(): number {
   const parsed = Number(process.env.ADMIN_SESSION_IDLE_TIMEOUT_SECONDS);
   if (Number.isFinite(parsed) && parsed >= 60 && parsed <= 3600) return parsed * 1000;
-  return 20 * 60 * 1000;
+  return 60 * 60 * 1000;
 }
 
 function getAbsTimeoutMs(): number {

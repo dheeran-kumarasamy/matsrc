@@ -29,10 +29,25 @@ export function attachAdminCsrfHeader(init?: RequestInit): RequestInit {
 }
 
 let installed = false;
+let redirectingToSignIn = false;
+
+function shouldRedirectOn401(pathname: string): boolean {
+  if (!pathname.startsWith("/api/admin/")) return false;
+  if (
+    pathname.startsWith("/api/admin/auth/") ||
+    pathname.startsWith("/api/admin/mfa/") ||
+    pathname.startsWith("/api/admin/invites/")
+  ) {
+    return false;
+  }
+  return true;
+}
 
 /**
- * Installs a lightweight client-side fetch wrapper so all same-origin mutating
- * requests to `/api/admin/*` automatically include `x-csrf-token`.
+ * Installs a lightweight client-side fetch wrapper so:
+ *  - all same-origin mutating requests to `/api/admin/*` automatically include `x-csrf-token`
+ *  - any 401 (expired/revoked session) from a protected `/api/admin/*` request cleanly redirects
+ *    back to `/sign-in?callbackUrl=<currentPath>` instead of failing silently in place.
  */
 export function installAdminCsrfFetchInterceptor(): void {
   if (installed || typeof window === "undefined" || typeof window.fetch !== "function") {
@@ -40,47 +55,59 @@ export function installAdminCsrfFetchInterceptor(): void {
   }
   installed = true;
   const originalFetch = window.fetch.bind(window);
-  window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const method = (
       init?.method ??
       (typeof input === "object" && input !== null && "method" in input ? input.method : "GET")
     ).toUpperCase();
     const isMutating = method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
-    if (!isMutating) {
-      return originalFetch(input, init);
-    }
 
     const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     let isSameOriginAdminApi = false;
+    let resolvedPathname = "";
     try {
       const resolved = new URL(urlStr, window.location.origin);
+      resolvedPathname = resolved.pathname;
       isSameOriginAdminApi =
         resolved.origin === window.location.origin && resolved.pathname.startsWith("/api/admin/");
     } catch {
       isSameOriginAdminApi = false;
     }
 
-    if (!isSameOriginAdminApi) {
-      return originalFetch(input, init);
-    }
-
-    const token = readAdminCsrfTokenFromDocument();
-    if (!token) {
-      return originalFetch(input, init);
-    }
-
-    if (input instanceof Request) {
-      const headers = new Headers(input.headers);
-      if (init?.headers) {
-        new Headers(init.headers).forEach((v, k) => headers.set(k, v));
+    let response: Response;
+    if (!isMutating || !isSameOriginAdminApi) {
+      response = await originalFetch(input, init);
+    } else {
+      const token = readAdminCsrfTokenFromDocument();
+      if (!token) {
+        response = await originalFetch(input, init);
+      } else if (input instanceof Request) {
+        const headers = new Headers(input.headers);
+        if (init?.headers) {
+          new Headers(init.headers).forEach((v, k) => headers.set(k, v));
+        }
+        if (!headers.has(ADMIN_CSRF_HEADER)) {
+          headers.set(ADMIN_CSRF_HEADER, token);
+        }
+        response = await originalFetch(new Request(input, { ...init, headers }));
+      } else {
+        response = await originalFetch(input, attachAdminCsrfHeader(init));
       }
-      if (!headers.has(ADMIN_CSRF_HEADER)) {
-        headers.set(ADMIN_CSRF_HEADER, token);
-      }
-      return originalFetch(new Request(input, { ...init, headers }));
     }
 
-    return originalFetch(input, attachAdminCsrfHeader(init));
+    if (
+      response.status === 401 &&
+      isSameOriginAdminApi &&
+      shouldRedirectOn401(resolvedPathname) &&
+      window.location.pathname !== "/sign-in" &&
+      !redirectingToSignIn
+    ) {
+      redirectingToSignIn = true;
+      const callbackUrl = `${window.location.pathname}${window.location.search}`;
+      window.location.assign(`/sign-in?callbackUrl=${encodeURIComponent(callbackUrl)}`);
+    }
+
+    return response;
   };
 }
 

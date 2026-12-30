@@ -11,6 +11,10 @@ import {
   type VendorOrderOption,
 } from "@/components/admin/AdminVendorReviewPanel";
 import { RevealPiiCard } from "@/components/admin/RevealPiiCard";
+import {
+  VendorActivityPerformancePanel,
+  type VendorActivityResponse,
+} from "@/components/admin/VendorActivityPerformancePanel";
 import { VendorDecisionActions } from "@/components/admin/VendorDecisionActions";
 import { requireMenu } from "@/lib/rbac";
 
@@ -38,7 +42,10 @@ type VendorDetailResponse = {
 export default async function VendorReviewPage({ params }: Props) {
   await requireMenu("vendors");
 
-  const vendor = await adminApiGet<VendorDetailResponse>(`/admin/vendors/${params.id}`).catch(() => null);
+  const [vendor, activity] = await Promise.all([
+    adminApiGet<VendorDetailResponse>(`/admin/vendors/${params.id}`).catch(() => null),
+    adminApiGet<VendorActivityResponse>(`/admin/vendors/${params.id}/activity`).catch(() => null),
+  ]);
 
   const documents = vendor?.kycDocuments || [];
 
@@ -77,6 +84,8 @@ export default async function VendorReviewPage({ params }: Props) {
           bisLicenceNo: vendor?.supplierProfile?.bisLicenceNo ?? null,
         }}
       />
+
+      <VendorActivityPerformancePanel activity={activity} />
 
       <AdminVendorReviewPanel
         vendorId={vendor?.id ?? params.id}

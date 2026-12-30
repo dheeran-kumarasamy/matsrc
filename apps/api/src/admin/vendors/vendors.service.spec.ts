@@ -47,7 +47,14 @@ function buildService() {
       findMany: vi.fn(),
       findFirst: vi.fn(),
     },
+    product: {
+      findMany: vi.fn(),
+    },
+    supplierPayment: {
+      findMany: vi.fn(),
+    },
     auditLog: {
+      findMany: vi.fn().mockResolvedValue([]),
       create: vi.fn().mockResolvedValue({ id: "audit-1" }),
     },
   };
@@ -298,6 +305,243 @@ describe("VendorsService", () => {
           { userId: "admin-1" }
         )
       ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe("getActivity", () => {
+    it("computes 30d vs 365d vs inception metrics, listings, orders, and timeline", async () => {
+      const { service, prisma } = buildService();
+      const now = Date.now();
+      const daysAgo = (d: number) => new Date(now - d * 24 * 60 * 60 * 1000);
+
+      prisma.user.findFirst.mockResolvedValue({
+        id: "vendor-user-1",
+        name: "Apex Steel",
+        kycStatus: "APPROVED",
+        createdAt: daysAgo(500),
+        supplierProfile: { id: "sup-1", companyName: "Apex Steel Pvt Ltd", region: "Tamil Nadu", createdAt: daysAgo(500) },
+      });
+
+      prisma.product.findMany.mockResolvedValue([
+        {
+          id: "prod-1",
+          name: "TMT 12mm",
+          brand: "Vizag",
+          grade: "Fe 550D",
+          unit: "MT",
+          basePrice: "60000.00",
+          stock: 10,
+          isActive: true,
+          isOrderable: true,
+          createdAt: daysAgo(10),
+          updatedAt: daysAgo(1),
+          category: { name: "Steel" },
+          brandRef: { name: "Vizag Steel" },
+          gradeRef: { name: "Fe 550D" },
+          _count: { priceSnapshots: 3 },
+        },
+        {
+          id: "prod-2",
+          name: "Binding Wire",
+          brand: null,
+          grade: null,
+          unit: "MT",
+          basePrice: "75000.00",
+          stock: 2,
+          isActive: false,
+          isOrderable: true,
+          createdAt: daysAgo(450),
+          updatedAt: daysAgo(200),
+          category: { name: "Steel" },
+          brandRef: null,
+          gradeRef: null,
+          _count: { priceSnapshots: 1 },
+        },
+      ]);
+
+      prisma.order.findMany.mockResolvedValue([
+        {
+          id: "ord-recent",
+          enquiryId: "EQ/2609/00010",
+          orderNumber: "OD/2609/00010",
+          status: "DELIVERED",
+          paymentStatus: "PAID",
+          selectedSupplierId: "sup-1",
+          deliveryDate: daysAgo(2),
+          createdAt: daysAgo(5),
+          items: [
+            {
+              id: "oi-1",
+              supplierId: "sup-1",
+              quantity: 2,
+              supplierUnitPrice: "60000.00",
+              unitPrice: "61000.00",
+              product: { name: "TMT 12mm", unit: "MT" },
+              candidates: [{ status: "ACCEPTED", declineReason: null, respondedAt: new Date(daysAgo(5).getTime() + 30 * 60_000), createdAt: daysAgo(5) }],
+            },
+          ],
+          supplierQuotes: [{ id: "q-1", lineItemId: "oi-1", createdAt: new Date(daysAgo(5).getTime() + 30 * 60_000) }],
+          purchaseOrders: [{ id: "po-1", poNumber: "PO-1", status: "ISSUED", approvedAt: daysAgo(4), createdAt: daysAgo(4) }],
+          supplierInvoice: {
+            id: "si-1",
+            supplierId: "sup-1",
+            status: "CONFIRMED",
+            supplierInvoiceNumber: "SI-1",
+            supplierConfirmedTotalAmount: "141600.00",
+            confirmedTotalAmount: "143960.00",
+            uploadedAt: daysAgo(3),
+            confirmedAt: daysAgo(2),
+            payments: [{ amount: "141600.00" }],
+          },
+        },
+        {
+          id: "ord-year",
+          enquiryId: "EQ/2601/00002",
+          orderNumber: null,
+          status: "CANCELLED",
+          paymentStatus: "PENDING",
+          selectedSupplierId: null,
+          deliveryDate: null,
+          createdAt: daysAgo(120),
+          items: [
+            {
+              id: "oi-2",
+              supplierId: "other-sup",
+              quantity: 1,
+              supplierUnitPrice: "59000.00",
+              unitPrice: "60000.00",
+              product: { name: "TMT 16mm", unit: "MT" },
+              candidates: [{ status: "DECLINED", declineReason: "Out of stock", respondedAt: daysAgo(119), createdAt: daysAgo(120) }],
+            },
+          ],
+          supplierQuotes: [],
+          purchaseOrders: [],
+          supplierInvoice: null,
+          ratings: [],
+        },
+        {
+          id: "ord-old",
+          enquiryId: "EQ/2501/00001",
+          orderNumber: "OD/2501/00001",
+          status: "DELIVERED",
+          paymentStatus: "PAID",
+          selectedSupplierId: "sup-1",
+          deliveryDate: daysAgo(410),
+          createdAt: daysAgo(420),
+          items: [
+            {
+              id: "oi-3",
+              supplierId: "sup-1",
+              quantity: 1,
+              supplierUnitPrice: "55000.00",
+              unitPrice: "56000.00",
+              product: { name: "TMT 10mm", unit: "MT" },
+              candidates: [],
+            },
+          ],
+          supplierQuotes: [{ id: "q-old", lineItemId: "oi-3", createdAt: new Date(daysAgo(420).getTime() + 90 * 60_000) }],
+          purchaseOrders: [],
+          supplierInvoice: null,
+          ratings: [],
+        },
+      ]);
+
+      prisma.supplierPayment.findMany.mockResolvedValue([
+        {
+          id: "pay-1",
+          supplierInvoiceId: "si-1",
+          amount: "141600.00",
+          paymentMethod: "NEFT",
+          paymentDate: daysAgo(1),
+          createdAt: daysAgo(1),
+          supplierInvoice: { orderId: "ord-recent", supplierInvoiceNumber: "SI-1" },
+        },
+      ]);
+
+      prisma.supplierRating.findMany.mockResolvedValue([
+        {
+          id: "sr-1",
+          orderId: "ord-recent",
+          deliveryRating: 5,
+          qualityRating: 4,
+          createdAt: daysAgo(1),
+          order: { enquiryId: "EQ/2609/00010", orderNumber: "OD/2609/00010" },
+        },
+      ]);
+
+      prisma.adminSupplierReview.findMany.mockResolvedValue([
+        {
+          id: "ar-1",
+          orderId: "ord-recent",
+          overallScore: "4.60",
+          createdAt: daysAgo(1),
+          order: { enquiryId: "EQ/2609/00010", orderNumber: "OD/2609/00010" },
+        },
+      ]);
+
+      const activity = await service.getActivity("vendor-user-1");
+
+      expect(activity.listingsSummary).toEqual({ total: 2, active: 1, inactive: 1 });
+      expect(activity.performance.last30Days).toMatchObject({
+        listingsCreated: 1,
+        rfqsReceived: 1,
+        quotesSubmitted: 1,
+        quoteResponseRate: 100,
+        ordersWon: 1,
+        ordersServed: 1,
+        ordersDeclined: 0,
+        fulfillmentRate: 100,
+        orderValueServed: 141600,
+        totalPaidToSupplier: 141600,
+        avgBuyerRating: 4.5,
+        buyerRatingCount: 1,
+        avgAdminRating: 4.6,
+        adminRatingCount: 1,
+        avgResponseMinutes: 30,
+      });
+      expect(activity.performance.last365Days).toMatchObject({
+        listingsCreated: 1,
+        rfqsReceived: 2,
+        quotesSubmitted: 1,
+        quoteResponseRate: 50,
+        ordersWon: 1,
+        ordersServed: 1,
+        ordersDeclined: 1,
+        orderValueServed: 141600,
+      });
+      expect(activity.performance.inception).toMatchObject({
+        listingsCreated: 2,
+        rfqsReceived: 3,
+        quotesSubmitted: 2,
+        ordersWon: 2,
+        ordersServed: 2,
+        ordersDeclined: 1,
+        fulfillmentRate: 100,
+        orderValueServed: 196600,
+        totalPaidToSupplier: 141600,
+        // (30m on ord-recent + 1440m decline on ord-year + 90m on ord-old) / 3 = 520m
+        avgResponseMinutes: 520,
+      });
+      expect(activity.orders).toHaveLength(3);
+      expect(activity.timeline.length).toBeGreaterThanOrEqual(6);
+    });
+
+    it("returns empty activity when supplierProfile is missing", async () => {
+      const { service, prisma } = buildService();
+      prisma.user.findFirst.mockResolvedValue({
+        id: "vendor-user-2",
+        name: "New Vendor",
+        kycStatus: "PENDING",
+        createdAt: new Date("2026-12-20T00:00:00Z"),
+        supplierProfile: null,
+      });
+
+      const activity = await service.getActivity("vendor-user-2");
+
+      expect(activity.supplierProfileId).toBeNull();
+      expect(activity.listings).toEqual([]);
+      expect(activity.orders).toEqual([]);
+      expect(activity.timeline).toHaveLength(1);
     });
   });
 });

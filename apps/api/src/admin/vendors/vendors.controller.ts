@@ -31,6 +31,11 @@ export class VendorsController {
     });
   }
 
+  @Get(":id/activity")
+  getActivity(@Param("id") id: string) {
+    return this.vendorsService.getActivity(id);
+  }
+
   @Patch(":id/kyc")
   @RequireStepUp(300)
   updateKyc(@Param("id") id: string, @Body() dto: UpdateVendorKycDto, @CurrentUser() user: any) {

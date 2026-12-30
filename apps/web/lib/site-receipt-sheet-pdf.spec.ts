@@ -100,6 +100,12 @@ describe("renderSiteReceiptSheetPdf (apps/web Delivery Challan)", () => {
       expect(textRendered).not.toContain("Remarks");
       expect(textRendered).toContain("Quantity");
 
+      // 7b. Weight in KGS shown under MT line item; non-weight BAG item has no KGS conversion;
+      // mixed-unit total labels clearly as weight items only.
+      expect(textRendered).toContain("(5,500 KGS)");
+      expect(textRendered).not.toContain("(1,50,000 KGS)");
+      expect(textRendered).toContain("Total Weight (MT / KGS items)");
+
       // 8. Strict Financial Privacy
       expect(fullText).not.toContain("₹");
       expect(fullText).not.toContain("Rs.");
@@ -107,6 +113,44 @@ describe("renderSiteReceiptSheetPdf (apps/web Delivery Challan)", () => {
       expect(fullText).not.toMatch(/\bunit\s*price\b/i);
       expect(fullText).not.toMatch(/\btotal\s*amount\b/i);
       expect(fullText).not.toMatch(/\bsubtotal\b/i);
+    } finally {
+      textSpy.mockRestore();
+    }
+  });
+
+  it("4. Renders exact tonnes + KGS totals without floating-point drift for all-weight Delivery Challans", async () => {
+    const textRendered: string[] = [];
+    const originalText = PDFDocument.prototype.text;
+    const textSpy = vi.spyOn(PDFDocument.prototype, "text").mockImplementation(function (
+      this: any,
+      text: any,
+      ...args: any[]
+    ) {
+      if (typeof text === "string") {
+        textRendered.push(text);
+      }
+      return originalText.apply(this, [text, ...args] as any);
+    });
+
+    try {
+      await renderSiteReceiptSheetPdf({
+        ...sampleData,
+        items: [
+          { slNo: 1, productName: "Binding Wire", description: null, specification: "HSN: 6810", unit: "TON", invoiceQuantity: 0.05 },
+          { slNo: 2, productName: "Vizag Steel 20mm", description: null, specification: "HSN: 7214", unit: "MT", invoiceQuantity: 0.18 },
+          { slNo: 3, productName: "Vizag Steel 16mm", description: null, specification: "HSN: 7214", unit: "TON", invoiceQuantity: 0.38 },
+          { slNo: 4, productName: "Vizag Steel 12mm", description: null, specification: "HSN: 7214", unit: "TON", invoiceQuantity: 0.84 },
+          { slNo: 5, productName: "Vizag Steel 10mm", description: null, specification: "HSN: 7214", unit: "TON", invoiceQuantity: 1.56 },
+          { slNo: 6, productName: "Vizag Steel 8mm", description: null, specification: "HSN: 7214", unit: "TON", invoiceQuantity: 0.45 },
+        ],
+      });
+
+      expect(textRendered).toContain("(50 KGS)");
+      expect(textRendered).toContain("(1,560 KGS)");
+      expect(textRendered).toContain("Total Weight");
+      expect(textRendered).toContain("3.46");
+      expect(textRendered).toContain("(3,460 KGS)");
+      expect(textRendered.some((t) => t.includes("3.460000"))).toBe(false);
     } finally {
       textSpy.mockRestore();
     }

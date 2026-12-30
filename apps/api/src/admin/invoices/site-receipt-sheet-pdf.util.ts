@@ -8,6 +8,62 @@ export type { SiteReceiptSheetData, DeliveryChallanData, DeliveryChallanItem } f
 
 const OLIVE_ACCENT = "#4A4A4A";
 
+const TONNE_UNITS = new Set(["MT", "MTS", "TON", "TONS", "TONNE", "TONNES", "TNE"]);
+const KG_UNITS = new Set(["KG", "KGS", "KILOGRAM", "KILOGRAMS"]);
+
+function normalizeUnit(unit: string | null | undefined): string {
+  return String(unit || "").trim().toUpperCase();
+}
+
+function isTonneUnit(unit: string | null | undefined): boolean {
+  return TONNE_UNITS.has(normalizeUnit(unit));
+}
+
+function isKgUnit(unit: string | null | undefined): boolean {
+  return KG_UNITS.has(normalizeUnit(unit));
+}
+
+function formatTonnes(value: number): string {
+  return value.toLocaleString("en-IN", { maximumFractionDigits: 4 });
+}
+
+function formatKgs(value: number): string {
+  return value.toLocaleString("en-IN", { maximumFractionDigits: 3 });
+}
+
+function computeWeightSummary(items: DeliveryChallanItem[]): {
+  hasWeightItems: boolean;
+  hasNonWeightItems: boolean;
+  totalTonnes: number;
+  totalKgs: number;
+} {
+  let hasWeightItems = false;
+  let hasNonWeightItems = false;
+  // Scale to 1/1,000,000 of a tonne (i.e. 1/1,000 of a kg) using integer math
+  // to avoid floating-point drift such as 3.4600000000000004.
+  let scaledKgs = 0;
+
+  for (const item of items) {
+    const qty = Number.isFinite(item.invoiceQuantity) ? item.invoiceQuantity : 0;
+    if (isTonneUnit(item.unit)) {
+      hasWeightItems = true;
+      scaledKgs += Math.round(qty * 1_000_000);
+    } else if (isKgUnit(item.unit)) {
+      hasWeightItems = true;
+      scaledKgs += Math.round(qty * 1_000);
+    } else {
+      hasNonWeightItems = true;
+    }
+  }
+
+  return {
+    hasWeightItems,
+    hasNonWeightItems,
+    totalTonnes: scaledKgs / 1_000_000,
+    totalKgs: scaledKgs / 1_000,
+  };
+}
+
 /**
  * Renders a clean, professional, A4 printable Delivery Challan (DC) PDF (apps/api).
  * Synchronized with apps/web/lib/site-receipt-sheet-pdf.ts.
@@ -115,8 +171,8 @@ export function renderSiteReceiptSheetPdf(data: SiteReceiptSheetData): Promise<B
       sl: startX,
       product: startX + 30,
       spec: startX + 275,
-      unit: startX + 385,
-      qty: startX + 445,
+      unit: startX + 375,
+      qty: startX + 425,
     };
 
     function drawTableHeader(y: number) {
@@ -126,9 +182,9 @@ export function renderSiteReceiptSheetPdf(data: SiteReceiptSheetData): Promise<B
       doc.fontSize(8.5).fillColor("#334155");
       doc.text("S.No", colX.sl + 4, y + 6, { width: 22, align: "center" });
       doc.text("Material / Description", colX.product + 4, y + 6, { width: 235, align: "left" });
-      doc.text("Specification / Code", colX.spec + 4, y + 6, { width: 100, align: "left" });
-      doc.text("Unit", colX.unit + 4, y + 6, { width: 50, align: "center" });
-      doc.text("Quantity", colX.qty + 4, y + 6, { width: 70, align: "right" });
+      doc.text("Specification / Code", colX.spec + 4, y + 6, { width: 92, align: "left" });
+      doc.text("Unit", colX.unit + 4, y + 6, { width: 42, align: "center" });
+      doc.text("Quantity", colX.qty + 4, y + 6, { width: 90, align: "right" });
 
       return y + 22;
     }
@@ -137,9 +193,10 @@ export function renderSiteReceiptSheetPdf(data: SiteReceiptSheetData): Promise<B
 
     // Render Table Line Items
     for (const item of data.items) {
+      const showKgInBrackets = isTonneUnit(item.unit);
       const prodText = item.description ? `${item.productName}\n${item.description}` : item.productName;
       const prodH = doc.heightOfString(prodText, { width: 235 });
-      const rowHeight = Math.max(prodH + 10, 26);
+      const rowHeight = Math.max(prodH + 10, showKgInBrackets ? 34 : 26);
 
       if (currentY + rowHeight > pageBottomLimit) {
         doc.addPage();
@@ -158,17 +215,73 @@ export function renderSiteReceiptSheetPdf(data: SiteReceiptSheetData): Promise<B
       }
 
       doc.fontSize(8).fillColor("#475569");
-      doc.text(item.specification || "-", colX.spec + 4, currentY + 6, { width: 100 });
-      doc.text(item.unit, colX.unit + 4, currentY + 6, { width: 50, align: "center" });
+      doc.text(item.specification || "-", colX.spec + 4, currentY + 6, { width: 92 });
+      doc.text(item.unit, colX.unit + 4, currentY + 6, { width: 42, align: "center" });
 
       doc.fontSize(8.5).fillColor("#0f172a").text(
-        item.invoiceQuantity.toLocaleString("en-IN", { maximumFractionDigits: 3 }),
+        formatTonnes(item.invoiceQuantity),
         colX.qty + 4,
         currentY + 6,
-        { width: 70, align: "right" }
+        { width: 90, align: "right" }
       );
+      if (showKgInBrackets) {
+        const qtyKg = Math.round(item.invoiceQuantity * 1_000_000) / 1_000;
+        doc.fontSize(7.5).fillColor("#64748b").text(
+          `(${formatKgs(qtyKg)} KGS)`,
+          colX.qty + 4,
+          currentY + 18,
+          { width: 90, align: "right" }
+        );
+      }
 
       currentY += rowHeight;
+    }
+
+    // Bottom Total Weight Row (Tonnes + KGS) — applies retroactively to all DCs with weight items
+    const weightSummary = computeWeightSummary(data.items);
+    if (weightSummary.hasWeightItems) {
+      const totalRowHeight = 34;
+      if (currentY + totalRowHeight > pageBottomLimit) {
+        doc.addPage();
+        drawHeader();
+        currentY = 108;
+        currentY = drawTableHeader(currentY);
+      }
+
+      doc.rect(startX, currentY, pageWidth, totalRowHeight).fillColor("#F8FAFC").fill();
+      doc.rect(startX, currentY, pageWidth, totalRowHeight).strokeColor("#CBD5E1").stroke();
+
+      const totalLabel = weightSummary.hasNonWeightItems
+        ? "Total Weight (MT / KGS items)"
+        : "Total Weight";
+      doc.fontSize(8.5).fillColor("#0f172a").text(
+        totalLabel,
+        colX.sl + 4,
+        currentY + 11,
+        { width: colX.unit - colX.sl - 10, align: "right" }
+      );
+      doc.fontSize(8).fillColor("#475569").text("MT", colX.unit + 4, currentY + 6, {
+        width: 42,
+        align: "center",
+      });
+      doc.fontSize(7.5).fillColor("#64748b").text("(KGS)", colX.unit + 4, currentY + 18, {
+        width: 42,
+        align: "center",
+      });
+      doc.fontSize(8.5).fillColor("#0f172a").text(
+        formatTonnes(weightSummary.totalTonnes),
+        colX.qty + 4,
+        currentY + 6,
+        { width: 90, align: "right" }
+      );
+      doc.fontSize(7.5).fillColor("#475569").text(
+        `(${formatKgs(weightSummary.totalKgs)} KGS)`,
+        colX.qty + 4,
+        currentY + 18,
+        { width: 90, align: "right" }
+      );
+
+      currentY += totalRowHeight;
     }
 
     // Page numbering in footer

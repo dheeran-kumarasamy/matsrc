@@ -1,10 +1,13 @@
 import { Injectable } from "@nestjs/common";
 import {
+  buildOrderMarginReportData,
   buildSupplierRatesReportData,
   parseFilterDateEnd,
   parseFilterDateStart,
+  parseSelectedMarginFieldsParam,
   parseSelectedOrderIdsParam,
   parseSelectedReportFieldsParam,
+  type OrderMarginReportResult,
   type RatesReportMode,
   type SupplierRatesReportResult,
 } from "@matsrc/db";
@@ -20,6 +23,16 @@ export type SupplierRatesReportQueryParams = {
   maskBuyer?: string;
   includeCandidateRates?: string;
   reportMode?: RatesReportMode;
+};
+
+export type OrderMarginsReportQueryParams = {
+  dateFrom?: string;
+  dateTo?: string;
+  status?: string;
+  orderIds?: string;
+  fields?: string;
+  maskSupplier?: string;
+  maskBuyer?: string;
 };
 
 function parseBoolParam(raw?: string): boolean {
@@ -132,6 +145,106 @@ export class AdminReportsService {
       maskSupplier,
       maskBuyer,
       includeCandidateRates,
+    };
+  }
+
+  async getOrderMarginsReport(params: OrderMarginsReportQueryParams): Promise<{
+    report: OrderMarginReportResult;
+    maskSupplier: boolean;
+    maskBuyer: boolean;
+  }> {
+    const fromDate = parseFilterDateStart(params.dateFrom);
+    const toDate = parseFilterDateEnd(params.dateTo);
+
+    const where: Record<string, any> = {};
+    if (fromDate || toDate) {
+      where.createdAt = {
+        ...(fromDate ? { gte: fromDate } : {}),
+        ...(toDate ? { lte: toDate } : {}),
+      };
+    }
+
+    const normalizedStatus = params.status?.trim();
+    if (normalizedStatus === "ACTIVE") {
+      where.status = { not: "CANCELLED" };
+    } else if (normalizedStatus && normalizedStatus !== "ALL") {
+      where.status = normalizedStatus;
+    }
+
+    const orders = await this.prisma.order.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        enquiryId: true,
+        orderNumber: true,
+        status: true,
+        createdAt: true,
+        userId: true,
+        user: { select: { id: true, name: true, email: true } },
+        selectedSupplierId: true,
+        selectedSupplier: { select: { id: true, companyName: true } },
+        totalAmount: true,
+        taxAmount: true,
+        finalPayableAmount: true,
+        freightCharges: true,
+        loadingCharges: true,
+        unloadingCharges: true,
+        otherCharges: true,
+        items: {
+          select: {
+            id: true,
+            quantity: true,
+            unitPrice: true,
+            supplierUnitPrice: true,
+            taxRatePercent: true,
+            supplier: { select: { id: true, companyName: true } },
+          },
+        },
+        invoice: {
+          select: {
+            id: true,
+            invoiceNumber: true,
+            status: true,
+            subtotal: true,
+            taxableValue: true,
+            taxAmount: true,
+            totalAmount: true,
+            roundingAdjustment: true,
+          },
+        },
+        supplierInvoice: {
+          select: {
+            id: true,
+            status: true,
+            supplierInvoiceNumber: true,
+            confirmedTaxableValue: true,
+            confirmedTaxAmount: true,
+            confirmedTotalAmount: true,
+            supplierConfirmedTaxableValue: true,
+            supplierConfirmedTaxAmount: true,
+            supplierConfirmedTotalAmount: true,
+          },
+        },
+      },
+    });
+
+    const maskSupplier = parseBoolParam(params.maskSupplier);
+    const maskBuyer = parseBoolParam(params.maskBuyer);
+    const selectedOrderIds = parseSelectedOrderIdsParam(params.orderIds);
+    const fields = params.fields?.trim() ? parseSelectedMarginFieldsParam(params.fields) : undefined;
+
+    const report = buildOrderMarginReportData(orders as any[], {
+      maskSupplier,
+      maskBuyer,
+      selectedOrderIds,
+      fields,
+    });
+
+    return {
+      report,
+      maskSupplier,
+      maskBuyer,
     };
   }
 }

@@ -219,4 +219,93 @@ describe("AdminReportsService & AdminReportsController", () => {
     expect(buyerPdfRes.headers["Content-Disposition"]).toContain("buyer-delivered-rates-report");
     expect(Buffer.isBuffer(buyerPdfRes.payload)).toBe(true);
   });
+
+  it("previews and exports per-order margin report (excl. and incl. GST) as CSV and PDF", async () => {
+    const marginOrders = [
+      {
+        id: "ord-m1",
+        enquiryId: "EQ/2609/00012",
+        orderNumber: null,
+        status: "DELIVERED",
+        createdAt: new Date("2026-12-20T00:00:00Z"),
+        userId: "buyer-1",
+        user: { id: "buyer-1", name: "Plumeria Infra", email: "buyer@example.com" },
+        selectedSupplierId: "sup-1",
+        selectedSupplier: { id: "sup-1", companyName: "Pioneer Steel" },
+        totalAmount: "215740.50",
+        taxAmount: "39769.29",
+        finalPayableAmount: "260709.79",
+        freightCharges: "4300.00",
+        loadingCharges: "900.00",
+        unloadingCharges: "0.00",
+        otherCharges: "0.00",
+        items: [],
+        invoice: {
+          id: "inv-9",
+          invoiceNumber: "IN/2609/00009",
+          status: "GENERATED",
+          subtotal: "216343.00",
+          taxableValue: "222843.00",
+          taxAmount: "40111.74",
+          totalAmount: "262955.00",
+          roundingAdjustment: "0.26",
+        },
+        supplierInvoice: {
+          id: "si-9",
+          status: "CONFIRMED",
+          supplierInvoiceNumber: "SUP-9",
+          confirmedTaxableValue: "219775.00",
+          confirmedTaxAmount: "39559.50",
+          confirmedTotalAmount: "259334.50",
+          supplierConfirmedTaxableValue: "218441.00",
+          supplierConfirmedTaxAmount: "39319.38",
+          supplierConfirmedTotalAmount: "257760.00",
+        },
+      },
+    ];
+    const findMany = vi.fn().mockResolvedValue(marginOrders);
+    const service = new AdminReportsService({ order: { findMany } } as any);
+    const controller = new AdminReportsController(service);
+
+    const preview = await controller.previewOrderMargins(undefined, undefined, "ACTIVE");
+    expect(findMany.mock.calls[0][0].where.status).toEqual({ not: "CANCELLED" });
+    expect(preview.rows).toHaveLength(1);
+    expect(preview.rows[0].marginExclGst).toBe(4402);
+    expect(preview.rows[0].marginInclGst).toBe(5195);
+    expect(preview.rows[0].gstDelta).toBe(792.36);
+
+    const makeRes = () => {
+      const headers: Record<string, string> = {};
+      let payload: any = null;
+      return {
+        headers,
+        get payload() {
+          return payload;
+        },
+        setHeader: vi.fn((k: string, v: string) => {
+          headers[k] = v;
+        }),
+        send: vi.fn((body: any) => {
+          payload = body;
+        }),
+      };
+    };
+
+    const csvRes = makeRes();
+    await controller.exportOrderMargins(csvRes as any, "csv", undefined, undefined, "ACTIVE", undefined, undefined, "1", "1");
+    expect(csvRes.headers["Content-Disposition"]).toContain("order-margins-report");
+    expect(String(csvRes.payload)).toContain("4402.00");
+    expect(String(csvRes.payload)).toContain("5195.00");
+    expect(String(csvRes.payload)).toContain("Supplier 1");
+    expect(String(csvRes.payload)).not.toContain("Pioneer Steel");
+
+    const pdfRes = makeRes();
+    await controller.exportOrderMargins(pdfRes as any, "pdf", undefined, undefined, "ACTIVE");
+    expect(pdfRes.headers["Content-Type"]).toBe("application/pdf");
+    expect(Buffer.isBuffer(pdfRes.payload)).toBe(true);
+    expect(pdfRes.payload.subarray(0, 5).toString("ascii")).toBe("%PDF-");
+
+    const badRes = makeRes();
+    await expect(controller.exportOrderMargins(badRes as any, "xlsx")).rejects.toThrow(BadRequestException);
+  });
 });

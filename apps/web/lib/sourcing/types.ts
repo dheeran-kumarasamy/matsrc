@@ -187,6 +187,13 @@ export type SourcingSupplierCandidate = {
   /** Does the listing match the requested brand/spec exactly? */
   specificationMatch: boolean;
   verifiedBadge: boolean;
+  /** Optional distance / service-area / freight metadata (additive). */
+  distanceKm?: number | null;
+  distanceSource?: string | null;
+  freightSource?: string | null;
+  servesArea?: boolean | null;
+  serviceCoverageReason?: string | null;
+  freightPerKmPerMtApplied?: number | null;
 };
 
 /** Deterministic landed-cost breakdown (§7). Never computed by the LLM. */

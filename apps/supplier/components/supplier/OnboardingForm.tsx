@@ -5,6 +5,11 @@ import { useRouter } from "next/navigation";
 import { submitKycDocument, saveBusinessInfo, submitOnboarding } from "@/app/(supplier)/onboarding/actions";
 import { validatePhoneFormat, getPhoneErrorMessage } from "@/lib/phone-validator";
 import type { KycDocStatus } from "@/lib/supplier-data";
+import {
+  ServiceAreaFields,
+  type ServiceAreaFormValue,
+  type ServiceDistrictOption,
+} from "./ServiceAreaFields";
 
 type BusinessInfo = {
   companyName: string;
@@ -12,9 +17,10 @@ type BusinessInfo = {
   phone: string;
   whatsappNumber: string;
   bisLicenceNo: string;
-};
+} & ServiceAreaFormValue;
 
 type InitialData = BusinessInfo & {
+  availableDistricts: ServiceDistrictOption[];
   kycStatus: "PENDING" | "APPROVED" | "REJECTED";
   docs: KycDocStatus[];
 };
@@ -27,7 +33,11 @@ function deriveInitialStep(d: InitialData): number {
   const step1Done =
     d.companyName.trim() &&
     d.companyName !== "New Supplier" &&
-    d.phone.trim();
+    d.phone.trim() &&
+    d.dispatchDistrictId &&
+    d.serviceAreaMode &&
+    d.serviceAreas.length > 0 &&
+    (d.serviceAreaMode !== "RADIUS_AROUND_ORIGIN" || Number(d.serviceRadiusKm) > 0);
   if (!step1Done) return 0;
   const requiredDocs = d.docs.filter((doc) => doc.required);
   const step2Done = requiredDocs.every((doc) => !!doc.fileUrl);
@@ -55,6 +65,13 @@ export function OnboardingForm({ initial }: Props) {
     phone: initial.phone,
     whatsappNumber: initial.whatsappNumber,
     bisLicenceNo: initial.bisLicenceNo,
+    dispatchDistrictId: initial.dispatchDistrictId ?? "",
+    dispatchPincode: initial.dispatchPincode ?? "",
+    serviceAreaMode: initial.serviceAreaMode ?? "",
+    serviceRadiusKm: initial.serviceRadiusKm ?? "",
+    defaultFreightPerKmPerMt: initial.defaultFreightPerKmPerMt ?? "",
+    servesAllDistricts: Boolean(initial.servesAllDistricts),
+    serviceAreas: initial.serviceAreas ?? [],
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isPending, startTransition] = useTransition();
@@ -81,13 +98,33 @@ export function OnboardingForm({ initial }: Props) {
     if (bizInfo.whatsappNumber?.trim() && !validatePhoneFormat(bizInfo.whatsappNumber)) {
       errs.whatsappNumber = "Invalid WhatsApp number format";
     }
+
+    if (!bizInfo.dispatchDistrictId) {
+      errs.dispatchDistrictId = "Required";
+    }
+    if (!bizInfo.serviceAreaMode) {
+      errs.serviceAreaMode = "Please confirm strict areas or radius";
+    }
+    if (
+      bizInfo.serviceAreaMode === "RADIUS_AROUND_ORIGIN" &&
+      (!bizInfo.serviceRadiusKm || Number(bizInfo.serviceRadiusKm) <= 0)
+    ) {
+      errs.serviceRadiusKm = "Enter a valid radius in km";
+    }
+    if (bizInfo.serviceAreas.length === 0) {
+      errs.serviceAreas = "Select at least one serviceable area";
+    }
     
     setErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
     startTransition(async () => {
-      await saveBusinessInfo(bizInfo);
-      setStep(1);
+      try {
+        await saveBusinessInfo(bizInfo);
+        setStep(1);
+      } catch (err: any) {
+        setErrors({ form: err?.message || "Unable to save business details." });
+      }
     });
   }
 
@@ -302,6 +339,34 @@ export function OnboardingForm({ initial }: Props) {
                 placeholder="e.g. CM/L-12345678"
                 className={INPUT_CLS}
               />
+            </div>
+
+            <div className="sm:col-span-2">
+              <ServiceAreaFields
+                districts={initial.availableDistricts ?? []}
+                value={{
+                  dispatchDistrictId: bizInfo.dispatchDistrictId,
+                  dispatchPincode: bizInfo.dispatchPincode,
+                  serviceAreaMode: bizInfo.serviceAreaMode,
+                  serviceRadiusKm: bizInfo.serviceRadiusKm,
+                  defaultFreightPerKmPerMt: bizInfo.defaultFreightPerKmPerMt,
+                  servesAllDistricts: bizInfo.servesAllDistricts,
+                  serviceAreas: bizInfo.serviceAreas,
+                }}
+                errors={errors}
+                onChange={(next) => {
+                  setErrors((prev) => ({
+                    ...prev,
+                    dispatchDistrictId: "",
+                    serviceAreaMode: "",
+                    serviceRadiusKm: "",
+                    serviceAreas: "",
+                    form: "",
+                  }));
+                  setBizInfo((prev) => ({ ...prev, ...next }));
+                }}
+              />
+              {errors.form ? <p className="mt-2 text-xs text-red-600">{errors.form}</p> : null}
             </div>
           </div>
 

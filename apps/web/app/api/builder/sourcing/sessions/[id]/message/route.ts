@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { getOrCreateBuilder, getUserCtx } from "@/lib/builder-db";
+import { getOrCreateBuilder, getUserCtx, prisma } from "@/lib/builder-db";
 import { runSourcingTurn } from "@/lib/sourcing/pipeline";
 import { checkRateLimit } from "@/lib/sourcing/rate-limit";
 import {
@@ -71,8 +71,23 @@ export async function POST(request: Request, { params }: { params: { id: string 
       );
     }
 
+    const siteRow = session.siteId
+      ? await prisma.site.findUnique({
+          where: { id: session.siteId },
+          select: { lat: true, lng: true },
+        })
+      : null;
+    const siteCoords =
+      siteRow?.lat != null && siteRow?.lng != null
+        ? { lat: siteRow.lat, lng: siteRow.lng }
+        : null;
+
     const started = Date.now();
-    const result = await runSourcingTurn({ message, existing: session.requirement });
+    const result = await runSourcingTurn({
+      message,
+      existing: session.requirement,
+      siteCoords,
+    });
 
     // Persist the transcript and the tool snapshots so the session is resumable.
     const conversation: SourcingTurn[] = [

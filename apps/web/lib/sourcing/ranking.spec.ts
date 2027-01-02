@@ -4,8 +4,9 @@
 
 import { describe, expect, it } from "vitest";
 
+import { calculateFreightPerKmPerMt } from "@matsrc/db";
 import { calculateLandedCost } from "./landed-cost";
-import { canRecommend, rankSuppliers, recommendationHeadline, type RankingCandidate } from "./ranking";
+import { canRecommend, rankSuppliers, recommendationHeadline, WEIGHTS, type RankingCandidate } from "./ranking";
 import type { SourcingSupplierCandidate } from "./types";
 
 function candidate(
@@ -246,5 +247,90 @@ describe("rankSuppliers — unpriced options and recommendation gating", () => {
       "Freight not included — no verified freight rate for this route"
     );
     expect(ranked[0].dataGaps).toContain("freight");
+  });
+});
+
+describe("rankSuppliers — distance & ₹/km per MT transport", () => {
+  it("uses 45/15/15/15/10 scoring weights summing to 100", () => {
+    expect(WEIGHTS).toEqual({
+      landedCost: 45,
+      distanceProximity: 15,
+      deliverySpeed: 15,
+      reliability: 15,
+      specificationMatch: 10,
+    });
+    expect(
+      WEIGHTS.landedCost +
+        WEIGHTS.distanceProximity +
+        WEIGHTS.deliverySpeed +
+        WEIGHTS.reliability +
+        WEIGHTS.specificationMatch
+    ).toBe(100);
+  });
+
+  it("ranks a closer higher-base-price supplier ahead of a cheaper distant supplier after ₹/km/MT freight", () => {
+    // 10 MT order; ₹5/km per MT transport rate
+    // Nearby: ₹55,000/MT, 20 km -> freight ₹1,000 -> material ₹550,000 -> ₹551,000 pre-tax
+    // Distant: ₹54,500/MT, 200 km -> freight ₹10,000 -> material ₹545,000 -> ₹555,000 pre-tax
+    const nearFreight = calculateFreightPerKmPerMt({
+      ratePerKmPerMt: 5,
+      distanceKm: 20,
+      quantity: 10,
+      unit: "tonnes",
+    });
+    const farFreight = calculateFreightPerKmPerMt({
+      ratePerKmPerMt: 5,
+      distanceKm: 200,
+      quantity: 10,
+      unit: "tonnes",
+    });
+    expect(nearFreight).toBe(1000);
+    expect(farFreight).toBe(10000);
+
+    const ranked = rankSuppliers([
+      {
+        candidate: candidate({
+          supplierId: "far",
+          supplierName: "Distant Steel",
+          unit: "tonnes",
+          basePrice: 54500,
+          distanceKm: 200,
+          distanceSource: "GOOGLE_ROUTES",
+          freightSource: "SUPPLIER_DEFAULT_RATE",
+          freightPerKmPerMtApplied: 5,
+        }),
+        landedCost: calculateLandedCost({
+          quantity: 10,
+          unitMaterialPrice: 54500,
+          freightCost: farFreight,
+          includeTax: false,
+        }),
+      },
+      {
+        candidate: candidate({
+          supplierId: "near",
+          supplierName: "Nearby Steel",
+          unit: "tonnes",
+          basePrice: 55000,
+          distanceKm: 20,
+          distanceSource: "HAVERSINE_ESTIMATE",
+          freightSource: "SUPPLIER_DISTRICT_RATE",
+          freightPerKmPerMtApplied: 5,
+        }),
+        landedCost: calculateLandedCost({
+          quantity: 10,
+          unitMaterialPrice: 55000,
+          freightCost: nearFreight,
+          includeTax: false,
+        }),
+      },
+    ]);
+
+    expect(ranked[0].supplierName).toBe("Nearby Steel");
+    expect(ranked[0].landedCost.estimatedLandedCost).toBe(551000);
+    expect(ranked[1].landedCost.estimatedLandedCost).toBe(555000);
+    expect(ranked[0].reasons).toContain("Approx. 20 km from dispatch (est. road distance)");
+    expect(ranked[0].reasons).toContain("Transport calculated from supplier's ₹/km per MT rate");
+    expect(ranked[1].reasons).toContain("Approx. 200 km from dispatch (road distance)");
   });
 });

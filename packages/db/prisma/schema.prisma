@@ -645,6 +645,11 @@ model TaxSetting {
 // M02 Product Catalogue + M07 Supplier Portal
 // ─────────────────────────────────────────────
 
+enum SupplierServiceAreaMode {
+  STRICT_AREAS
+  RADIUS_AROUND_ORIGIN
+}
+
 model SupplierProfile {
   id            String   @id @default(cuid())
   userId        String   @unique
@@ -685,6 +690,52 @@ model SupplierProfile {
   // without this filled in simply won't contribute to regional grouping
   // until they set it (e.g. via onboarding/profile settings).
   region String?
+
+  // Structured dispatch origin & serviceable area confirmation (additive;
+  // nullable for legacy suppliers until they update profile/onboarding).
+  dispatchDistrictId       String?
+  dispatchDistrict         PricingDistrict?        @relation("SupplierDispatchDistrict", fields: [dispatchDistrictId], references: [id])
+  dispatchAddressLine      String?
+  dispatchCity             String?
+  dispatchPincode          String?
+  dispatchLat              Float?
+  dispatchLng              Float?
+  serviceAreaMode          SupplierServiceAreaMode?
+  serviceRadiusKm          Int?
+  defaultFreightPerKmPerMt Decimal?                @db.Decimal(10, 2)
+  servesAllDistricts       Boolean                 @default(false)
+  serviceAreas             SupplierServiceArea[]
+}
+
+model SupplierServiceArea {
+  id                    String          @id @default(cuid())
+  supplierId            String
+  supplier              SupplierProfile @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  districtId            String
+  district              PricingDistrict @relation(fields: [districtId], references: [id])
+  freightPerKmPerMt     Decimal?        @db.Decimal(10, 2)
+  estimatedDeliveryDays Int?
+  isActive              Boolean         @default(true)
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  @@unique([supplierId, districtId])
+  @@index([districtId, isActive])
+  @@index([supplierId])
+}
+
+model RouteDistanceCache {
+  id              String   @id @default(cuid())
+  originKey       String
+  destKey         String
+  roadDistanceKm  Float
+  durationMinutes Int?
+  provider        String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([originKey, destKey])
+  @@index([updatedAt])
 }
 
 model Category {
@@ -3572,10 +3623,12 @@ model PricingDistrict {
   /// great-circle distance — populate from a routing API, not lat/long math.
   anchorRoadDistanceKm Int?
 
-  endpoints    PricingSourceEndpoint[]
-  observations PricingObservation[]
-  dailyPrices  PricingDistrictPriceDaily[]
-  trends       PricingTrendMonthly[]
+  endpoints         PricingSourceEndpoint[]
+  observations      PricingObservation[]
+  dailyPrices       PricingDistrictPriceDaily[]
+  trends            PricingTrendMonthly[]
+  dispatchSuppliers SupplierProfile[]           @relation("SupplierDispatchDistrict")
+  serviceAreas      SupplierServiceArea[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

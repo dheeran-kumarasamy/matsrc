@@ -8,7 +8,7 @@ import { getSupplierProfileData, getSupplierRatingsSummaryData } from "@/lib/sup
 
 export default async function SupplierProfilePage() {
   const { email } = await requireSupplierSession();
-  const [{ profile, kycItems }, ratingsSummary] = await Promise.all([
+  const [{ profile, kycItems, availableDistricts }, ratingsSummary] = await Promise.all([
     getSupplierProfileData(email),
     getSupplierRatingsSummaryData(email),
   ]);
@@ -16,7 +16,7 @@ export default async function SupplierProfilePage() {
   return (
     <div className="space-y-6">
       <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
-        <ProfileForm initial={profile} />
+        <ProfileForm initial={profile} availableDistricts={availableDistricts} />
 
         <KycStatusPanel items={kycItems} />
       </div>

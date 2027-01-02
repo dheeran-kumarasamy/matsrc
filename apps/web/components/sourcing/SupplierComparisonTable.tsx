@@ -4,6 +4,8 @@ import { AlertTriangle, BadgeCheck } from "lucide-react";
 import {
   describeDataGaps,
   describeLocality,
+  formatDistanceLabel,
+  formatFreightSummary,
   formatInr,
   needsFreightDisclosure,
   type StoredRecommendationView,
@@ -65,8 +67,13 @@ function ComparisonRow({
 
       <td className="px-4 py-3 text-right font-medium text-slate-800">
         {formatInr(row.estimatedLandedCost)}
-        {row.dataGaps.includes("freight") && row.estimatedLandedCost !== null && (
-          <div className="text-[11px] font-normal text-[color:var(--posh-fg)]">excl. freight</div>
+        {formatFreightSummary(row) ? (
+          <div className="text-[11px] font-normal text-slate-500">{formatFreightSummary(row)}</div>
+        ) : (
+          row.dataGaps.includes("freight") &&
+          row.estimatedLandedCost !== null && (
+            <div className="text-[11px] font-normal text-[color:var(--posh-fg)]">excl. freight</div>
+          )
         )}
       </td>
 
@@ -96,6 +103,11 @@ function ComparisonRow({
           <span className="text-slate-400">No verified data</span>
         ) : (
           `${row.deliveryDays} day${row.deliveryDays === 1 ? "" : "s"}`
+        )}
+        {formatDistanceLabel(row.distanceKm, row.distanceSource) && (
+          <div className="text-[11px] text-slate-500">
+            {formatDistanceLabel(row.distanceKm, row.distanceSource)}
+          </div>
         )}
       </td>
 

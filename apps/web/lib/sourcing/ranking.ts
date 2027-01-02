@@ -6,11 +6,12 @@
 //
 // SCORING MODEL (transparent, weighted, 0-100):
 //
-//   landedCost      50 pts  — cheapest COMPARABLE landed cost gets full marks,
-//                             others scale linearly against the cheapest.
-//   deliverySpeed   20 pts  — fastest known delivery gets full marks.
-//   reliability     20 pts  — historical SupplierRating, 0-5 scaled to 0-20.
-//   specMatch       10 pts  — exact brand/spec match.
+//   landedCost         45 pts  — cheapest COMPARABLE landed cost gets full marks,
+//                                others scale linearly against the cheapest.
+//   distanceProximity  15 pts  — closest dispatch distance gets full marks.
+//   deliverySpeed      15 pts  — fastest known delivery gets full marks.
+//   reliability        15 pts  — historical SupplierRating, 0-5 scaled to 0-15.
+//   specMatch          10 pts  — exact brand/spec match.
 //
 // A factor whose data is MISSING contributes 0 and is recorded in `dataGaps` —
 // it is never imputed to an average or a favourable default, because that
@@ -29,14 +30,19 @@ import type {
 } from "./types";
 
 export const WEIGHTS = {
-  landedCost: 50,
-  deliverySpeed: 20,
-  reliability: 20,
+  landedCost: 45,
+  distanceProximity: 15,
+  deliverySpeed: 15,
+  reliability: 15,
   specificationMatch: 10,
 } as const;
 
 export const MAX_SCORE =
-  WEIGHTS.landedCost + WEIGHTS.deliverySpeed + WEIGHTS.reliability + WEIGHTS.specificationMatch;
+  WEIGHTS.landedCost +
+  WEIGHTS.distanceProximity +
+  WEIGHTS.deliverySpeed +
+  WEIGHTS.reliability +
+  WEIGHTS.specificationMatch;
 
 export type RankingCandidate = {
   candidate: SourcingSupplierCandidate;
@@ -101,6 +107,21 @@ function buildReasons(
     reasons.push("Product specification matches the requirement");
   }
 
+  if (typeof entry.candidate.distanceKm === "number" && Number.isFinite(entry.candidate.distanceKm)) {
+    const label =
+      entry.candidate.distanceSource === "GOOGLE_ROUTES" ||
+      entry.candidate.distanceSource === "CACHED_GOOGLE_ROUTES"
+        ? "road distance"
+        : "est. road distance";
+    reasons.push(`Approx. ${entry.candidate.distanceKm} km from dispatch (${label})`);
+  }
+
+  if (entry.candidate.freightSource === "SUPPLIER_DISTRICT_RATE" || entry.candidate.freightSource === "SUPPLIER_DEFAULT_RATE") {
+    reasons.push("Transport calculated from supplier's ₹/km per MT rate");
+  } else if (entry.candidate.freightSource === "PLATFORM_FALLBACK_RATE") {
+    reasons.push("Transport estimated from platform ₹/km per MT rate");
+  }
+
   if (entry.landedCost.dataGaps.includes("freight")) {
     reasons.push("Freight not included — no verified freight rate for this route");
   }
@@ -138,11 +159,17 @@ export function rankSuppliers(entries: RankingCandidate[]): RankedSupplierOption
   const fastestDelivery = knownDeliveryDays.length > 0 ? Math.min(...knownDeliveryDays) : null;
   const slowestDelivery = knownDeliveryDays.length > 0 ? Math.max(...knownDeliveryDays) : null;
 
+  const knownDistances = entries
+    .map((entry) => entry.candidate.distanceKm)
+    .filter((km): km is number => typeof km === "number" && Number.isFinite(km) && km >= 0);
+  const nearestDistance = knownDistances.length > 0 ? Math.min(...knownDistances) : null;
+  const farthestDistance = knownDistances.length > 0 ? Math.max(...knownDistances) : null;
+
   const scored: ScoredEntry[] = entries.map((entry) => {
     const dataGaps: string[] = [...entry.landedCost.dataGaps];
     let score = 0;
 
-    // ── Landed cost (50) ──
+    // ── Landed cost (45) ──
     const unitCost = entry.landedCost.unitLandedCost;
     if (unitCost !== null && cheapestUnitCost !== null && cheapestUnitCost > 0 && unitCost > 0) {
       // Linear ratio: the cheapest scores full marks; twice as expensive
@@ -152,7 +179,17 @@ export function rankSuppliers(entries: RankingCandidate[]): RankedSupplierOption
       dataGaps.push("landedCost");
     }
 
-    // ── Delivery speed (20) ──
+    // ── Distance proximity (15) ──
+    const distKm = entry.candidate.distanceKm;
+    if (typeof distKm === "number" && nearestDistance !== null && farthestDistance !== null) {
+      const spread = farthestDistance - nearestDistance;
+      const normalized = spread === 0 ? 1 : 1 - (distKm - nearestDistance) / spread;
+      score += WEIGHTS.distanceProximity * normalized;
+    } else {
+      dataGaps.push("distance");
+    }
+
+    // ── Delivery speed (15) ──
     const days = entry.candidate.estimatedDeliveryDays;
     if (typeof days === "number" && fastestDelivery !== null && slowestDelivery !== null) {
       const spread = slowestDelivery - fastestDelivery;
@@ -162,7 +199,7 @@ export function rankSuppliers(entries: RankingCandidate[]): RankedSupplierOption
       dataGaps.push("deliveryDays");
     }
 
-    // ── Historical reliability (20) ──
+    // ── Historical reliability (15) ──
     const rating = entry.candidate.historicalRating;
     if (typeof rating === "number" && Number.isFinite(rating)) {
       score += WEIGHTS.reliability * Math.max(0, Math.min(1, rating / 5));

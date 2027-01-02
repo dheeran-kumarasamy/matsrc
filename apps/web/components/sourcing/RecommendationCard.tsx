@@ -4,6 +4,8 @@ import { AlertCircle, AlertTriangle, BadgeCheck, Truck } from "lucide-react";
 import {
   describeDataGaps,
   describeLocality,
+  formatDistanceLabel,
+  formatFreightSummary,
   formatInr,
   needsFreightDisclosure,
   type StoredRecommendationView,
@@ -73,6 +75,9 @@ export default function RecommendationCard({
               {unit ? `/${unit}` : ""}
             </dd>
           )}
+          {formatFreightSummary(recommendation) && (
+            <dd className="text-[11px] text-slate-500">{formatFreightSummary(recommendation)}</dd>
+          )}
           {needsFreightDisclosure(recommendation.locality) &&
             recommendation.dataGaps.includes("freight") && (
               <dd className="mt-1 flex items-center gap-1 text-[11px] text-amber-600">
@@ -90,6 +95,11 @@ export default function RecommendationCard({
               ? "No verified data"
               : `${recommendation.deliveryDays} day${recommendation.deliveryDays === 1 ? "" : "s"}`}
           </dd>
+          {formatDistanceLabel(recommendation.distanceKm, recommendation.distanceSource) && (
+            <dd className="text-xs text-slate-500">
+              {formatDistanceLabel(recommendation.distanceKm, recommendation.distanceSource)}
+            </dd>
+          )}
         </div>
 
         <div>

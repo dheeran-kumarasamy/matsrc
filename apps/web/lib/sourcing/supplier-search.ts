@@ -22,6 +22,7 @@
 //   - minimumOrderQuantity: no MOQ column exists on Product/SupplierProfile.
 //     Null until the schema models it.
 
+import type { GeoPoint, ServiceAreaMode } from "@matsrc/db";
 import { effectiveTierForQuantity, type ResolutionCandidate } from "../resolution";
 import { resolveState, type GeographyIndex } from "./geography";
 import type {
@@ -43,6 +44,22 @@ export type SupplierListingRow = {
   supplierName: string;
   /** SupplierProfile.region */
   supplierRegion: string | null;
+  /** Structured dispatch origin & service coverage (optional for unit tests / legacy callers). */
+  dispatchDistrictId?: string | null;
+  dispatchDistrictCode?: string | null;
+  dispatchDistrictName?: string | null;
+  dispatchPoint?: GeoPoint | null;
+  serviceAreaMode?: ServiceAreaMode | null;
+  serviceRadiusKm?: number | null;
+  defaultFreightPerKmPerMt?: number | null;
+  servesAllDistricts?: boolean;
+  serviceAreas?: Array<{
+    districtId: string;
+    districtName: string;
+    freightPerKmPerMt?: number | null;
+    estimatedDeliveryDays?: number | null;
+    isActive?: boolean;
+  }>;
   verifiedBadge: boolean;
   isActive: boolean;
   unit: string;

@@ -14,8 +14,15 @@
 // The sequence is code, not a model decision — the LLM cannot skip a step,
 // invent a step, or call a tool out of order (§20 unauthorized tool invocation).
 
+import {
+  calculateFreightPerKmPerMt,
+  evaluateSupplierServiceCoverage,
+  type FreightSource,
+  type GeoPoint,
+} from "@matsrc/db";
 import { explainRecommendation, parseRequirement } from "./agent";
 import { buildDecision } from "./decision-engine";
+import { resolveRouteDistance, type ResolvedDistance } from "./distance";
 import { calculateLandedCost } from "./landed-cost";
 import { resolveFreight } from "./price-lookup";
 import { computePriceHistory } from "./price-history";
@@ -28,13 +35,14 @@ import {
   loadMasterData,
   loadSourcingListings,
   loadSupplierLeadTimes,
+  resolveDeliveryTarget,
 } from "./sourcing-data";
 import {
   loadPriceHistoryRows,
   resolveCanonicalSkuId,
   resolveDistrictId,
 } from "./sourcing-intelligence-data";
-import { findSuppliers } from "./supplier-search";
+import { findSuppliers, type SupplierListingRow } from "./supplier-search";
 import { convertQuantityToListingUnit } from "./unit-conversion";
 import type {
   ProductSearchOutcome,
@@ -97,7 +105,16 @@ export type RunTurnInput = {
   now?: Date;
   /** True when the customer's delivery deadline is within 7 days. */
   urgentDelivery?: boolean;
+  /** Optional pinned coordinates from the selected Site row. */
+  siteCoords?: GeoPoint | null;
 };
+
+function readPlatformFallbackFreightRate(): number | null {
+  const raw = process.env.DEFAULT_FREIGHT_RATE_PER_KM_PER_MT?.trim();
+  if (!raw) return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
 
 function formatItemLabel(item: SourcingRequirementItem): string {
   return [item.specification, item.material].filter(Boolean).join(" ") || "Requested item";
@@ -257,8 +274,8 @@ export async function runSourcingTurn(input: RunTurnInput): Promise<SourcingTurn
     };
   }
 
-  // ── 3. Load active listings, lead times and geography ONCE for all items ──
-  const [{ matchable, rows }, leadTimes, geography] = await Promise.all([
+  // ── 3. Load active listings, lead times, geography and delivery target ONCE ──
+  const [{ matchable, rows }, leadTimes, geography, deliveryTarget] = await Promise.all([
     loadSourcingListings(),
     loadSupplierLeadTimes(),
     // Real district -> state hierarchy, used ONLY to recognise that a
@@ -270,12 +287,20 @@ export async function runSourcingTurn(input: RunTurnInput): Promise<SourcingTurn
       console.warn("[sourcing] geography index unavailable:", err instanceof Error ? err.message : err);
       return undefined;
     }),
+    resolveDeliveryTarget(requirement.location, input.siteCoords ?? null),
   ]);
 
   const rowsWithLeadTimes = rows.map((row) => ({
     ...row,
     leadTimeDays: leadTimes.get(row.supplierId) ?? null,
   }));
+
+  const supplierMetaById = new Map<string, SupplierListingRow>();
+  for (const row of rowsWithLeadTimes) {
+    if (!supplierMetaById.has(row.supplierId)) {
+      supplierMetaById.set(row.supplierId, row);
+    }
+  }
 
   // ── 4. Run product search + supplier matching for EVERY requested item ──
   const itemSearchData = items.map((item) => {
@@ -306,13 +331,33 @@ export async function runSourcingTurn(input: RunTurnInput): Promise<SourcingTurn
     return { item, itemReq, productSearch, conversion, listingUnit, candidates };
   });
 
-  // Load freight observations across ALL candidate products in a single query.
+  // Load freight observations + per-supplier route distances ONCE across all items.
   const allProductIds = Array.from(
     new Set(itemSearchData.flatMap((entry) => entry.candidates.map((c) => c.productId)))
   );
-  const freightByProduct = await loadFreightObservations(allProductIds);
+  const allSupplierIds = Array.from(
+    new Set(itemSearchData.flatMap((entry) => entry.candidates.map((c) => c.supplierId)))
+  );
+  const [freightByProduct, distanceEntries] = await Promise.all([
+    loadFreightObservations(allProductIds),
+    Promise.all(
+      allSupplierIds.map(async (supplierId): Promise<[string, ResolvedDistance]> => {
+        const meta = supplierMetaById.get(supplierId);
+        const dist = await resolveRouteDistance({
+          originPoint: meta?.dispatchPoint ?? null,
+          originDistrictCode: meta?.dispatchDistrictCode ?? null,
+          destPoint: deliveryTarget.point,
+          destDistrictCode: deliveryTarget.districtCode,
+        });
+        return [supplierId, dist];
+      })
+    ),
+  ]);
+  const distanceBySupplier = new Map<string, ResolvedDistance>(distanceEntries);
+  const platformFallbackRate = readPlatformFallbackFreightRate();
+  let excludedForServiceArea = 0;
 
-  // ── 5. Landed cost & deterministic ranking per item ──
+  // ── 5. Service-area filter, freight/landed cost & deterministic ranking per item ──
   const itemResults: SourcingItemTurnResult[] = itemSearchData.map(
     ({ item, productSearch, conversion, listingUnit, candidates }) => {
       const label = formatItemLabel(item);
@@ -356,21 +401,144 @@ export async function runSourcingTurn(input: RunTurnInput): Promise<SourcingTurn
         };
       }
 
-      const ranking = candidates.map((candidate) => {
-        const observations = freightByProduct.get(candidate.productId) ?? [];
-        const { freight } = resolveFreight(observations, requirement.location);
+      const ranking: Array<{
+        candidate: SourcingSupplierCandidate;
+        landedCost: ReturnType<typeof calculateLandedCost>;
+      }> = [];
+      const eligibleCandidates: SourcingSupplierCandidate[] = [];
+
+      for (const candidate of candidates) {
+        const meta = supplierMetaById.get(candidate.supplierId);
+        const dist = distanceBySupplier.get(candidate.supplierId) ?? {
+          distanceKm: null,
+          durationMinutes: null,
+          source: "UNKNOWN" as const,
+        };
+
+        const coverage = evaluateSupplierServiceCoverage({
+          supplier: {
+            serviceAreaMode: meta?.serviceAreaMode ?? null,
+            serviceRadiusKm: meta?.serviceRadiusKm ?? null,
+            servesAllDistricts: meta?.servesAllDistricts ?? false,
+            dispatchDistrictId: meta?.dispatchDistrictId ?? null,
+            dispatchDistrictName: meta?.dispatchDistrictName ?? null,
+            serviceAreas: meta?.serviceAreas ?? [],
+            legacyRegion: meta?.supplierRegion ?? candidate.location,
+          },
+          targetDistrictId: deliveryTarget.districtId,
+          targetLocation: deliveryTarget.districtName ?? requirement.location,
+          distanceKm: dist.distanceKm,
+        });
+
+        // Respect confirmed strict/radius exclusions. Legacy suppliers with
+        // servesArea === null are kept with disclosure until they confirm.
+        if (coverage.servesArea === false) {
+          excludedForServiceArea += 1;
+          continue;
+        }
+
         const itemConv = convertQuantityToListingUnit(item.quantity, item.unit, candidate.unit);
-        return {
-          candidate,
+        const observations = freightByProduct.get(candidate.productId) ?? [];
+
+        let freight: number | null = null;
+        let freightSource: FreightSource = "UNKNOWN";
+        let freightPerKmPerMtApplied: number | null = null;
+
+        const districtRate = coverage.matchedArea?.freightPerKmPerMt ?? null;
+        if (districtRate !== null && districtRate > 0) {
+          const computed = calculateFreightPerKmPerMt({
+            ratePerKmPerMt: districtRate,
+            distanceKm: dist.distanceKm,
+            quantity: itemConv.quantity,
+            unit: candidate.unit,
+          });
+          if (computed !== null) {
+            freight = computed;
+            freightSource = "SUPPLIER_DISTRICT_RATE";
+            freightPerKmPerMtApplied = districtRate;
+          }
+        }
+
+        if (freight === null && meta?.defaultFreightPerKmPerMt != null && meta.defaultFreightPerKmPerMt > 0) {
+          const computed = calculateFreightPerKmPerMt({
+            ratePerKmPerMt: meta.defaultFreightPerKmPerMt,
+            distanceKm: dist.distanceKm,
+            quantity: itemConv.quantity,
+            unit: candidate.unit,
+          });
+          if (computed !== null) {
+            freight = computed;
+            freightSource = "SUPPLIER_DEFAULT_RATE";
+            freightPerKmPerMtApplied = meta.defaultFreightPerKmPerMt;
+          }
+        }
+
+        if (freight === null) {
+          const obsFreight = resolveFreight(observations, requirement.location).freight;
+          if (obsFreight !== null) {
+            freight = obsFreight;
+            freightSource = "PRICE_POINT_OBSERVATION";
+          }
+        }
+
+        if (freight === null && platformFallbackRate !== null) {
+          const computed = calculateFreightPerKmPerMt({
+            ratePerKmPerMt: platformFallbackRate,
+            distanceKm: dist.distanceKm,
+            quantity: itemConv.quantity,
+            unit: candidate.unit,
+          });
+          if (computed !== null) {
+            freight = computed;
+            freightSource = "PLATFORM_FALLBACK_RATE";
+            freightPerKmPerMtApplied = platformFallbackRate;
+          }
+        }
+
+        const enrichedCandidate: SourcingSupplierCandidate = {
+          ...candidate,
+          estimatedDeliveryDays:
+            coverage.matchedArea?.estimatedDeliveryDays ?? candidate.estimatedDeliveryDays,
+          distanceKm: dist.distanceKm,
+          distanceSource: dist.source,
+          freightSource,
+          servesArea: coverage.servesArea,
+          serviceCoverageReason: coverage.reason,
+          freightPerKmPerMtApplied,
+        };
+
+        eligibleCandidates.push(enrichedCandidate);
+        ranking.push({
+          candidate: enrichedCandidate,
           landedCost: calculateLandedCost({
             quantity: itemConv.quantity,
-            unitMaterialPrice: candidate.basePrice,
+            unitMaterialPrice: enrichedCandidate.basePrice,
             freightCost: freight,
             deliveryCharges: null,
             handlingCharges: null,
           }),
+        });
+      }
+
+      if (eligibleCandidates.length === 0) {
+        return {
+          itemKey: item.id,
+          label,
+          material: item.material,
+          specification: item.specification,
+          brand: item.brand,
+          requestedQuantity: item.quantity,
+          requestedUnit: item.unit,
+          effectiveQuantity: conversion.quantity,
+          effectiveUnit: listingUnit,
+          convertedNote: conversion.note,
+          stage: "NO_SUPPLIER" as const,
+          productSearch,
+          suppliers: [],
+          options: [],
+          headline: null,
         };
-      });
+      }
 
       const options = rankSuppliers(ranking);
       const headline = recommendationHeadline(options);
@@ -388,7 +556,7 @@ export async function runSourcingTurn(input: RunTurnInput): Promise<SourcingTurn
         convertedNote: conversion.note,
         stage: "RECOMMENDED" as const,
         productSearch,
-        suppliers: candidates,
+        suppliers: eligibleCandidates,
         options,
         headline,
       };
@@ -430,12 +598,15 @@ export async function runSourcingTurn(input: RunTurnInput): Promise<SourcingTurn
   }
 
   if (overallStage === "NO_SUPPLIER") {
+    const locationSuffix = updatedRequirement.location ? ` in ${updatedRequirement.location}` : "";
+    const message =
+      excludedForServiceArea > 0
+        ? `I found suppliers carrying this material, but none currently serve${locationSuffix}. Try another delivery district or ask us to request custom quotations.`
+        : `I couldn't find a supplier currently matching this requirement${locationSuffix}. I can request fresh quotations from suppliers who carry this material instead.`;
     return {
       stage: "NO_SUPPLIER",
       requirement: updatedRequirement,
-      message: `I couldn't find a supplier currently matching this requirement${
-        updatedRequirement.location ? ` in ${updatedRequirement.location}` : ""
-      }. I can request fresh quotations from suppliers who carry this material instead.`,
+      message,
       question: null,
       productSearch: primary.productSearch,
       suppliers: [],

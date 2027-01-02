@@ -4,6 +4,11 @@ import axios from "axios";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import {
+  ServiceAreaFields,
+  type ServiceAreaFormValue,
+  type ServiceDistrictOption,
+} from "./ServiceAreaFields";
 
 type ProfileFormProps = {
   initial: {
@@ -14,20 +19,37 @@ type ProfileFormProps = {
     whatsappNumber: string;
     bisLicenceNo: string;
     region: string;
-  };
+  } & ServiceAreaFormValue;
+  availableDistricts: ServiceDistrictOption[];
 };
 
-export function ProfileForm({ initial }: ProfileFormProps) {
+export function ProfileForm({ initial, availableDistricts }: ProfileFormProps) {
   const router = useRouter();
   const { update } = useSession();
   const [form, setForm] = useState(initial);
   const [status, setStatus] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault();
     setStatus(null);
     setErrorMessage(null);
+
+    const errs: Record<string, string> = {};
+    if (!form.dispatchDistrictId) errs.dispatchDistrictId = "Required";
+    if (!form.serviceAreaMode) errs.serviceAreaMode = "Please confirm strict areas or radius";
+    if (
+      form.serviceAreaMode === "RADIUS_AROUND_ORIGIN" &&
+      (!form.serviceRadiusKm || Number(form.serviceRadiusKm) <= 0)
+    ) {
+      errs.serviceRadiusKm = "Enter a valid radius in km";
+    }
+    if (form.serviceAreas.length === 0) {
+      errs.serviceAreas = "Select at least one serviceable district";
+    }
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) return;
 
     try {
       const response = await axios.patch("/api/supplier/profile", form);
@@ -47,7 +69,7 @@ export function ProfileForm({ initial }: ProfileFormProps) {
     }
   }
 
-  function updateField(field: keyof typeof form, value: string) {
+  function updateField<K extends keyof typeof form>(field: K, value: (typeof form)[K]) {
     setStatus(null);
     setErrorMessage(null);
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -56,7 +78,7 @@ export function ProfileForm({ initial }: ProfileFormProps) {
   return (
     <section className="panel p-5">
       <h3 className="text-xl font-extrabold text-slate-900">Company Profile</h3>
-      <p className="mt-1 text-sm text-slate-600">Maintain the supplier entity and contact details stored in Prisma.</p>
+      <p className="mt-1 text-sm text-slate-600">Maintain the supplier entity, dispatch location, and serviceable areas.</p>
 
       <form onSubmit={onSubmit} className="mt-4 grid gap-3 md:grid-cols-2">
         <label className="space-y-1 text-sm text-slate-700">
@@ -83,18 +105,27 @@ export function ProfileForm({ initial }: ProfileFormProps) {
           <span>BIS Licence Number</span>
           <input value={form.bisLicenceNo} onChange={(e) => updateField("bisLicenceNo", e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
         </label>
-        <label className="space-y-1 text-sm text-slate-700 md:col-span-2">
-          <span>Operating Region / State</span>
-          <input
-            value={form.region}
-            onChange={(e) => updateField("region", e.target.value)}
-            placeholder="e.g. Tamil Nadu"
-            className="w-full rounded-lg border border-slate-300 px-3 py-2"
+        <div className="md:col-span-2">
+          <ServiceAreaFields
+            districts={availableDistricts}
+            value={{
+              dispatchDistrictId: form.dispatchDistrictId,
+              dispatchPincode: form.dispatchPincode,
+              serviceAreaMode: form.serviceAreaMode,
+              serviceRadiusKm: form.serviceRadiusKm,
+              defaultFreightPerKmPerMt: form.defaultFreightPerKmPerMt,
+              servesAllDistricts: form.servesAllDistricts,
+              serviceAreas: form.serviceAreas,
+            }}
+            errors={fieldErrors}
+            onChange={(next) => {
+              setStatus(null);
+              setErrorMessage(null);
+              setFieldErrors({});
+              setForm((prev) => ({ ...prev, ...next }));
+            }}
           />
-          <span className="block text-[11px] text-slate-400">
-            Used to power the Regional Price Comparison report. Enter your primary operating state or region.
-          </span>
-        </label>
+        </div>
         <div className="md:col-span-2">
           <button type="submit" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-bold text-white">
             Save Profile

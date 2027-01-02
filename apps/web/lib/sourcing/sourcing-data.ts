@@ -10,7 +10,12 @@
 //   - PricePoint.freight for real freight observations
 //   - Brand + PricingDistrict master data to keep extraction grounded
 
-import { APPROVED_SUPPLIER_PRODUCT_WHERE, computeConsolidatedSupplierRating } from "@matsrc/db";
+import {
+  APPROVED_SUPPLIER_PRODUCT_WHERE,
+  computeConsolidatedSupplierRating,
+  type GeoPoint,
+  type ServiceAreaMode,
+} from "@matsrc/db";
 import { prisma } from "@/lib/builder-db";
 import { getSupplierDisplayName } from "@/lib/supplier-display";
 
@@ -174,7 +179,34 @@ export async function loadSourcingListings(): Promise<{
         gradeRef: { select: { name: true } },
         unitRef: { select: { code: true } },
         pricingTiers: { select: { minQty: true, maxQty: true, tierPrice: true } },
-        supplier: { select: { id: true, companyName: true, region: true, verifiedBadge: true } },
+        supplier: {
+          select: {
+            id: true,
+            companyName: true,
+            region: true,
+            verifiedBadge: true,
+            dispatchDistrictId: true,
+            dispatchLat: true,
+            dispatchLng: true,
+            serviceAreaMode: true,
+            serviceRadiusKm: true,
+            defaultFreightPerKmPerMt: true,
+            servesAllDistricts: true,
+            dispatchDistrict: {
+              select: { id: true, code: true, name: true, latitude: true, longitude: true },
+            },
+            serviceAreas: {
+              where: { isActive: true },
+              select: {
+                districtId: true,
+                freightPerKmPerMt: true,
+                estimatedDeliveryDays: true,
+                isActive: true,
+                district: { select: { name: true } },
+              },
+            },
+          },
+        },
       },
       take: 2000,
     }),
@@ -210,6 +242,33 @@ export async function loadSourcingListings(): Promise<{
       supplierId: product.supplier.id,
       supplierName: getSupplierDisplayName(product.supplier.companyName, product.supplier.id),
       supplierRegion: product.supplier.region,
+      dispatchDistrictId: product.supplier.dispatchDistrictId,
+      dispatchDistrictCode: product.supplier.dispatchDistrict?.code ?? null,
+      dispatchDistrictName: product.supplier.dispatchDistrict?.name ?? null,
+      dispatchPoint:
+        product.supplier.dispatchLat != null && product.supplier.dispatchLng != null
+          ? { lat: product.supplier.dispatchLat, lng: product.supplier.dispatchLng }
+          : product.supplier.dispatchDistrict?.latitude != null &&
+            product.supplier.dispatchDistrict?.longitude != null
+          ? {
+              lat: Number(product.supplier.dispatchDistrict.latitude),
+              lng: Number(product.supplier.dispatchDistrict.longitude),
+            }
+          : null,
+      serviceAreaMode: (product.supplier.serviceAreaMode ?? null) as ServiceAreaMode | null,
+      serviceRadiusKm: product.supplier.serviceRadiusKm ?? null,
+      defaultFreightPerKmPerMt:
+        product.supplier.defaultFreightPerKmPerMt != null
+          ? Number(product.supplier.defaultFreightPerKmPerMt)
+          : null,
+      servesAllDistricts: Boolean(product.supplier.servesAllDistricts),
+      serviceAreas: (product.supplier.serviceAreas ?? []).map((a) => ({
+        districtId: a.districtId,
+        districtName: a.district.name,
+        freightPerKmPerMt: a.freightPerKmPerMt != null ? Number(a.freightPerKmPerMt) : null,
+        estimatedDeliveryDays: a.estimatedDeliveryDays ?? null,
+        isActive: a.isActive,
+      })),
       verifiedBadge: product.supplier.verifiedBadge,
       isActive: product.isActive,
       unit,
@@ -292,4 +351,62 @@ export async function loadFreightObservations(
   }
 
   return byProduct;
+}
+
+export type ResolvedDeliveryTarget = {
+  districtId: string | null;
+  districtCode: string | null;
+  districtName: string | null;
+  point: GeoPoint | null;
+};
+
+/**
+ * Resolves the buyer's delivery district and coordinates from the free-text
+ * requirement location (and optional Site row coordinates when available).
+ */
+export async function resolveDeliveryTarget(
+  locationName: string | null,
+  siteCoords?: GeoPoint | null
+): Promise<ResolvedDeliveryTarget> {
+  const cleaned = (locationName ?? "").trim();
+  if (!cleaned) {
+    return {
+      districtId: null,
+      districtCode: null,
+      districtName: null,
+      point: siteCoords ?? null,
+    };
+  }
+
+  const allDistricts = await prisma.pricingDistrict
+    .findMany({
+      select: { id: true, code: true, name: true, latitude: true, longitude: true },
+      take: 1000,
+    })
+    .catch(() => []);
+
+  const tight = (v: string) => v.trim().toLowerCase().replace(/\s+/g, "");
+  const targetTight = tight(cleaned);
+  const targetLower = cleaned.toLowerCase();
+
+  const match =
+    allDistricts.find((d) => tight(d.name) === targetTight || tight(d.code) === targetTight) ??
+    allDistricts.find(
+      (d) =>
+        targetLower.includes(d.name.toLowerCase()) ||
+        d.name.toLowerCase().includes(targetLower)
+    ) ??
+    null;
+
+  const districtPoint =
+    match?.latitude != null && match?.longitude != null
+      ? { lat: Number(match.latitude), lng: Number(match.longitude) }
+      : null;
+
+  return {
+    districtId: match?.id ?? null,
+    districtCode: match?.code ?? null,
+    districtName: match?.name ?? cleaned,
+    point: siteCoords ?? districtPoint,
+  };
 }

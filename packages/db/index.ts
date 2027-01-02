@@ -214,6 +214,9 @@ export * from "./lib/line-item-order";
 // Admin-approved vendor enforcement helpers (User.kycStatus === APPROVED).
 export * from "./lib/supplier-approval";
 
+// Supplier service area coverage, distance estimation, and ₹/km/MT freight helpers.
+export * from "./lib/supplier-service-area";
+
 import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };

@@ -207,6 +207,36 @@ export class VendorsService {
             verifiedBadge: true,
             gstin: true,
             region: true,
+            dispatchPincode: true,
+            serviceAreaMode: true,
+            serviceRadiusKm: true,
+            defaultFreightPerKmPerMt: true,
+            servesAllDistricts: true,
+            dispatchDistrict: {
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                state: { select: { name: true } },
+              },
+            },
+            serviceAreas: {
+              where: { isActive: true },
+              select: {
+                id: true,
+                districtId: true,
+                freightPerKmPerMt: true,
+                estimatedDeliveryDays: true,
+                district: {
+                  select: {
+                    code: true,
+                    name: true,
+                    state: { select: { name: true } },
+                  },
+                },
+              },
+              orderBy: { district: { name: "asc" } },
+            },
             createdAt: true,
             updatedAt: true,
           },

@@ -3705,13 +3705,50 @@ export async function getSupplierRatingsSummaryData(email: string): Promise<Supp
   return { consolidatedRating, recentFeedback };
 }
 
+export async function getAvailableServiceDistricts() {
+  return prisma.pricingDistrict
+    .findMany({
+      select: { id: true, code: true, name: true, state: { select: { name: true } } },
+      orderBy: { name: "asc" },
+    })
+    .then((rows) =>
+      rows.map((r) => ({ id: r.id, code: r.code, name: r.name, stateName: r.state.name }))
+    )
+    .catch(() => []);
+}
+
 export async function getSupplierProfileData(email: string) {
   const { user, supplierProfile } = await ensureSupplierContext(email);
 
-  const docs = await prisma.kycDocument.findMany({
-    where: { userId: user.id },
-    orderBy: { createdAt: "desc" },
-  });
+  const [docs, profileDetails, availableDistricts] = await Promise.all([
+    prisma.kycDocument.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.supplierProfile
+      .findUnique({
+        where: { id: supplierProfile.id },
+        select: {
+          dispatchDistrictId: true,
+          dispatchPincode: true,
+          serviceAreaMode: true,
+          serviceRadiusKm: true,
+          defaultFreightPerKmPerMt: true,
+          servesAllDistricts: true,
+          serviceAreas: {
+            where: { isActive: true },
+            select: {
+              districtId: true,
+              freightPerKmPerMt: true,
+              estimatedDeliveryDays: true,
+            },
+            orderBy: { district: { name: "asc" } },
+          },
+        },
+      })
+      .catch(() => null),
+    getAvailableServiceDistricts(),
+  ]);
 
   return {
     profile: {
@@ -3722,7 +3759,27 @@ export async function getSupplierProfileData(email: string) {
       whatsappNumber: user.whatsappNumber ?? "",
       bisLicenceNo: supplierProfile.bisLicenceNo ?? "",
       region: supplierProfile.region ?? "",
+      dispatchDistrictId: profileDetails?.dispatchDistrictId ?? "",
+      dispatchPincode: profileDetails?.dispatchPincode ?? "",
+      serviceAreaMode: (profileDetails?.serviceAreaMode ?? "") as
+        | "STRICT_AREAS"
+        | "RADIUS_AROUND_ORIGIN"
+        | "",
+      serviceRadiusKm:
+        profileDetails?.serviceRadiusKm != null ? String(profileDetails.serviceRadiusKm) : "",
+      defaultFreightPerKmPerMt:
+        profileDetails?.defaultFreightPerKmPerMt != null
+          ? String(profileDetails.defaultFreightPerKmPerMt)
+          : "",
+      servesAllDistricts: Boolean(profileDetails?.servesAllDistricts),
+      serviceAreas: (profileDetails?.serviceAreas ?? []).map((a) => ({
+        districtId: a.districtId,
+        freightPerKmPerMt: a.freightPerKmPerMt != null ? String(a.freightPerKmPerMt) : "",
+        estimatedDeliveryDays:
+          a.estimatedDeliveryDays != null ? String(a.estimatedDeliveryDays) : "",
+      })),
     },
+    availableDistricts,
     kycItems: docs.map((doc: any) => ({
       doc: humanizeToken(doc.type),
       status: doc.verified ? "Verified" : "Pending",
@@ -3754,6 +3811,17 @@ export async function updateSupplierProfile(
     whatsappNumber: string;
     bisLicenceNo: string;
     region: string;
+    dispatchDistrictId?: string;
+    dispatchPincode?: string;
+    serviceAreaMode?: "STRICT_AREAS" | "RADIUS_AROUND_ORIGIN" | "";
+    serviceRadiusKm?: string | number | null;
+    defaultFreightPerKmPerMt?: string | number | null;
+    servesAllDistricts?: boolean;
+    serviceAreas?: Array<{
+      districtId: string;
+      freightPerKmPerMt?: string | number | null;
+      estimatedDeliveryDays?: string | number | null;
+    }>;
   },
   callerEmail: string
 ) {
@@ -3762,6 +3830,118 @@ export async function updateSupplierProfile(
   const normalizedInputEmail = input.email.trim().toLowerCase();
   if (!normalizedInputEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedInputEmail)) {
     throw new SupplierProfileValidationError("Please enter a valid email address.", 400);
+  }
+
+  const hasServiceAreaPayload =
+    input.serviceAreas !== undefined ||
+    input.dispatchDistrictId !== undefined ||
+    input.serviceAreaMode !== undefined;
+
+  let resolvedDispatchDistrictId: string | null | undefined;
+  let resolvedMode: "STRICT_AREAS" | "RADIUS_AROUND_ORIGIN" | null | undefined;
+  let resolvedRadiusKm: number | null | undefined;
+  let resolvedDefaultFreight: number | null | undefined;
+  let normalizedAreas:
+    | Array<{
+        districtId: string;
+        freightPerKmPerMt: number | null;
+        estimatedDeliveryDays: number | null;
+      }>
+    | undefined;
+  let syncedRegion: string | undefined;
+
+  if (hasServiceAreaPayload) {
+    const dispatchId = (input.dispatchDistrictId ?? "").trim();
+    if (!dispatchId) {
+      throw new SupplierProfileValidationError("Please select your primary dispatch district.", 400);
+    }
+
+    const mode = input.serviceAreaMode;
+    if (mode !== "STRICT_AREAS" && mode !== "RADIUS_AROUND_ORIGIN") {
+      throw new SupplierProfileValidationError(
+        "Please confirm whether you strictly serve only the selected areas or within a distance radius.",
+        400
+      );
+    }
+
+    let radius: number | null = null;
+    if (mode === "RADIUS_AROUND_ORIGIN") {
+      const parsedRadius = Number(input.serviceRadiusKm);
+      if (!Number.isFinite(parsedRadius) || parsedRadius <= 0 || parsedRadius > 2000) {
+        throw new SupplierProfileValidationError(
+          "Please enter a valid service radius between 1 and 2000 km.",
+          400
+        );
+      }
+      radius = Math.round(parsedRadius);
+    }
+
+    const rawAreas = Array.isArray(input.serviceAreas) ? input.serviceAreas : [];
+    const seen = new Set<string>();
+    normalizedAreas = [];
+    for (const area of rawAreas) {
+      const distId = String(area?.districtId ?? "").trim();
+      if (!distId || seen.has(distId)) continue;
+      seen.add(distId);
+
+      const rawRate = area.freightPerKmPerMt;
+      let rate: number | null = null;
+      if (rawRate !== null && rawRate !== undefined && String(rawRate).trim() !== "") {
+        const parsedRate = Number(rawRate);
+        if (!Number.isFinite(parsedRate) || parsedRate < 0) {
+          throw new SupplierProfileValidationError("Transport rate (₹/km per MT) must be non-negative.", 400);
+        }
+        rate = parsedRate;
+      }
+
+      const rawDays = area.estimatedDeliveryDays;
+      let days: number | null = null;
+      if (rawDays !== null && rawDays !== undefined && String(rawDays).trim() !== "") {
+        const parsedDays = Number(rawDays);
+        if (!Number.isFinite(parsedDays) || parsedDays < 0 || parsedDays > 90) {
+          throw new SupplierProfileValidationError("Lead time days must be between 0 and 90.", 400);
+        }
+        days = Math.round(parsedDays);
+      }
+
+      normalizedAreas.push({ districtId: distId, freightPerKmPerMt: rate, estimatedDeliveryDays: days });
+    }
+
+    if (normalizedAreas.length === 0) {
+      throw new SupplierProfileValidationError("Please select at least one serviceable area.", 400);
+    }
+
+    const rawDefaultRate = input.defaultFreightPerKmPerMt;
+    resolvedDefaultFreight = null;
+    if (rawDefaultRate !== null && rawDefaultRate !== undefined && String(rawDefaultRate).trim() !== "") {
+      const parsedDefault = Number(rawDefaultRate);
+      if (!Number.isFinite(parsedDefault) || parsedDefault < 0) {
+        throw new SupplierProfileValidationError(
+          "Default transport rate (₹/km per MT) must be non-negative.",
+          400
+        );
+      }
+      resolvedDefaultFreight = parsedDefault;
+    }
+
+    const lookupIds = Array.from(new Set([dispatchId, ...normalizedAreas.map((a) => a.districtId)]));
+    const validDistricts = await prisma.pricingDistrict.findMany({
+      where: { id: { in: lookupIds } },
+      select: { id: true, name: true },
+    });
+    const validMap = new Map(validDistricts.map((d) => [d.id, d.name]));
+    if (!validMap.has(dispatchId)) {
+      throw new SupplierProfileValidationError("Selected dispatch district is invalid.", 400);
+    }
+    normalizedAreas = normalizedAreas.filter((a) => validMap.has(a.districtId));
+    if (normalizedAreas.length === 0) {
+      throw new SupplierProfileValidationError("Please select at least one valid serviceable area.", 400);
+    }
+
+    resolvedDispatchDistrictId = dispatchId;
+    resolvedMode = mode;
+    resolvedRadiusKm = radius;
+    syncedRegion = normalizedAreas.map((a) => validMap.get(a.districtId)!).join(", ");
   }
 
   // Normalize phone numbers to E.164 format
@@ -3838,9 +4018,32 @@ export async function updateSupplierProfile(
       data: {
         companyName: input.companyName.trim() || supplierProfile.companyName,
         bisLicenceNo: input.bisLicenceNo.trim() || null,
-        region: input.region.trim() || null,
+        region: syncedRegion ?? (input.region.trim() || null),
+        ...(hasServiceAreaPayload
+          ? {
+              dispatchDistrictId: resolvedDispatchDistrictId,
+              dispatchPincode: (input.dispatchPincode ?? "").trim() || null,
+              serviceAreaMode: resolvedMode,
+              serviceRadiusKm: resolvedRadiusKm,
+              defaultFreightPerKmPerMt: resolvedDefaultFreight,
+              servesAllDistricts: Boolean(input.servesAllDistricts),
+            }
+          : {}),
       },
     });
+
+    if (hasServiceAreaPayload && normalizedAreas) {
+      await tx.supplierServiceArea.deleteMany({ where: { supplierId: supplierProfile.id } });
+      await tx.supplierServiceArea.createMany({
+        data: normalizedAreas.map((a) => ({
+          supplierId: supplierProfile.id,
+          districtId: a.districtId,
+          freightPerKmPerMt: a.freightPerKmPerMt,
+          estimatedDeliveryDays: a.estimatedDeliveryDays,
+          isActive: true,
+        })),
+      });
+    }
 
     if (!isSyntheticPlaceholderEmail(normalizedInputEmail)) {
       await tx.authIdentity.deleteMany({
@@ -3918,10 +4121,35 @@ const KYC_DOC_META: Array<{ type: KycDocType; label: string; required: boolean }
 export async function getKycOnboardingData(email: string) {
   const { user, supplierProfile } = await ensureSupplierContext(email);
 
-  const docs = await prisma.kycDocument.findMany({
-    where: { userId: user.id },
-    orderBy: { createdAt: "desc" },
-  });
+  const [docs, profileDetails, availableDistricts] = await Promise.all([
+    prisma.kycDocument.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.supplierProfile
+      .findUnique({
+        where: { id: supplierProfile.id },
+        select: {
+          dispatchDistrictId: true,
+          dispatchPincode: true,
+          serviceAreaMode: true,
+          serviceRadiusKm: true,
+          defaultFreightPerKmPerMt: true,
+          servesAllDistricts: true,
+          serviceAreas: {
+            where: { isActive: true },
+            select: {
+              districtId: true,
+              freightPerKmPerMt: true,
+              estimatedDeliveryDays: true,
+            },
+            orderBy: { district: { name: "asc" } },
+          },
+        },
+      })
+      .catch(() => null),
+    getAvailableServiceDistricts(),
+  ]);
 
   const docMap = new Map(docs.map((doc) => [doc.type as KycDocType, doc]));
 
@@ -3931,6 +4159,26 @@ export async function getKycOnboardingData(email: string) {
     phone: user.phone ?? "",
     whatsappNumber: user.whatsappNumber ?? "",
     bisLicenceNo: supplierProfile.bisLicenceNo ?? "",
+    dispatchDistrictId: profileDetails?.dispatchDistrictId ?? "",
+    dispatchPincode: profileDetails?.dispatchPincode ?? "",
+    serviceAreaMode: (profileDetails?.serviceAreaMode ?? "") as
+      | "STRICT_AREAS"
+      | "RADIUS_AROUND_ORIGIN"
+      | "",
+    serviceRadiusKm:
+      profileDetails?.serviceRadiusKm != null ? String(profileDetails.serviceRadiusKm) : "",
+    defaultFreightPerKmPerMt:
+      profileDetails?.defaultFreightPerKmPerMt != null
+        ? String(profileDetails.defaultFreightPerKmPerMt)
+        : "",
+    servesAllDistricts: Boolean(profileDetails?.servesAllDistricts),
+    serviceAreas: (profileDetails?.serviceAreas ?? []).map((a) => ({
+      districtId: a.districtId,
+      freightPerKmPerMt: a.freightPerKmPerMt != null ? String(a.freightPerKmPerMt) : "",
+      estimatedDeliveryDays:
+        a.estimatedDeliveryDays != null ? String(a.estimatedDeliveryDays) : "",
+    })),
+    availableDistricts,
     kycStatus: user.kycStatus,
     docs: KYC_DOC_META.map((meta) => {
       const doc = docMap.get(meta.type);
@@ -3973,7 +4221,30 @@ export async function upsertKycDocument(email: string, type: KycDocType, fileUrl
 }
 
 export async function submitOnboardingForReview(email: string) {
-  const { user } = await ensureSupplierContext(email);
+  const { user, supplierProfile } = await ensureSupplierContext(email);
+
+  const coverage = await prisma.supplierProfile.findUnique({
+    where: { id: supplierProfile.id },
+    select: {
+      dispatchDistrictId: true,
+      serviceAreaMode: true,
+      serviceRadiusKm: true,
+      _count: { select: { serviceAreas: { where: { isActive: true } } } },
+    },
+  });
+
+  if (
+    !coverage?.dispatchDistrictId ||
+    !coverage.serviceAreaMode ||
+    coverage._count.serviceAreas === 0 ||
+    (coverage.serviceAreaMode === "RADIUS_AROUND_ORIGIN" &&
+      (!coverage.serviceRadiusKm || coverage.serviceRadiusKm <= 0))
+  ) {
+    throw new SupplierProfileValidationError(
+      "Please complete your dispatch district, service coverage confirmation, and at least one serviceable area before submitting for review.",
+      400
+    );
+  }
 
   await prisma.$transaction(async (tx) => {
     await tx.user.update({

@@ -97,12 +97,26 @@ export async function GET(request: Request, { params }: { params: { id: string }
         : "USER_OVERRIDE";
     }
 
+    const candidateBySupplierProduct = new Map(
+      session.candidateSuppliers.map((c) => [`${c.supplierId}::${c.productId}`, c])
+    );
+    const candidateBySupplier = new Map<string, (typeof session.candidateSuppliers)[number]>();
+    for (const c of session.candidateSuppliers) {
+      if (!candidateBySupplier.has(c.supplierId)) {
+        candidateBySupplier.set(c.supplierId, c);
+      }
+    }
+
     const serializedRecommendations = recommendations.map((row) => {
       const productBrand = row.product?.brandRef?.name ?? row.product?.brand ?? null;
       const productGrade = row.product?.gradeRef?.name ?? row.product?.grade ?? null;
       const matchedItem = (session.requirement.items ?? []).find((item) =>
         row.productId ? (item.matchedProductIds ?? []).includes(row.productId) : false
       );
+      const candMeta =
+        (row.productId
+          ? candidateBySupplierProduct.get(`${row.supplierId}::${row.productId}`)
+          : undefined) ?? candidateBySupplier.get(row.supplierId);
       return {
         id: row.id,
         itemKey: matchedItem?.id ?? session.requirement.items?.[0]?.id ?? "item-0",
@@ -136,6 +150,12 @@ export async function GET(request: Request, { params }: { params: { id: string }
         specificationMatch: row.specificationMatch,
         reasons: Array.isArray(row.reasonsJson) ? row.reasonsJson : [],
         dataGaps: Array.isArray(row.dataGapsJson) ? row.dataGapsJson : [],
+        distanceKm: candMeta?.distanceKm ?? null,
+        distanceSource: candMeta?.distanceSource ?? null,
+        freightSource: candMeta?.freightSource ?? null,
+        servesArea: candMeta?.servesArea ?? null,
+        serviceCoverageReason: candMeta?.serviceCoverageReason ?? null,
+        freightPerKmPerMtApplied: candMeta?.freightPerKmPerMtApplied ?? null,
       };
     });
 

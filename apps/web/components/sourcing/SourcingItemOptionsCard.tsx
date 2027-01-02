@@ -6,6 +6,8 @@ import { AlertTriangle, BadgeCheck, CheckCircle2, Package } from "lucide-react";
 import { getSupplierDisplayName } from "@/lib/supplier-display";
 import {
   describeLocality,
+  formatDistanceLabel,
+  formatFreightSummary,
   formatInr,
   needsFreightDisclosure,
   type ItemGroupView,
@@ -194,11 +196,17 @@ export default function SourcingItemOptionsCard({
                         ? "No verified data"
                         : `${row.deliveryDays} day${row.deliveryDays === 1 ? "" : "s"}`}
                     </span>
+                    {formatDistanceLabel(row.distanceKm, row.distanceSource) ? (
+                      <span>{formatDistanceLabel(row.distanceKm, row.distanceSource)}</span>
+                    ) : null}
                     <span>
                       Reliability:{" "}
                       {row.reliabilityScore === null ? "Not rated" : `${Math.round(row.reliabilityScore)}%`}
                     </span>
                   </div>
+                  {row.serviceCoverageReason && row.servesArea === null ? (
+                    <div className="text-[10px] text-amber-600">{row.serviceCoverageReason}</div>
+                  ) : null}
                 </div>
 
                 <div className="flex shrink-0 items-center justify-between gap-4 sm:justify-end">
@@ -210,7 +218,11 @@ export default function SourcingItemOptionsCard({
                       {row.unitMaterialPrice !== null
                         ? `${formatInr(row.unitMaterialPrice)}/${row.unit || "unit"}`
                         : "Pricing unavailable"}
-                      {hasPrice && row.dataGaps.includes("freight") ? " · excl. freight" : ""}
+                      {hasPrice && formatFreightSummary(row)
+                        ? ` · ${formatFreightSummary(row)}`
+                        : hasPrice && row.dataGaps.includes("freight")
+                          ? " · excl. freight"
+                          : ""}
                     </div>
                     {needsFreightDisclosure(row.locality) && row.dataGaps.includes("freight") ? (
                       <div className="mt-0.5 inline-flex items-center gap-1 text-[10px] text-amber-600">

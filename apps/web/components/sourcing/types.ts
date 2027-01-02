@@ -120,6 +120,12 @@ export type StoredRecommendationView = {
   specificationMatch: boolean;
   reasons: string[];
   dataGaps: string[];
+  distanceKm?: number | null;
+  distanceSource?: string | null;
+  freightSource?: string | null;
+  servesArea?: boolean | null;
+  serviceCoverageReason?: string | null;
+  freightPerKmPerMtApplied?: number | null;
 };
 
 export type ItemGroupView = {
@@ -278,6 +284,7 @@ export function formatInr(amount: number | null): string {
 /** Human labels for the dataGaps keys the backend emits. */
 export const DATA_GAP_LABELS: Record<string, string> = {
   freight: "freight",
+  distance: "distance",
   deliveryCharges: "delivery charges",
   loadingUnloading: "loading/unloading",
   unitMaterialPrice: "current price",
@@ -286,6 +293,39 @@ export const DATA_GAP_LABELS: Record<string, string> = {
   historicalRating: "supplier rating",
   quantity: "quantity",
 };
+
+export function formatDistanceLabel(
+  distanceKm: number | null | undefined,
+  distanceSource?: string | null
+): string | null {
+  if (typeof distanceKm !== "number" || !Number.isFinite(distanceKm)) return null;
+  const rounded = distanceKm < 10 ? distanceKm.toFixed(1) : Math.round(distanceKm).toString();
+  const isRoad =
+    distanceSource === "GOOGLE_ROUTES" ||
+    distanceSource === "CACHED_GOOGLE_ROUTES" ||
+    distanceSource === "ADMIN_OVERRIDE";
+  return isRoad ? `${rounded} km road` : `~${rounded} km est.`;
+}
+
+export function formatFreightSummary(row: {
+  freightCost: number | null;
+  freightSource?: string | null;
+  freightPerKmPerMtApplied?: number | null;
+}): string | null {
+  if (row.freightCost === null || !Number.isFinite(row.freightCost)) return null;
+  const amount = formatInr(row.freightCost);
+  if (
+    (row.freightSource === "SUPPLIER_DISTRICT_RATE" ||
+      row.freightSource === "SUPPLIER_DEFAULT_RATE") &&
+    row.freightPerKmPerMtApplied != null
+  ) {
+    return `incl. ${amount} freight (₹${row.freightPerKmPerMtApplied}/km/MT)`;
+  }
+  if (row.freightSource === "PLATFORM_FALLBACK_RATE" && row.freightPerKmPerMtApplied != null) {
+    return `incl. ${amount} est. freight (₹${row.freightPerKmPerMtApplied}/km/MT)`;
+  }
+  return `incl. ${amount} freight`;
+}
 
 export function describeDataGaps(gaps: string[]): string {
   return gaps.map((gap) => DATA_GAP_LABELS[gap] ?? gap).join(", ");

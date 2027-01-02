@@ -37,6 +37,17 @@ export async function saveBusinessInfo(data: {
   whatsappNumber: string;
   bisLicenceNo: string;
   region?: string;
+  dispatchDistrictId?: string;
+  dispatchPincode?: string;
+  serviceAreaMode?: "STRICT_AREAS" | "RADIUS_AROUND_ORIGIN" | "";
+  serviceRadiusKm?: string;
+  defaultFreightPerKmPerMt?: string;
+  servesAllDistricts?: boolean;
+  serviceAreas?: Array<{
+    districtId: string;
+    freightPerKmPerMt?: string;
+    estimatedDeliveryDays?: string;
+  }>;
 }) {
   const session = await auth();
   if (!session?.user?.email) redirect("/sign-in");
@@ -51,6 +62,13 @@ export async function saveBusinessInfo(data: {
       whatsappNumber: data.whatsappNumber.trim(),
       bisLicenceNo: data.bisLicenceNo.trim(),
       region: data.region?.trim() ?? "",
+      dispatchDistrictId: data.dispatchDistrictId,
+      dispatchPincode: data.dispatchPincode,
+      serviceAreaMode: data.serviceAreaMode,
+      serviceRadiusKm: data.serviceRadiusKm,
+      defaultFreightPerKmPerMt: data.defaultFreightPerKmPerMt,
+      servesAllDistricts: data.servesAllDistricts,
+      serviceAreas: data.serviceAreas,
     },
     email
   );
